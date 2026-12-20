@@ -1,0 +1,536 @@
+import { useState } from 'react';
+import {
+  Compass,
+  Flame,
+  HandCoins,
+  Handshake,
+  MapPin,
+  ShieldAlert,
+  ShieldCheck,
+  Skull,
+  Sparkles,
+  Swords,
+} from 'lucide-react';
+import type { ElariaEngine } from '../game/engine';
+import type { HudSnapshot, MythicThreatKind } from '../game/types';
+
+type EcoTab = 'events' | 'goblins' | 'threats' | 'dragons';
+
+export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEngine | null }) {
+  const [sub, setSub] = useState<EcoTab>('events');
+  const eco = hud.ecosystem;
+  const landmarks = hud.worldLandmarks ?? [];
+
+  if (!eco) {
+    return (
+      <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/70 p-4 text-center text-xs text-[#63452c]">
+        World ecosystem data is loading...
+      </div>
+    );
+  }
+
+  const activeCaptives = eco.captives.filter((c) => !c.rescued);
+  const aliveDragons = eco.dragons.filter((d) => d.state !== 'dead');
+
+  const tabs: { id: EcoTab; label: string; badge?: number }[] = [
+    { id: 'events', label: 'Events' },
+    { id: 'goblins', label: 'Goblins', badge: activeCaptives.length || undefined },
+    { id: 'threats', label: 'Mythic', badge: eco.panicMode ? 1 : undefined },
+    { id: 'dragons', label: 'Dragons', badge: eco.activeDragonDisasterId ? 1 : undefined },
+  ];
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap gap-1.5">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setSub(t.id)}
+            className={`relative rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              sub === t.id
+                ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
+                : 'border-[#4a311f]/25 bg-[#f7ebd1] text-[#3a2415] hover:bg-[#efe0bb]'
+            }`}
+          >
+            {t.label}
+            {t.badge ? (
+              <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#d94d48] px-1 text-[9px] text-white">
+                {t.badge}
+              </span>
+            ) : null}
+          </button>
+        ))}
+        <div className="ml-auto flex items-center gap-2 text-[10px] font-semibold text-[#63452c]">
+          <span>{landmarks.filter((l) => l.discovered).length}/{landmarks.length} Landmarks</span>
+          <span>·</span>
+          <span>{aliveDragons.length}/6 Dragons</span>
+        </div>
+      </div>
+
+      {/* Active Alerts */}
+      {(eco.panicMode || eco.activeRaidTribeId || eco.activeDragonDisasterId || activeCaptives.length > 0) && (
+        <div className="flex flex-col gap-1.5 rounded-lg border-2 border-[#c4453c] bg-[#fde8e6] p-2.5 text-[11px] text-[#5c1814]">
+          {eco.panicMode && (
+            <div className="flex items-center gap-1.5 font-bold text-[#9c1610]">
+              <Skull className="h-3.5 w-3.5 shrink-0 text-[#c4453c]" />
+              <span>{eco.panicReason || 'PERINGATAN! Makhluk kuno terdeteksi di sekitar desa!'}</span>
+            </div>
+          )}
+          {eco.activeDragonDisasterId && (
+            <div className="flex items-center gap-1.5 font-bold">
+              <Flame className="h-3.5 w-3.5 shrink-0 text-[#c4453c]" />
+              <span>
+                Active Dragon Attack:{' '}
+                {eco.dragons.find((d) => d.id === eco.activeDragonDisasterId)?.name ?? 'Dragon'}!
+              </span>
+            </div>
+          )}
+          {eco.activeRaidTribeId && (
+            <div className="flex items-center gap-1.5 font-bold">
+              <Swords className="h-3.5 w-3.5 shrink-0 text-[#c4453c]" />
+              <span>
+                Goblin Raid Underway:{' '}
+                {eco.goblinTribes.find((t) => t.id === eco.activeRaidTribeId)?.name ?? 'Raiders'}!
+              </span>
+            </div>
+          )}
+          {activeCaptives.length > 0 && (
+            <div className="flex items-center gap-1.5 font-bold">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#c4453c]" />
+              <span>
+                {activeCaptives.length} villager{activeCaptives.length > 1 ? 's' : ''} held captive — check Goblins tab!
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* EVENTS & LANDMARKS */}
+      {sub === 'events' && (
+        <div className="flex flex-col gap-3">
+          <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/80 p-3">
+            <div className="mb-2 flex items-center gap-1.5 font-pixel text-[11px] text-[#3a2415]">
+              <Sparkles className="h-3.5 w-3.5 text-[#c28b29]" />
+              <span>World Chronicle & Rumors</span>
+            </div>
+            <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
+              {eco.events.length === 0 ? (
+                <p className="text-[11px] text-[#7a5b40]">The realm is quiet for now.</p>
+              ) : (
+                eco.events.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="flex items-start justify-between gap-2 rounded-md border border-[#4a311f]/15 bg-[#f7ebd1]/70 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2f1c10]">
+                        <span>{ev.title}</span>
+                        <span className="text-[9px] font-semibold text-[#7a5b40]">Day {ev.day}</span>
+                      </div>
+                      <p className="text-[10px] leading-snug text-[#543a24]">{ev.detail}</p>
+                    </div>
+                    {ev.tx !== undefined && ev.ty !== undefined && (
+                      <button
+                        type="button"
+                        onClick={() => engine?.pinWorldLocation(ev.tx!, ev.ty!, ev.title.slice(0, 18), '#e67e22')}
+                        className="shrink-0 rounded border border-[#4a311f]/30 bg-[#e6cea0] px-1.5 py-0.5 text-[10px] font-bold text-[#3a2415] hover:bg-[#d9bd88]"
+                      >
+                        <MapPin className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/80 p-3">
+            <div className="mb-2 flex items-center gap-1.5 font-pixel text-[11px] text-[#3a2415]">
+              <Compass className="h-3.5 w-3.5 text-[#4f8c46]" />
+              <span>Discovered Landmarks</span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {landmarks.map((lm) => (
+                <div
+                  key={lm.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-[#4a311f]/15 bg-[#f7ebd1]/65 px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2f1c10]">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: lm.discovered ? lm.color : '#a69882' }}
+                      />
+                      <span className="truncate">{lm.discovered ? lm.label : 'Uncharted Landmark'}</span>
+                    </div>
+                    <div className="text-[9px] text-[#6e5238]">
+                      {lm.discovered ? `${(lm.biome ?? 'wilds').replace(/_/g, ' ')} (${lm.tx}, ${lm.ty})` : 'Explore further to discover'}
+                    </div>
+                  </div>
+                  {lm.discovered && (
+                    <button
+                      type="button"
+                      onClick={() => engine?.pinWorldLocation(lm.tx, lm.ty, lm.label, lm.color)}
+                      className="shrink-0 rounded border border-[#4a311f]/30 bg-[#e6cea0] px-1.5 py-0.5 text-[10px] font-bold text-[#3a2415] hover:bg-[#d9bd88]"
+                    >
+                      Pin
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GOBLINS & CAPTIVES */}
+      {sub === 'goblins' && (
+        <div className="flex flex-col gap-3">
+          {activeCaptives.length > 0 && (
+            <div className="rounded-lg border-2 border-[#c4453c] bg-[#fff0ee] p-3">
+              <div className="mb-2 flex items-center gap-1.5 font-pixel text-[11px] text-[#6e1c16]">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span>Abducted Villagers</span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {activeCaptives.map((cap) => {
+                  const tribe = eco.goblinTribes.find((t) => t.id === cap.tribeId);
+                  return (
+                    <div key={cap.id} className="rounded-md border border-[#c4453c]/40 bg-white/80 p-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="text-xs font-bold text-[#4d1410]">{cap.villagerName}</div>
+                        <span className="text-[10px] font-semibold text-[#8c322c]">
+                          Day {cap.dayCaptured} · {tribe?.name ?? 'Unknown Camp'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-[#69302c]">{cap.familyNote}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {!cap.clueFound && (
+                          <button
+                            type="button"
+                            onClick={() => engine?.discoverCaptiveClue(cap.id)}
+                            className="rounded border border-[#4a311f]/30 bg-[#e6cea0] px-2 py-1 text-[10px] font-bold text-[#3a2415] hover:bg-[#d9bd88]"
+                          >
+                            Scout Clues (15g)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => engine?.rescueCaptive(cap.id)}
+                          className="rounded border border-[#2f1c10] bg-[#4f8c46] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#43783b]"
+                        >
+                          Rescue Infiltrate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engine?.payGoblinRansom(cap.id)}
+                          className="rounded border border-[#7d5a12] bg-[#d49d35] px-2 py-1 text-[10px] font-bold text-[#2b1a06] hover:bg-[#c28e29]"
+                        >
+                          Pay Ransom ({cap.ransomGold}g)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engine?.requestVillageAlliesForCaptive(cap.id)}
+                          className="rounded border border-[#264b6e] bg-[#3b72a6] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#31608c]"
+                        >
+                          Send Guards (40g)
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            {eco.goblinTribes.map((t) => {
+              const badgeClass =
+                t.disposition === 'friendly'
+                  ? 'bg-[#d4f2d4] text-[#1f5e24] border-[#51a357]'
+                  : t.disposition === 'neutral'
+                    ? 'bg-[#f7ebc1] text-[#6e5010] border-[#c99e32]'
+                    : 'bg-[#fad4d2] text-[#7a1e18] border-[#c4453c]';
+              const relPct = Math.round(((t.relationScore + 100) / 200) * 100);
+              return (
+                <div key={t.id} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-pixel text-[11px] text-[#2f1c10]">{t.name}</span>
+                        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${badgeClass}`}>
+                          {t.disposition}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[#664930]">
+                        Chief: <b>{t.chiefName}</b> · {t.biome.replace(/_/g, ' ')} · ({t.mapTx}, {t.mapTy})
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => engine?.pinWorldLocation(t.mapTx, t.mapTy, t.name, t.disposition === 'aggressive' ? '#e85648' : '#62d16b')}
+                      className="flex items-center gap-1 rounded border border-[#4a311f]/30 bg-[#e6cea0] px-2 py-1 text-[10px] font-bold text-[#3a2415] hover:bg-[#d9bd88]"
+                    >
+                      <MapPin className="h-3 w-3" /> Pin
+                    </button>
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-3 gap-1 text-[10px] text-[#4d3520] sm:grid-cols-6">
+                    <span>Pop: <b>{t.population}</b></span>
+                    <span>War: <b>{t.warriors}</b></span>
+                    <span>Sct: <b>{t.scouts}</b></span>
+                    <span>Bld: <b>{t.buildings}</b></span>
+                    <span>Food: <b>{t.food}</b></span>
+                    <span>Def: <b>{t.defense}</b></span>
+                  </div>
+
+                  <div className="mt-2 flex items-center gap-2 text-[10px] text-[#5c3e26]">
+                    <span>Relation: {t.relationScore}</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#3a2415]/20">
+                      <div
+                        className="h-full transition-all"
+                        style={{
+                          width: `${relPct}%`,
+                          backgroundColor:
+                            t.disposition === 'friendly'
+                              ? '#4f8c46'
+                              : t.disposition === 'neutral'
+                                ? '#d49d35'
+                                : '#c4453c',
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => engine?.giftGoblinTribe(t.id)}
+                      className="flex items-center gap-1 rounded border border-[#4a311f]/30 bg-[#f0dfb8] px-2 py-1 text-[10px] font-bold text-[#3a2415] hover:bg-[#e5cfa0]"
+                    >
+                      <HandCoins className="h-3 w-3" /> Gift Food
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engine?.negotiateGoblinTribe(t.id)}
+                      className="flex items-center gap-1 rounded border border-[#4a311f]/30 bg-[#e6cea0] px-2 py-1 text-[10px] font-bold text-[#3a2415] hover:bg-[#d9bd88]"
+                    >
+                      <Handshake className="h-3 w-3" /> Negotiate (30g)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={t.disposition === 'aggressive'}
+                      onClick={() => engine?.tradeWithGoblinTribe(t.id)}
+                      className="rounded border border-[#2f1c10] bg-[#4f8c46] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#43783b] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Trade Ore (26g)
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* MYTHIC THREATS & VILLAGE DEFENSE */}
+      {sub === 'threats' && (() => {
+        const isOddDay = hud.day % 2 === 1;
+        const defenseScore = eco.villageDefenseScore ?? 0;
+        const slainCount = eco.mythicSlainCount ?? 0;
+        const lostCount = eco.villagersLostToMythic ?? 0;
+        const mythicDefs: {
+          id: MythicThreatKind;
+          name: string;
+          color: string;
+          tag: string;
+          behavior: string;
+          weakness: string;
+        }[] = [
+          {
+            id: 'wendigo',
+            name: 'Wendigo',
+            color: '#c7dce8',
+            tag: 'Odd Night Stalker',
+            behavior: 'Hunts exposed villagers from forest edges in the dark. Retreats at dawn.',
+            weakness: 'Fire, Torch, Bonfire',
+          },
+          {
+            id: 'ghoul',
+            name: 'Ghoul',
+            color: '#88a878',
+            tag: 'Night Scavenger',
+            behavior: 'Prowls near village outskirts and lunges at isolated travelers.',
+            weakness: 'Iron Blade, Watchtower',
+          },
+          {
+            id: 'shadow_beast',
+            name: 'Shadow Beast',
+            color: '#6b4fa8',
+            tag: 'Void Ambush',
+            behavior: 'Rapid shadow predator weak against strong village lights and charms.',
+            weakness: 'Bonfire, Torch, Shadow Charm',
+          },
+          {
+            id: 'banshee',
+            name: 'Banshee',
+            color: '#7ed4e8',
+            tag: 'Wailing Spirit',
+            behavior: 'Unleashes eerie wails that trigger village panic mode from afar.',
+            weakness: 'Iron Blade, Shadow Charm',
+          },
+          {
+            id: 'ancient_demon',
+            name: 'Ancient Demon',
+            color: '#e05638',
+            tag: 'Rare Boss (Day 5+)',
+            behavior: 'Towering apex terror with heavy strikes; slaying grants huge Hero reputation.',
+            weakness: 'Guards, Watchtowers, Fire',
+          },
+        ];
+        return (
+          <div className="flex flex-col gap-3">
+            <div
+              className={`rounded-lg border-2 p-3 text-[11px] ${
+                eco.panicMode
+                  ? 'border-[#c4453c] bg-[#fde8e6] text-[#5c1814]'
+                  : isOddDay
+                    ? 'border-[#b86d24] bg-[#fff2dc] text-[#5c3610]'
+                    : 'border-[#4f8c46] bg-[#e9f5e6] text-[#1f4d1a]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-pixel text-[11px]">
+                  {eco.panicMode ? (
+                    <ShieldAlert className="h-4 w-4 text-[#c4453c]" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4" />
+                  )}
+                  <span>
+                    Day {hud.day} · {eco.panicMode ? 'PANIC MODE' : isOddDay ? 'Odd Day (High Risk)' : 'Even Day (Safe / Market)'}
+                  </span>
+                </div>
+                <span className="rounded border border-current/25 bg-white/50 px-1.5 py-0.5 text-[10px] font-bold">
+                  Def {defenseScore}
+                </span>
+              </div>
+              <p className="mt-1 text-[10px] leading-snug opacity-90">
+                {eco.panicMode
+                  ? eco.panicReason || 'PERINGATAN! Makhluk kuno terdeteksi di sekitar desa!'
+                  : isOddDay
+                    ? 'Mythological creatures may prowl near the village tonight. Light bonfires, stay alert, and keep watchtowers manned.'
+                    : 'Calm day for trade, building defenses, and occasional village festivals.'}
+              </p>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-[10px]">
+                <div className="rounded bg-white/55 px-2 py-1">
+                  Defense: <b>{defenseScore}</b>
+                </div>
+                <div className="rounded bg-white/55 px-2 py-1">
+                  Slain: <b>{slainCount}</b>
+                </div>
+                <div className="rounded bg-white/55 px-2 py-1">
+                  Lost: <b>{lostCount}</b>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {mythicDefs.map((m) => {
+                const isActive = eco.activeMythicKinds?.includes(m.id);
+                return (
+                  <div
+                    key={m.id}
+                    className={`rounded-lg border p-2.5 ${
+                      isActive
+                        ? 'border-[#c4453c] bg-[#fff0ee]'
+                        : 'border-[#4a311f]/25 bg-[#fff9eb]/85'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full border border-[#2f1c10]"
+                          style={{ backgroundColor: m.color }}
+                        />
+                        <span className="font-pixel text-[10px] text-[#2f1c10]">{m.name}</span>
+                      </div>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                          isActive
+                            ? 'border-[#c4453c] bg-[#fad4d2] text-[#7a1e18]'
+                            : 'border-[#4a311f]/20 bg-[#efe2c4] text-[#5c3e26]'
+                        }`}
+                      >
+                        {isActive ? 'ACTIVE' : m.tag}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[10px] leading-snug text-[#543a24]">{m.behavior}</p>
+                    <div className="mt-1.5 text-[10px] font-bold text-[#3d2614]">
+                      Weakness: <span className="font-semibold text-[#8a3a18]">{m.weakness}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* DRAGONS */}
+      {sub === 'dragons' && (
+        <div className="flex flex-col gap-2">
+          {eco.dragons.map((d) => {
+            const dead = d.state === 'dead';
+            const hpPct = Math.max(0, Math.min(100, Math.round((d.hp / d.maxHp) * 100)));
+            return (
+              <div key={d.id} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full border border-[#2f1c10]"
+                        style={{ backgroundColor: d.accentColor }}
+                      />
+                      <span className="font-pixel text-[11px] text-[#2f1c10]">{d.name}</span>
+                      <span className="rounded border border-[#4a311f]/20 bg-[#efe2c4] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#5c3e26]">
+                        Gen {d.generation} · {dead ? `Respawns Day ${d.respawnDay}` : d.state}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-[#664930]">
+                      {d.kind.toUpperCase()} Dragon · {d.biome.replace(/_/g, ' ')} · Nest ({d.nestTx}, {d.nestTy})
+                      {d.hasEgg ? ' · Egg Present' : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => engine?.pinWorldLocation(d.nestTx, d.nestTy, d.name.split(' ')[0], d.accentColor)}
+                    className="flex shrink-0 items-center gap-1 rounded border border-[#4a311f]/30 bg-[#e6cea0] px-2 py-1 text-[10px] font-bold text-[#3a2415] hover:bg-[#d9bd88]"
+                  >
+                    <MapPin className="h-3 w-3" /> Pin
+                  </button>
+                </div>
+
+                {!dead && (
+                  <div className="mt-2">
+                    <div className="mb-0.5 flex justify-between text-[10px] font-semibold text-[#5c3e26]">
+                      <span>HP {Math.round(d.hp)} / {d.maxHp}</span>
+                      <span>Abilities: {d.abilities.map((a) => a.replace(/_/g, ' ')).join(', ')}</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#3a2415]/20">
+                      <div
+                        className="h-full transition-all"
+                        style={{ width: `${hpPct}%`, backgroundColor: d.color }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,1552 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Anchor,
+  Backpack,
+  BedDouble,
+  Check,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  Coins,
+  Compass,
+  Droplets,
+  Eye,
+  Flame,
+  Gamepad2,
+  Ghost,
+  Globe,
+  Hammer,
+  Heart,
+  Home,
+  Map as MapIcon,
+  Maximize2,
+  Moon,
+  Move,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+  ScrollText,
+  Shield,
+  ShieldAlert,
+  Shirt,
+  Snowflake,
+  Sparkles,
+  Sun,
+  Sunrise,
+  Sunset,
+  Trash2,
+  Upload,
+  Utensils,
+  Users,
+  Volume2,
+  VolumeX,
+  Waves,
+  X,
+  Zap,
+} from 'lucide-react';
+import { CustomizeModal } from './components/CustomizeModal';
+import { MagicModal } from './components/MagicModal';
+import { SaveSlotsModal } from './components/SaveSlotsModal';
+import { TradeConfirmModal } from './components/TradeConfirmModal';
+import { createInitialMagicState } from './game/magic';
+import { GameMenuModal } from './components/GameMenuModal';
+import { ItemIcon } from './components/PixelSprite';
+import { TouchControls } from './components/TouchControls';
+import { DEFAULT_APPEARANCE, HOTBAR_SIZE, ITEMS, QUESTS, formatGameTime } from './game/constants';
+import { ElariaEngine, type ModalTab } from './game/engine';
+import type { HudSnapshot } from './game/types';
+
+const INITIAL_HUD: HudSnapshot = {
+  mode: 'TITLE',
+  day: 1,
+  season: 'Spring',
+  weather: 'clear',
+  minute: 420,
+  timeString: formatGameTime(420),
+  phaseLabel: 'Morning',
+  isNight: false,
+  timeSpeed: 1,
+  lowFx: false,
+  debugColliders: false,
+  stage: 'early',
+  biome: 'meadow',
+  inSafeZone: false,
+  sitting: false,
+  lookoutActive: false,
+  isSwimming: false,
+  inShallowWater: false,
+  isDiving: false,
+  oxygen: 100,
+  maxOxygen: 100,
+  inBoat: false,
+  hasBoat: false,
+  stalkerDistance: null,
+  stalkerBehavior: null,
+  hp: 100,
+  maxHp: 100,
+  stamina: 100,
+  maxStamina: 100,
+  hunger: 100,
+  maxHunger: 100,
+  thirst: 100,
+  maxThirst: 100,
+  defense: 0,
+  coins: 60,
+  waterCanCharges: 12,
+  maxWaterCanCharges: 12,
+  inventory: [],
+  equipment: {
+    weapon: null,
+    axe: null,
+    pickaxe: null,
+    hoe: null,
+    watering_can: null,
+    fishing_rod: null,
+    armor: null,
+  },
+  selectedSlot: 0,
+  selectedTile: null,
+  targetLabel: null,
+  targetShortLabel: null,
+  targetAction: null,
+  canInteract: false,
+  attackTargetLabel: null,
+  attackTargetHpPct: null,
+  canAttack: false,
+  attackReady: true,
+  nearbyStations: ['hand'],
+  activeCraftingStation: null,
+  activeInterior: null,
+  sleepPrompt: null,
+  family: {
+    spouseId: null,
+    spouseIds: [],
+    marriedDay: null,
+    familyProgress: 0,
+    children: [],
+    pendingChildName: false,
+  },
+  playerHouseCount: 0,
+  buildModeItem: null,
+  interactionMode: 'normal',
+  movingBuilding: null,
+  demolishPrompt: null,
+  civilization: {
+    settlements: [],
+    reputations: { human: 20, goblin: -15, village: 15, military: 10 },
+    captives: [],
+    events: [],
+    playerAgeDays: 0,
+    playerAgingSpeed: 0.15,
+    nextEventDay: 2,
+    contributionScore: 0,
+    heroTitle: 'Traveler',
+    hasPlayerMonument: false,
+  },
+  mapSettings: {
+    detail: 'medium',
+    showVillages: true,
+    showPlayer: true,
+    showDiscovered: false,
+  },
+  fishingActive: false,
+  dodgeReady: true,
+  toast: null,
+  banner: null,
+  activity: null,
+  appearance: DEFAULT_APPEARANCE,
+  skills: {
+    farming: { level: 1, xp: 0 },
+    mining: { level: 1, xp: 0 },
+    woodcutting: { level: 1, xp: 0 },
+    fishing: { level: 1, xp: 0 },
+    combat: { level: 1, xp: 0 },
+    crafting: { level: 1, xp: 0 },
+  },
+  quests: {},
+  achievements: {},
+  journal: {
+    items: [],
+    crops: [],
+    monsters: [],
+    biomes: ['meadow'],
+    fishCaught: 0,
+    totalHarvested: 0,
+    totalCrafted: 0,
+    totalSlain: 0,
+    nightsSurvived: 0,
+    divesCompleted: 0,
+    bossesDefeated: 0,
+    stalkerSurvived: 0,
+    donatedMaterials: 0,
+    tradesCompleted: 0,
+  },
+  markers: [],
+  openChestId: null,
+  openChestIsVillage: false,
+  chestInventory: [],
+  npcDialogue: null,
+  activeVillager: null,
+  villageSummary: {
+    wood: 18,
+    stone: 14,
+    planks: 6,
+    food: 16,
+    iron: 4,
+    crystal: 0,
+    gold: 120,
+    level: 1,
+    reputation: 15,
+    tradeBanned: false,
+    raidActive: false,
+    raidWarning: false,
+    buildingsTotal: 4,
+    buildingsComplete: 3,
+    buildingsDamaged: 0,
+    activeBuilds: [],
+    buildingsList: [],
+    villagerCount: 9,
+    guardCount: 1,
+    guardianCount: 0,
+    guardianProject: {
+      active: true,
+      progress: 0,
+      stone: 0,
+      iron: 0,
+      wood: 0,
+      crystal: 0,
+      needsStone: 35,
+      needsIron: 12,
+      needsWood: 20,
+      needsCrystal: 6,
+    },
+  },
+  villagersList: [],
+  seed: 0,
+  muted: false,
+  hasSave: false,
+  saveStatus: 'idle',
+  saveError: null,
+  lastSavedAt: null,
+  activeSaveSlot: 1,
+  saveSlots: [],
+  loadError: null,
+  loadErrorSlotId: null,
+  loadErrorHasBackup: false,
+  worldName: 'Elaria',
+  playerName: 'Traveler',
+  playTimeSeconds: 0,
+  pendingTrade: null,
+  tradeProcessing: false,
+  mana: 100,
+  maxMana: 100,
+  magic: createInitialMagicState(),
+  activeGhosts: [],
+  maxActiveGhosts: 2,
+  tileX: 72,
+  tileY: 72,
+  worldWidth: 144,
+  worldHeight: 144,
+};
+
+function WeatherIcon({ weather }: { weather: HudSnapshot['weather'] }) {
+  switch (weather) {
+    case 'clear':
+      return <Sun className="h-3.5 w-3.5 text-[#ffd95a]" />;
+    case 'cloudy':
+      return <Cloud className="h-3.5 w-3.5 text-[#d4dce3]" />;
+    case 'rain':
+      return <CloudRain className="h-3.5 w-3.5 text-[#7cc4ff]" />;
+    case 'storm':
+      return <CloudLightning className="h-3.5 w-3.5 text-[#ffe16b]" />;
+    case 'fog':
+      return <CloudFog className="h-3.5 w-3.5 text-[#c7cfcc]" />;
+    case 'snow':
+      return <Snowflake className="h-3.5 w-3.5 text-[#d6f0ff]" />;
+  }
+}
+
+function PhaseIcon({ phase }: { phase: HudSnapshot['phaseLabel'] }) {
+  switch (phase) {
+    case 'Dawn':
+      return <Sunrise className="h-4 w-4 text-[#ffb86c]" />;
+    case 'Morning':
+    case 'Afternoon':
+      return <Sun className="h-4 w-4 text-[#ffd95a]" />;
+    case 'Evening':
+      return <Sunset className="h-4 w-4 text-[#ff9352]" />;
+    case 'Night':
+      return <Moon className="h-4 w-4 text-[#a9d0ff]" />;
+  }
+}
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<ElariaEngine | null>(null);
+  const lastPointerTypeRef = useRef<string>('mouse');
+
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [modal, setModal] = useState<ModalTab>('none');
+  const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
+  const [showMagicModal, setShowMagicModal] = useState(false);
+  const [childNameDraft, setChildNameDraft] = useState('');
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [showTouch, setShowTouch] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 820;
+  });
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const engine = new ElariaEngine(
+      canvas,
+      (snapshot) => setHud(snapshot),
+      (reqModal) => setModal((prev) => (prev === reqModal ? 'none' : reqModal))
+    );
+    engineRef.current = engine;
+    engine.start();
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const anyOverlayOpen =
+    modal !== 'none' || saveModalMode !== null || showMagicModal || Boolean(hud.pendingTrade);
+
+  useEffect(() => {
+    engineRef.current?.setModalOpen(anyOverlayOpen);
+  }, [anyOverlayOpen]);
+
+  useEffect(() => {
+    if (hud.mode !== 'PLAYING' || !showMinimap) return;
+    const mm = minimapRef.current;
+    const engine = engineRef.current;
+    if (mm && engine) engine.renderMinimap(mm);
+  }, [hud.mode, hud.tileX, hud.tileY, hud.seed, hud.day, hud.markers, showMinimap]);
+
+  const atlas = engineRef.current?.atlas ?? null;
+  const hotbarSlots = Array.from({ length: HOTBAR_SIZE }, (_, i) => hud.inventory[i] ?? null);
+  const readyQuests = useMemo(
+    () => QUESTS.filter((q) => !hud.quests[q.id]?.claimed && (hud.quests[q.id]?.progress ?? 0) >= q.targetCount).length,
+    [hud.quests]
+  );
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#1b3120]">
+      {/* Live Full-Viewport Pixel Art World Canvas */}
+      <canvas
+        ref={canvasRef}
+        onPointerDown={(e) => {
+          lastPointerTypeRef.current = e.pointerType;
+        }}
+        onClick={(e) => {
+          if (anyOverlayOpen) return;
+          if (hud.mode !== 'PLAYING') return;
+          const isBuildOrManage = hud.interactionMode !== 'normal' || Boolean(hud.buildModeItem);
+          const isInteriorNoTarget = Boolean(hud.activeInterior && !hud.canAttack);
+          if (lastPointerTypeRef.current === 'mouse' && !isBuildOrManage && !isInteriorNoTarget) {
+            engineRef.current?.triggerAttack();
+            return;
+          }
+          engineRef.current?.selectTileAtClient(e.clientX, e.clientY);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (hud.mode === 'PLAYING' && !anyOverlayOpen) engineRef.current?.triggerDodge();
+        }}
+        className="pixel-canvas block h-full w-full cursor-crosshair"
+      />
+
+      {/* Title Screen */}
+      {hud.mode === 'TITLE' && (
+        <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-gradient-to-b from-black/35 via-black/20 to-black/55 p-6 text-center">
+          <div className="flex max-w-lg flex-col items-center gap-5">
+            <div>
+              <h1
+                className="font-pixel text-3xl leading-tight tracking-wide text-[#fff4ce] drop-shadow-[0_4px_0_#2b1a0e] sm:text-5xl"
+                style={{ textWrap: 'balance' }}
+              >
+                Elaria
+              </h1>
+              <p className="font-pixel mt-2 text-xs tracking-wider text-[#e8d29c] drop-shadow-[0_2px_0_#26170c] sm:text-sm">
+                Beyond the Living World
+              </p>
+            </div>
+
+            <div className="flex flex-col items-center gap-2.5 sm:flex-row">
+              {hud.hasSave && (
+                <button
+                  type="button"
+                  onClick={() => void engineRef.current?.continueGame()}
+                  className="leaf-button flex min-w-44 items-center justify-center gap-2 rounded-lg px-6 py-3 font-pixel text-sm whitespace-nowrap"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Continue
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void engineRef.current?.refreshSaveSlots();
+                  setSaveModalMode('load');
+                }}
+                className="wood-button flex min-w-40 items-center justify-center gap-2 rounded-lg px-5 py-3 font-pixel text-xs whitespace-nowrap sm:text-sm"
+              >
+                <Upload className="h-4 w-4" />
+                Load Game
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startNewGame()}
+                className={`${
+                  hud.hasSave ? 'wood-button' : 'leaf-button'
+                } flex min-w-44 items-center justify-center gap-2 rounded-lg px-6 py-3 font-pixel text-sm whitespace-nowrap`}
+              >
+                <Compass className="h-4 w-4" />
+                {hud.hasSave ? 'New World' : 'Play'}
+              </button>
+            </div>
+
+            {hud.loadError && (
+              <div className="flex max-w-md flex-col items-center gap-2 rounded-lg border-2 border-[#ff5a4f] bg-[#2c0d0c]/92 px-4 py-3 text-xs text-[#ffd7d4] shadow-xl">
+                <div className="font-bold">Gagal memuat save: {hud.loadError}</div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {hud.loadErrorHasBackup && hud.loadErrorSlotId && (
+                    <button
+                      type="button"
+                      onClick={() => void engineRef.current?.loadFromSlot(hud.loadErrorSlotId!, true)}
+                      className="leaf-button rounded px-3 py-1.5 text-[11px] font-bold"
+                    >
+                      Pulihkan Backup
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSaveModalMode('load')}
+                    className="wood-button rounded px-3 py-1.5 text-[11px] font-bold"
+                  >
+                    Pilih Slot Lain
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.clearLoadError()}
+                    className="rounded border border-white/30 px-2.5 py-1 text-[11px]"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setModal('customize')}
+              className="wood-button flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap"
+            >
+              <Shirt className="h-4 w-4" />
+              Customize Traveler
+            </button>
+
+            <div className="text-xs font-medium text-[#f5ecd6]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+              WASD move · Click/Space attack · E interact · Q dodge · I bag · K craft · J quests · M map
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Active Gameplay HUD */}
+      {hud.mode !== 'TITLE' && (
+        <>
+          {/* Top-Left: Season/Day/Time/Biome/Gold & Quick Controls */}
+          <div className="pointer-events-none fixed top-2.5 left-2.5 z-20 flex flex-col gap-1.5 sm:top-4 sm:left-4">
+            <div className="wood-panel pointer-events-auto flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[#fdf3dc] sm:py-2">
+              <PhaseIcon phase={hud.phaseLabel} />
+              <div className="leading-tight">
+                <div className="flex items-center gap-2">
+                  <span className="font-pixel text-xs tabular-nums sm:text-sm">{hud.timeString}</span>
+                  <span className="flex items-center gap-0.5 text-[11px] font-bold text-[#ffd666] tabular-nums">
+                    <Coins className="h-3 w-3" />
+                    {hud.coins}
+                  </span>
+                  <span
+                    className="flex items-center gap-0.5 text-[10px] font-semibold capitalize text-[#d6e8f8]"
+                    title={`Weather: ${hud.weather}`}
+                  >
+                    <WeatherIcon weather={hud.weather} />
+                    <span className="hidden sm:inline">{hud.weather}</span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-medium capitalize text-[#e0c495] tabular-nums">
+                  <span>
+                    {hud.season} · Day {hud.day} · {hud.biome}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="pointer-events-none flex flex-wrap items-center gap-1">
+              {/* Autosave Status Indicator */}
+              <span
+                className={`wood-panel flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                  hud.saveStatus === 'failed'
+                    ? 'border-[#ff5a4f] text-[#ffaaa4]'
+                    : hud.saveStatus === 'saving'
+                      ? 'border-[#ffe07d] text-[#ffe99e]'
+                      : 'border-[#73d476]/60 text-[#ccf5cc]'
+                }`}
+                title={hud.saveError || 'Status Autosave (IndexedDB)'}
+              >
+                <Save className="h-3 w-3" />
+                {hud.saveStatus === 'saving'
+                  ? 'Menyimpan…'
+                  : hud.saveStatus === 'failed'
+                    ? 'Gagal Simpan!'
+                    : hud.lastSavedAt
+                      ? `Tersimpan ${new Date(hud.lastSavedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`
+                      : `Slot ${hud.activeSaveSlot}`}
+              </span>
+              {hud.inSafeZone && (
+                <span className="wood-panel flex items-center gap-1 rounded-md border-[#f59f42]/60 px-2 py-0.5 text-[10px] font-bold text-[#ffd68a]">
+                  <Shield className="h-3 w-3 text-[#ff9f43]" />
+                  Safe
+                </span>
+              )}
+                {!hud.activeInterior && hud.inBoat && (
+                  <span className="wood-panel flex items-center gap-1 rounded-md border-[#c78f5c]/60 px-2 py-0.5 text-[10px] font-bold text-[#ffe2b3]">
+                    <Anchor className="h-3 w-3 text-[#e0aa6e]" />
+                    Boating
+                  </span>
+                )}
+                {!hud.activeInterior && hud.isSwimming && (
+                  <span className="wood-panel flex items-center gap-1 rounded-md border-[#45b6fe]/60 px-2 py-0.5 text-[10px] font-bold text-[#a6e3ff]">
+                    <Waves className="h-3 w-3 text-[#63d1ff]" />
+                    {hud.isDiving ? 'Diving' : 'Swimming'}
+                  </span>
+                )}
+                {hud.villageSummary.raidActive && (
+                  <span className="animate-pulse rounded-md border border-[#ff4a6b] bg-[#4a1019]/90 px-2 py-0.5 text-[10px] font-bold text-[#ffb8c5]">
+                    Raid Night!
+                  </span>
+                )}
+                {hud.sitting && (
+                  <span className="wood-panel rounded-md px-2 py-0.5 text-[10px] font-bold text-[#c7f5a6]">
+                    Resting
+                  </span>
+                )}
+                {hud.lookoutActive && (
+                  <span className="wood-panel rounded-md px-2 py-0.5 text-[10px] font-bold text-[#a6e3ff]">
+                    Lookout View
+                  </span>
+                )}
+            </div>
+
+            {hud.showPerfOverlay && hud.perf && (
+              <div className="pointer-events-none rounded-lg border border-[#6bd68a]/40 bg-black/75 px-2.5 py-1.5 font-mono text-[10px] leading-snug text-[#e9ffe9] tabular-nums shadow-lg backdrop-blur-[2px]">
+                <div className="flex items-center gap-2 font-bold">
+                  <span className={hud.perf.fps >= 50 ? 'text-[#7dff9b]' : hud.perf.fps >= 30 ? 'text-[#ffd966]' : 'text-[#ff7878]'}>
+                    {hud.perf.fps} FPS
+                  </span>
+                  <span className="text-[#c7d6c7]">
+                    {hud.perf.frameMs}ms (U:{hud.perf.updateMs} R:{hud.perf.renderMs})
+                  </span>
+                </div>
+                <div className="text-[#bfe8c6]">
+                  Chunks: {hud.perf.visibleChunks} vis / {hud.perf.loadedChunks} cached
+                </div>
+                <div className="text-[#d4e8ff]">
+                  Objects: {hud.perf.visibleObjects} vis / {hud.perf.totalObjects} total
+                </div>
+                <div className="text-[#ffe4b5]">
+                  NPC:{hud.perf.villagersActive}/{hud.perf.villagersTotal} · Mob:{hud.perf.monstersActive}/{hud.perf.monstersTotal} · Ani:{hud.perf.animalsActive}/{hud.perf.animalsTotal}
+                </div>
+                <div className="text-[#e0d4ff]">
+                  Crit:{hud.perf.crittersActive} · Pt:{hud.perf.particlesActive}/{hud.perf.particlePoolSize} · Drop:{hud.perf.dropsActive}
+                </div>
+                <div className="capitalize text-[#b5c7b5]">
+                  {hud.perf.biome} ({hud.tileX}, {hud.tileY})
+                </div>
+              </div>
+            )}
+
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setMode(hud.mode === 'PAUSED' ? 'PLAYING' : 'PAUSED')}
+                className="wood-button flex h-8 w-8 items-center justify-center rounded-lg"
+                title="Pause (Esc)"
+                aria-label="Pause"
+              >
+                <Pause className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal('crafting')}
+                className="wood-button flex h-8 w-8 items-center justify-center rounded-lg"
+                title="Crafting (K)"
+                aria-label="Crafting"
+              >
+                <Hammer className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal('quests')}
+                className="wood-button relative flex h-8 w-8 items-center justify-center rounded-lg"
+                title="Quests (J)"
+                aria-label="Quests"
+              >
+                <ScrollText className="h-3.5 w-3.5" />
+                {readyQuests > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#e3423d] text-[9px] font-bold text-white tabular-nums">
+                    {readyQuests}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal('customize')}
+                className="wood-button flex h-8 w-8 items-center justify-center rounded-lg"
+                title="Customize (C)"
+                aria-label="Customize traveler"
+              >
+                <Shirt className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.toggleMute()}
+                className="wood-button flex h-8 w-8 items-center justify-center rounded-lg"
+                title="Sound"
+                aria-label="Toggle sound"
+              >
+                {hud.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void engineRef.current?.refreshSaveSlots();
+                  setSaveModalMode('save');
+                }}
+                className="wood-button flex h-8 w-8 items-center justify-center rounded-lg"
+                title="Save / Load Game"
+                aria-label="Save or load game"
+              >
+                <Save className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMagicModal(true)}
+                className="relative flex h-8 w-8 items-center justify-center rounded-lg border-2 border-[#2a1c4d] bg-[#4c3485] text-[#e8f8ff] hover:bg-[#5c40a1]"
+                title="Magic: Ghost Army"
+                aria-label="Open Magic Ghost Army"
+              >
+                <Ghost className="h-3.5 w-3.5" />
+                {hud.activeGhosts.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#45d9f5] px-1 text-[9px] font-bold text-[#0c212b] tabular-nums">
+                    {hud.activeGhosts.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTouch((v) => !v)}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg border-2 transition-colors ${
+                  showTouch ? 'border-[#f4c66a] bg-[#4f8c46] text-white' : 'wood-button'
+                }`}
+                title="Touch Controls"
+                aria-label="Toggle touch controls"
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Top-Right: Survival Meters (HP, ST, Hunger, Thirst) & Minimap */}
+          <div className="pointer-events-none fixed top-2.5 right-2.5 z-20 flex flex-col items-end gap-1.5 sm:top-4 sm:right-4">
+            <div className="wood-panel pointer-events-auto flex w-36 flex-col gap-1 rounded-lg p-2 sm:w-44 sm:gap-1.5">
+              <HudBar
+                icon={<Heart className="h-3 w-3 shrink-0 fill-[#e04646] text-[#ff9494]" />}
+                val={hud.hp}
+                max={hud.maxHp}
+                gradient="from-[#ef5c5c] to-[#b82d2d]"
+              />
+              <HudBar
+                icon={<Zap className="h-3 w-3 shrink-0 fill-[#f4c644] text-[#ffe99a]" />}
+                val={hud.stamina}
+                max={hud.maxStamina}
+                gradient="from-[#6fd15e] to-[#3c8f36]"
+              />
+              <HudBar
+                icon={<Sparkles className="h-3 w-3 shrink-0 text-[#91d8ff]" />}
+                val={hud.mana}
+                max={hud.maxMana}
+                gradient="from-[#4fc3ff] to-[#6866e8]"
+              />
+              <div className="flex items-center justify-between text-[9px] font-bold text-[#d9c8ff] tabular-nums">
+                <span className="flex items-center gap-1">
+                  <Ghost className="h-3 w-3 text-[#7de8ff]" />
+                  Magic Lv.{hud.magic.level}
+                </span>
+                <span>{hud.activeGhosts.length}/{hud.maxActiveGhosts} Hantu</span>
+              </div>
+              <HudBar
+                icon={<Utensils className="h-3 w-3 shrink-0 text-[#f5b056]" />}
+                val={hud.hunger}
+                max={hud.maxHunger}
+                gradient="from-[#f0a448] to-[#b86723]"
+              />
+              <HudBar
+                icon={<Droplets className="h-3 w-3 shrink-0 text-[#72ccff]" />}
+                val={hud.thirst}
+                max={hud.maxThirst}
+                gradient="from-[#5ab8f2] to-[#2871a8]"
+              />
+              {(hud.isDiving || hud.oxygen < hud.maxOxygen) && (
+                <HudBar
+                  icon={<Waves className="h-3 w-3 shrink-0 text-[#8fe8ff]" />}
+                  val={hud.oxygen}
+                  max={hud.maxOxygen}
+                  gradient="from-[#7be6ff] to-[#1e88c7]"
+                />
+              )}
+            </div>
+
+            <div className="pointer-events-auto flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setModal('map')}
+                className="wood-button flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold whitespace-nowrap"
+                title="Expand Fullscreen Map (M)"
+              >
+                <Maximize2 className="h-3 w-3" />
+                Map
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMinimap((v) => !v)}
+                className="wood-button flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold whitespace-nowrap"
+              >
+                <MapIcon className="h-3 w-3" />
+                {showMinimap ? 'Hide' : 'Show'}
+              </button>
+            </div>
+            {showMinimap && (
+              <div className="wood-panel pointer-events-auto relative overflow-hidden rounded-lg p-1">
+                <canvas
+                  ref={minimapRef}
+                  width={144}
+                  height={144}
+                  onClick={() => setModal('map')}
+                  className="pixel-canvas block h-24 w-24 cursor-pointer rounded-sm sm:h-32 sm:w-32"
+                />
+                <button
+                  type="button"
+                  onClick={() => setModal('map')}
+                  className="absolute right-1.5 bottom-1.5 flex h-6 w-6 items-center justify-center rounded border border-[#2b1a0e] bg-[#2b1a0e]/75 text-[#ffe899] hover:bg-[#4a2f1a]"
+                  aria-label="Open full map"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Stalker Proximity Vignette & Alert */}
+          {hud.mode === 'PLAYING' && hud.stalkerDistance !== null && hud.stalkerDistance < 320 && (
+            <>
+              <div
+                className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300"
+                style={{
+                  boxShadow:
+                    hud.stalkerBehavior === 'telegraph'
+                      ? 'inset 0 0 140px rgba(200, 28, 56, 0.72)'
+                      : `inset 0 0 120px rgba(10, 6, 22, ${Math.min(0.75, Math.max(0.2, 1 - hud.stalkerDistance / 340))})`,
+                }}
+              />
+              {hud.stalkerDistance < 210 && (
+                <div className="pointer-events-none fixed top-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-[#ff4a6b]/70 bg-[#1c0814]/85 px-3 py-1 text-[11px] font-bold text-[#ffb8c5] animate-pulse">
+                  <Eye className="h-3.5 w-3.5 text-[#ff4a6b]" />
+                  {hud.stalkerBehavior === 'telegraph' ? 'DODGE NOW!' : 'Something is close...'}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Mythic Threat / Village Panic Mode Alert Banner */}
+          {hud.mode === 'PLAYING' && hud.activePanicAlert?.active && (
+            <div className="pointer-events-none fixed top-16 left-1/2 z-30 flex w-[320px] max-w-[92vw] -translate-x-1/2 flex-col gap-0.5 rounded-lg border-2 border-[#ff4a5c] bg-[#2a0710]/94 px-3.5 py-2 text-[#ffe2e5] shadow-2xl animate-pulse sm:top-4 sm:w-[390px]">
+              <div className="flex items-center justify-between gap-2 font-pixel text-[10px] sm:text-[11px]">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-[#ff5c6c]" />
+                  <span className="truncate">PANIC MODE</span>
+                </div>
+                <span className="shrink-0 rounded bg-[#ff4a5c]/25 px-1.5 py-0.5 text-[9px] font-bold text-[#ffd0d6]">
+                  {hud.activePanicAlert.threatCount} Ancaman · Def {hud.activePanicAlert.defenseScore}
+                </span>
+              </div>
+              <div className="text-[10px] font-semibold leading-snug text-[#ffc8cf]">
+                {hud.activePanicAlert.reason || 'PERINGATAN! Makhluk kuno terdeteksi di sekitar desa!'}
+              </div>
+            </div>
+          )}
+
+          {/* Dragon Boss / World Disaster Alert Bar */}
+          {hud.mode === 'PLAYING' && hud.activeDragonAlert && (
+            <div
+              className={`pointer-events-none fixed top-16 left-1/2 z-20 flex w-[280px] max-w-[90vw] -translate-x-1/2 flex-col gap-1 rounded-lg border-2 px-3 py-1.5 shadow-xl sm:top-4 sm:w-[320px] ${
+                hud.activeDragonAlert.attackActive
+                  ? 'animate-pulse border-[#ff574a] bg-[#2a0c0a]/92 text-[#ffd8d4]'
+                  : 'border-[#f0b848] bg-[#24190d]/88 text-[#fff1c9]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 font-pixel text-[10px]">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Flame className={`h-3.5 w-3.5 shrink-0 ${hud.activeDragonAlert.attackActive ? 'text-[#ff6b4a]' : 'text-[#ffd06b]'}`} />
+                  <span className="truncate">{hud.activeDragonAlert.name}</span>
+                </div>
+                <span className="shrink-0 text-[9px] opacity-85">
+                  {hud.activeDragonAlert.attackActive ? 'ATTACK!' : `${hud.activeDragonAlert.distTiles}t`}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/55">
+                <div
+                  className="h-full transition-[width] duration-150"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, Math.round((hud.activeDragonAlert.hp / Math.max(1, hud.activeDragonAlert.maxHp)) * 100)))}%`,
+                    backgroundColor: hud.activeDragonAlert.attackActive ? '#e84838' : '#e0a938',
+                  }}
+                />
+              </div>
+              <div className="flex justify-between text-[9px] font-semibold opacity-80">
+                <span>{hud.activeDragonAlert.kind.toUpperCase()} DRAGON</span>
+                <span className="tabular-nums">
+                  {hud.activeDragonAlert.hp} / {hud.activeDragonAlert.maxHp} HP
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Reward / Level-Up / Achievement / Boss / Stalker Banner */}
+          {hud.banner && (
+            <div
+              key={hud.banner.id}
+              className={`pointer-events-none fixed top-14 left-1/2 z-30 flex max-w-[90vw] -translate-x-1/2 flex-col items-center rounded-xl border-2 px-5 py-2.5 text-center shadow-2xl sm:top-8 ${
+                hud.banner.kind === 'stalker' || hud.banner.kind === 'raid'
+                  ? 'border-[#ff4a6b] bg-[#210b15]/92 text-[#ffd8df]'
+                  : hud.banner.kind === 'boss'
+                    ? 'border-[#5ce1e6] bg-[#0e262b]/92 text-[#d6fbff]'
+                    : 'border-[#f5c65b] bg-[#2e1e11]/92 text-[#fff4d1]'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-pixel text-xs sm:text-sm">
+                {hud.banner.kind === 'stalker' ? (
+                  <Eye className="h-4 w-4 text-[#ff4a6b]" />
+                ) : (
+                  <Sparkles className="h-4 w-4 text-[#ffe07d]" />
+                )}
+                <span>{hud.banner.title}</span>
+              </div>
+              <div className="mt-0.5 text-[11px] font-medium opacity-90">{hud.banner.subtitle}</div>
+            </div>
+          )}
+
+          {/* Activity Progress Bar (Diving / Fishing) */}
+          {hud.mode === 'PLAYING' && hud.activity && (
+            <div className="wood-panel pointer-events-none fixed bottom-30 left-1/2 z-20 flex w-52 -translate-x-1/2 flex-col gap-1 rounded-lg px-3 py-2 sm:bottom-34">
+              <div className="flex justify-between font-pixel text-[10px] text-[#fff4d6]">
+                <span>{hud.activity.label}</span>
+                <span className="tabular-nums">{Math.round(hud.activity.progress * 100)}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[#1a0f08]">
+                <div
+                  className="h-full transition-[width] duration-75"
+                  style={{ width: `${Math.round(hud.activity.progress * 100)}%`, backgroundColor: hud.activity.color }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Toast */}
+          {hud.toast && !hud.banner && (
+            <div
+              key={hud.toast.id}
+              className="wood-panel pointer-events-none fixed top-24 left-1/2 z-20 max-w-[88vw] -translate-x-1/2 rounded-lg px-3.5 py-1.5 text-center text-xs font-semibold text-[#fff4d6] sm:top-5 sm:text-sm"
+            >
+              {hud.toast.text}
+            </div>
+          )}
+
+          {/* Selected Tile Action & Build Preview Bar */}
+          {hud.mode === 'PLAYING' && hud.selectedTile && (
+            <div
+              className={`wood-panel fixed bottom-18 left-1/2 z-20 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-lg border-2 px-2.5 py-1.5 text-xs text-[#fff4d6] sm:bottom-20 sm:gap-3 sm:px-3 ${
+                hud.selectedTile.isBuildPreview
+                  ? hud.selectedTile.valid
+                    ? 'border-[#5bd464]'
+                    : 'border-[#e05252]'
+                  : 'border-[#f4d3a1]/45'
+              }`}
+            >
+              <div className="min-w-0 leading-tight">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <span className="max-w-36 truncate sm:max-w-52">
+                    {hud.selectedTile.label ?? `Tile (${hud.selectedTile.tx}, ${hud.selectedTile.ty})`}
+                  </span>
+                  <span className="hidden text-[10px] text-[#d9bd8c] tabular-nums sm:inline">
+                    ({hud.selectedTile.tx},{hud.selectedTile.ty})
+                  </span>
+                </div>
+                {(hud.selectedTile.fuelPct !== undefined || hud.selectedTile.hpPct !== undefined) && (
+                  <div className="mt-0.5 flex items-center gap-2 text-[10px] font-bold tabular-nums">
+                    {hud.selectedTile.fuelPct !== undefined && (
+                      <span className="text-[#ffb86c]">Fuel {Math.round(hud.selectedTile.fuelPct)}%</span>
+                    )}
+                    {hud.selectedTile.hpPct !== undefined && (
+                      <span className="text-[#a8e68f]">HP {Math.round(hud.selectedTile.hpPct)}%</span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={!hud.selectedTile.valid}
+                onClick={() => engineRef.current?.confirmSelectedTile()}
+                className={`flex shrink-0 items-center gap-1 rounded px-2.5 py-1 font-pixel text-[10px] whitespace-nowrap ${
+                  !hud.selectedTile.valid
+                    ? 'cursor-not-allowed bg-[#5a4236] text-[#bda89c]'
+                    : hud.selectedTile.isDemolishTarget
+                      ? 'border border-[#ff9d9d] bg-[#a8322c] text-white'
+                      : 'leaf-button'
+                }`}
+              >
+                <Check className="h-3.5 w-3.5" />
+                {hud.selectedTile.isDemolishTarget
+                  ? 'DEMOLISH'
+                  : hud.selectedTile.isMovePreview
+                    ? 'MOVE HERE'
+                    : hud.selectedTile.isBuildPreview
+                      ? 'PLACE'
+                      : hud.targetShortLabel ?? 'USE'}
+              </button>
+
+              {hud.selectedTile.canManageBuilding && hud.interactionMode === 'normal' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.startMoveSelected()}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#2b3a4a] bg-[#2f6f99] text-white hover:bg-[#3d88ba]"
+                    title="Move building"
+                    aria-label="Move building"
+                  >
+                    <Move className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.requestDemolishSelected()}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#2b120f] bg-[#8f2e28] text-white hover:bg-[#b53a33]"
+                    title="Demolish building"
+                    aria-label="Demolish building"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => engineRef.current?.clearSelectedTile()}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#2b120f] bg-[#5e382e] text-white hover:bg-[#7d493c]"
+                aria-label="Cancel selection"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Active Move/Demolish Mode Banner */}
+          {hud.mode === 'PLAYING' && hud.interactionMode !== 'normal' && (
+            <div
+              className={`fixed top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border-2 px-3 py-1 text-[11px] font-bold text-white shadow-lg ${
+                hud.interactionMode === 'demolish'
+                  ? 'border-[#ff8e8e] bg-[#7a201c]/92'
+                  : 'border-[#7be6ff] bg-[#1c4b66]/92'
+              }`}
+            >
+              {hud.interactionMode === 'demolish' ? (
+                <span>Demolish Mode · Tap a building</span>
+              ) : (
+                <span>
+                  {hud.movingBuilding
+                    ? `Moving ${hud.movingBuilding.label} · Tap destination`
+                    : 'Move Mode · Tap your building'}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setInteractionMode('normal')}
+                className="rounded bg-black/35 px-2 py-0.5 text-[10px] hover:bg-black/55"
+              >
+                Done
+              </button>
+            </div>
+          )}
+
+          {/* Separate Context Prompts: ATTACK (red) & USE/INTERACT (gold) */}
+          {hud.mode === 'PLAYING' && !showTouch && (hud.canAttack || (!hud.selectedTile && hud.targetLabel)) && (
+            <div className="fixed bottom-18 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 sm:bottom-20">
+              {hud.canAttack && hud.attackTargetLabel && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.triggerAttack()}
+                  className="flex items-center gap-2 rounded-lg border-2 border-[#ff8e80]/80 bg-[#5e1812]/92 px-3 py-1.5 text-xs font-semibold text-[#ffe0d9] shadow-lg transition-transform hover:scale-105 active:scale-95"
+                >
+                  <span className="font-pixel rounded bg-[#9e271b] px-1.5 py-0.5 text-[10px] text-[#fff0c4]">
+                    Space
+                  </span>
+                  <span className="whitespace-nowrap">Attack {hud.attackTargetLabel}</span>
+                </button>
+              )}
+              {!hud.selectedTile && hud.targetLabel && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.triggerInteract()}
+                  className="wood-panel flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold text-[#fff2c2] transition-transform hover:scale-105 active:scale-95"
+                >
+                  <span className="font-pixel rounded bg-[#6b4829] px-1.5 py-0.5 text-[10px] text-[#ffe899]">
+                    E
+                  </span>
+                  <span className="whitespace-nowrap">{hud.targetLabel}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Android Touch Controls */}
+          {hud.mode === 'PLAYING' && showTouch && (
+            <TouchControls
+              onVectorChange={(x, y) => engineRef.current?.setTouchVector(x, y)}
+              onInteract={() => {
+                if (hud.selectedTile) engineRef.current?.confirmSelectedTile();
+                else engineRef.current?.triggerInteract();
+              }}
+              onAttack={() => engineRef.current?.triggerAttack()}
+              onCancel={() => engineRef.current?.clearSelectedTile()}
+              onDodge={() => engineRef.current?.triggerDodge()}
+              onSprintChange={(active) => engineRef.current?.setTouchSprint(active)}
+              onOpenInventory={() => setModal('inventory')}
+              onOpenMagic={() => setShowMagicModal(true)}
+              ghostCount={hud.activeGhosts.length}
+              maxGhosts={hud.maxActiveGhosts}
+              onDive={() => engineRef.current?.triggerDive()}
+              onToggleBoat={() => engineRef.current?.toggleBoat()}
+              inWater={!hud.activeInterior && (hud.inShallowWater || hud.isSwimming || hud.inBoat)}
+              inDeepWater={!hud.activeInterior && (hud.isSwimming || hud.inBoat)}
+              isDiving={!hud.activeInterior && hud.isDiving}
+              hasBoat={hud.hasBoat}
+              inBoat={!hud.activeInterior && hud.inBoat}
+              actionLabel={hud.selectedTile?.label ?? hud.targetLabel}
+              shortActionLabel={hud.selectedTile?.isBuildPreview ? 'Build' : hud.targetShortLabel}
+              attackTargetLabel={hud.attackTargetLabel}
+              canAttack={hud.canAttack}
+              attackReady={hud.attackReady}
+              canInteract={hud.selectedTile ? hud.selectedTile.valid : hud.canInteract}
+              hasSelection={Boolean(hud.selectedTile)}
+              isBuildPreview={Boolean(hud.selectedTile?.isBuildPreview)}
+              selectionValid={hud.selectedTile ? hud.selectedTile.valid : true}
+              dodgeReady={hud.dodgeReady}
+            />
+          )}
+
+          {/* Bottom Hotbar */}
+          <div className="fixed bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 sm:bottom-4">
+            <div className="wood-panel flex items-center gap-1 rounded-xl p-1.5 sm:gap-1.5">
+              {hotbarSlots.map((slot, idx) => {
+                const active = hud.selectedSlot === idx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      if (active && slot) engineRef.current?.useSlot(idx);
+                      else engineRef.current?.setSelectedSlot(idx);
+                    }}
+                    title={slot ? ITEMS[slot.item].name : `Slot ${idx + 1}`}
+                    className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-transform active:scale-95 sm:h-12 sm:w-12 ${
+                      active ? 'wood-slot-active' : 'wood-slot'
+                    }`}
+                  >
+                    <span className="font-pixel pointer-events-none absolute top-0.5 left-1 text-[8px] text-[#c7ab80]/75">
+                      {idx + 1}
+                    </span>
+                    {slot && (
+                      <>
+                        <ItemIcon atlas={atlas} item={slot.item} size={26} />
+                        {slot.count > 1 && (
+                          <span className="font-pixel pointer-events-none absolute right-0.5 bottom-0.5 text-[9px] leading-none text-[#fff5d6] drop-shadow-[0_1px_0_#1c1108] tabular-nums">
+                            {slot.count}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+
+              {!hud.activeInterior && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.setInteractionMode(hud.interactionMode === 'move' ? 'normal' : 'move')
+                    }
+                    className={`ml-0.5 flex h-10 w-10 items-center justify-center rounded-lg border-2 sm:h-12 sm:w-12 ${
+                      hud.interactionMode === 'move'
+                        ? 'border-[#7be6ff] bg-[#2a6b94] text-white'
+                        : 'wood-button'
+                    }`}
+                    title="Move Buildings"
+                    aria-label="Move buildings"
+                  >
+                    <Move className="h-4 w-4 sm:h-5 sm:w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.setInteractionMode(hud.interactionMode === 'demolish' ? 'normal' : 'demolish')
+                    }
+                    className={`ml-0.5 flex h-10 w-10 items-center justify-center rounded-lg border-2 sm:h-12 sm:w-12 ${
+                      hud.interactionMode === 'demolish'
+                        ? 'border-[#ff8e8e] bg-[#a8322c] text-white'
+                        : 'wood-button'
+                    }`}
+                    title="Demolish Mode"
+                    aria-label="Demolish mode"
+                  >
+                    <Trash2 className="h-4 w-4 sm:h-5 sm:w-5" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setModal('village')}
+                className="wood-button ml-0.5 flex h-10 w-10 items-center justify-center rounded-lg sm:h-12 sm:w-12"
+                title="Village (V)"
+                aria-label="Open village"
+              >
+                <Users className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal('world')}
+                className="wood-button relative ml-0.5 flex h-10 w-10 items-center justify-center rounded-lg sm:h-12 sm:w-12"
+                title="World Ecosystem"
+                aria-label="Open world ecosystem"
+              >
+                <Globe className="h-5 w-5" />
+                {Boolean(
+                  hud.ecosystem?.activeDragonDisasterId ||
+                    hud.ecosystem?.activeRaidTribeId ||
+                    hud.ecosystem?.captives.some((c) => !c.rescued)
+                ) && (
+                  <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full border border-[#1f120b] bg-[#ff4a6b]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal('inventory')}
+                className="wood-button ml-0.5 flex h-10 w-10 items-center justify-center rounded-lg sm:h-12 sm:w-12"
+                title="Menu & Bag (I)"
+                aria-label="Open menu and bag"
+              >
+                <Backpack className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Indoor Header Action Bar */}
+          {hud.activeInterior && (
+            <div className="fixed top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#3a2415] bg-[#2c1b12]/92 px-3 py-1.5 text-xs font-bold text-[#f7e7c4] shadow-lg">
+              <Home className="h-3.5 w-3.5 text-[#ffd97d]" />
+              <span>{hud.activeInterior.name}</span>
+              {hud.activeInterior.ownerType === 'player' && hud.activeInterior.level < 3 && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.expandActivePlayerHouse()}
+                  className="rounded border border-[#d9a441] bg-[#5c3e18] px-2 py-0.5 text-[10px] text-[#ffe899]"
+                >
+                  Expand ({hud.activeInterior.level * 120}g)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => engineRef.current?.exitInterior()}
+                className="rounded border border-[#e0d3bd]/40 bg-[#6e3b2e] px-2 py-0.5 text-[10px] text-white"
+              >
+                Exit
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Pause Overlay */}
+      {hud.mode === 'PAUSED' && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-6 text-center">
+            <h2 className="font-pixel text-lg text-[#3a2415]">Paused</h2>
+            <p className="text-xs font-medium text-[#6e4c30] tabular-nums">
+              {hud.season} · Day {hud.day} · {hud.timeString} · Seed {hud.seed}
+            </p>
+            <div className="w-full rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5 text-left">
+              <div className="mb-1.5 text-[11px] font-bold text-[#4a311f]">Time Speed</div>
+              <div className="grid grid-cols-4 gap-1">
+                {[0.5, 1, 1.5, 2].map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => engineRef.current?.setTimeSpeed(sp)}
+                    className={`rounded border px-2 py-1 font-pixel text-[10px] ${
+                      hud.timeSpeed === sp
+                        ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
+                        : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
+                    }`}
+                  >
+                    {sp}×
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2.5 flex items-center justify-between">
+                <span className="text-[11px] font-bold text-[#4a311f]">Low-FX (Android)</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setLowFx(!hud.lowFx)}
+                  className={`rounded border px-2.5 py-1 font-pixel text-[10px] ${
+                    hud.lowFx
+                      ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
+                      : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
+                  }`}
+                >
+                  {hud.lowFx ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-[11px] font-bold text-[#4a311f]">Collision Debug</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setDebugColliders(!hud.debugColliders)}
+                  className={`rounded border px-2.5 py-1 font-pixel text-[10px] ${
+                    hud.debugColliders
+                      ? 'border-[#2f1c10] bg-[#c97a2e] text-white'
+                      : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
+                  }`}
+                >
+                  {hud.debugColliders ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-[11px] font-bold text-[#4a311f]">Perf Monitor (F3)</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setShowPerfOverlay(!hud.showPerfOverlay)}
+                  className={`rounded border px-2.5 py-1 font-pixel text-[10px] ${
+                    hud.showPerfOverlay
+                      ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
+                      : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
+                  }`}
+                >
+                  {hud.showPerfOverlay ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="mt-2.5">
+                <div className="mb-1 flex justify-between text-[11px] font-bold text-[#4a311f]">
+                  <span>Player Aging Speed</span>
+                  <span className="tabular-nums">Age +{Math.floor(hud.civilization.playerAgeDays)}d</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {[0, 0.15, 0.5, 1].map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => engineRef.current?.setPlayerAgingSpeed(sp)}
+                      className={`rounded border px-1 py-1 font-pixel text-[10px] ${
+                        hud.civilization.playerAgingSpeed === sp
+                          ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
+                          : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
+                      }`}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="mt-1 flex w-full flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setMode('PLAYING')}
+                className="leaf-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Resume
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void engineRef.current?.refreshSaveSlots();
+                    setSaveModalMode('save');
+                  }}
+                  className="leaf-button flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Save Game
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void engineRef.current?.refreshSaveSlots();
+                    setSaveModalMode('load');
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border-2 border-[#234566] bg-[#3b72a6] py-2 text-xs font-bold text-white"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Load Game
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  engineRef.current?.setMode('PLAYING');
+                  setShowMagicModal(true);
+                }}
+                className="flex items-center justify-center gap-2 rounded-lg border-2 border-[#2a1c4d] bg-[#4c3485] py-2 text-xs font-bold text-white"
+              >
+                <Ghost className="h-4 w-4 text-[#7de8ff]" />
+                Magic: Ghost Army ({hud.activeGhosts.length}/{hud.maxActiveGhosts})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  engineRef.current?.setMode('PLAYING');
+                  setModal('customize');
+                }}
+                className="wood-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold"
+              >
+                <Shirt className="h-4 w-4" />
+                Customize Traveler
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startNewGame()}
+                className="wood-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold"
+              >
+                <RotateCcw className="h-4 w-4" />
+                New World
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sleep Confirmation Modal (Beds Only!) */}
+      {hud.sleepPrompt && hud.mode === 'PLAYING' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-5 text-center">
+            <BedDouble className="h-8 w-8 text-[#5c3b24]" />
+            <h2 className="font-pixel text-sm text-[#3a2415]">Sleep Until Morning?</h2>
+            <div className="text-xs font-semibold text-[#5b3d26]">
+              {hud.sleepPrompt.bedLabel} · Recover {hud.sleepPrompt.hpGainPct}% HP &amp; {hud.sleepPrompt.staminaGainPct}% Stamina
+            </div>
+            {hud.sleepPrompt.blockedReason ? (
+              <div className="w-full rounded border border-[#b8423c]/60 bg-[#fde8e6] px-3 py-2 text-xs font-bold text-[#8c231c]">
+                {hud.sleepPrompt.blockedReason}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#6e4c30]">
+                Saves your progress and advances safely to Dawn (6:30 AM).
+              </p>
+            )}
+            <div className="flex w-full gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.cancelSleep()}
+                className="wood-button flex-1 rounded-lg py-2 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(hud.sleepPrompt.blockedReason)}
+                onClick={() => engineRef.current?.confirmSleep()}
+                className="leaf-button flex-1 rounded-lg py-2 text-xs font-bold disabled:opacity-50"
+              >
+                Sleep
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Demolition Confirmation Modal */}
+      {hud.demolishPrompt && hud.mode === 'PLAYING' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-5 text-center">
+            <Trash2 className="h-8 w-8 text-[#a8322c]" />
+            <h2 className="font-pixel text-sm text-[#3a2415]">Demolish {hud.demolishPrompt.label}?</h2>
+            <div className="text-xs font-semibold text-[#5b3d26]">
+              Condition: {hud.demolishPrompt.hpPct}% HP
+            </div>
+            {hud.demolishPrompt.refund.length > 0 && (
+              <div className="w-full rounded border border-[#4a311f]/20 bg-[#faf0d8] px-3 py-2 text-xs text-[#3a2415]">
+                <div className="mb-1 text-[10px] font-bold uppercase text-[#7a5a3c]">Material Refund</div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {hud.demolishPrompt.refund.map((r) => (
+                    <span key={r.item} className="rounded bg-[#e8d7b5] px-2 py-0.5 text-[11px] font-bold">
+                      +{r.count} {ITEMS[r.item].name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {hud.demolishPrompt.warningText && (
+              <div className="w-full rounded border border-[#c98b2c]/60 bg-[#fff5d8] px-3 py-2 text-[11px] font-bold text-[#7d4c10]">
+                {hud.demolishPrompt.warningText}
+              </div>
+            )}
+            {hud.demolishPrompt.blockedReason && (
+              <div className="w-full rounded border border-[#b8423c]/60 bg-[#fde8e6] px-3 py-2 text-xs font-bold text-[#8c231c]">
+                {hud.demolishPrompt.blockedReason}
+              </div>
+            )}
+            <div className="flex w-full gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.cancelDemolish()}
+                className="wood-button flex-1 rounded-lg py-2 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(hud.demolishPrompt.blockedReason)}
+                onClick={() => engineRef.current?.confirmDemolish()}
+                className="flex-1 rounded-lg border-2 border-[#3d120f] bg-[#b53a33] py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                Demolish
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Name Your Child Modal */}
+      {hud.family.pendingChildName && hud.mode === 'PLAYING' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
+          <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-5 text-center">
+            <Heart className="h-8 w-8 fill-[#d95b7a] text-[#a84a68]" />
+            <h2 className="font-pixel text-sm text-[#3a2415]">Welcome Your Child!</h2>
+            <p className="text-xs text-[#6e4c30]">Choose a name for your newborn baby.</p>
+            <input
+              type="text"
+              value={childNameDraft}
+              onChange={(e) => setChildNameDraft(e.target.value)}
+              placeholder="e.g. Luma"
+              maxLength={14}
+              className="w-full rounded-lg border-2 border-[#5a3b24]/40 bg-[#fff9ea] px-3 py-2 text-center text-sm font-bold text-[#3a2415] outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                engineRef.current?.setChildName(childNameDraft);
+                setChildNameDraft('');
+              }}
+              className="leaf-button w-full rounded-lg py-2 text-sm font-bold"
+            >
+              Confirm Name
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Character Customization Modal */}
+      {modal === 'customize' && (
+        <CustomizeModal
+          appearance={hud.appearance}
+          onChange={(next) => engineRef.current?.setAppearance(next)}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {/* Unified RPG Menu Modal */}
+      {modal !== 'none' && modal !== 'customize' && hud.mode !== 'TITLE' && (
+        <GameMenuModal
+          tab={modal}
+          onTabChange={(next) => setModal(next)}
+          hud={hud}
+          engine={engineRef.current}
+          onClose={() => {
+            if (modal === 'crafting') engineRef.current?.setActiveCraftingStation(null);
+            setModal('none');
+          }}
+        />
+      )}
+
+      {/* Save / Load 3-Slot Modal (IndexedDB + Backup) */}
+      {saveModalMode && (
+        <SaveSlotsModal
+          hud={hud}
+          engine={engineRef.current}
+          mode={saveModalMode}
+          onClose={() => setSaveModalMode(null)}
+        />
+      )}
+
+      {/* Magic: Ghost Army Summoning Modal */}
+      {showMagicModal && hud.mode !== 'TITLE' && (
+        <MagicModal
+          hud={hud}
+          engine={engineRef.current}
+          onClose={() => setShowMagicModal(false)}
+        />
+      )}
+
+      {/* Atomic Buy / Sell Confirmation Modal (Always on top!) */}
+      {hud.pendingTrade && hud.mode !== 'TITLE' && (
+        <TradeConfirmModal
+          trade={hud.pendingTrade}
+          processing={hud.tradeProcessing}
+          engine={engineRef.current}
+        />
+      )}
+    </div>
+  );
+}
+
+function HudBar({
+  icon,
+  val,
+  max,
+  gradient,
+}: {
+  icon: React.ReactNode;
+  val: number;
+  max: number;
+  gradient: string;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      {icon}
+      <div className="relative h-2.5 flex-1 overflow-hidden rounded-sm border border-[#1f120b] bg-[#24150d]">
+        <div
+          className={`h-full bg-gradient-to-b ${gradient} transition-[width] duration-150`}
+          style={{ width: `${Math.max(0, Math.min(100, (val / max) * 100))}%` }}
+        />
+      </div>
+      <span className="font-pixel w-7 text-right text-[9px] text-[#fdf3dc] tabular-nums">{val}</span>
+    </div>
+  );
+}
