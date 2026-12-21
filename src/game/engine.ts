@@ -283,6 +283,21 @@ import {
   ensureWorldPopulation,
   stepWorldPopulation,
 } from './worldPopulation';
+import {
+  NPC_HERO_POWER_LABELS,
+  advanceNpcHeroDay,
+  checkImperialHeroEligibility,
+  createEmptyLuminousStag,
+  createGlowingSpritePool,
+  drawGlowingSprite,
+  drawLuminousStagSprite,
+  drawNpcHeroSprite,
+  grantImperialRecognition,
+  normalizeHeroSystems,
+  recordHeroThreatDefeat,
+  type GlowingSpriteEntity,
+  type LuminousStagEntity,
+} from './heroSystems';
 import type {
   DragonEntity,
   EcosystemState,
@@ -542,6 +557,10 @@ export class ElariaEngine {
   private mythicCheckAccum = 0;
   private watchtowerFireAccum = 0;
   private panicPulseAccum = 0;
+  private luminousStag: LuminousStagEntity = createEmptyLuminousStag();
+  private glowingSprites: GlowingSpriteEntity[] = createGlowingSpritePool(6);
+  private magicCreatureSpawnAccum = 0;
+  private heroNpcAiAccum = 0;
   private prewarmMoveDirX = 0;
   private prewarmMoveDirY = 0;
   private preSitPos: { x: number; y: number } | null = null;
@@ -579,7 +598,9 @@ export class ElariaEngine {
   private viewWidth = 1;
   private viewHeight = 1;
   private basePixelScale = 2;
-  private pixelScale = 2;
+  private cameraZoom = 0.8;
+  private pixelScale = 1.6;
+  private cancelBlockClickUntil = 0;
 
   private keys = new Set<string>();
   private touchVec = { x: 0, y: 0 };
@@ -597,6 +618,16 @@ export class ElariaEngine {
   private sleepFade = 0;
   private sleepCallback: (() => void) | null = null;
   private activityBar: ActivityBar | null = null;
+
+  // Black Market tactical buff timers & transient pooled world state (zero save bloat)
+  private smokeStealthTimer = 0;
+  private speedBuffTimer = 0;
+  private attackBuffTimer = 0;
+  private ecoBreedAccum = 0;
+  private activeTraps: { x: number; y: number; timer: number }[] = [];
+  private carcasses: { x: number; y: number; timer: number; meat: number; kind: Animal['kind'] }[] = [];
+  private threatPtsPool: { x: number; y: number }[] = [];
+  private visNpcsPool: NonNullable<NonNullable<EcosystemState['livingWorld']>['worldPopulation']>['npcs'] = [];
 
   private removedObjectKeys = new Set<string>();
   private addedObjectMap = new Map<
@@ -905,11 +936,26 @@ export class ElariaEngine {
     this.lightCanvas.width = Math.max(1, Math.floor(w / 4));
     this.lightCanvas.height = Math.max(1, Math.floor(h / 4));
 
-    if (w < 520) this.basePixelScale = 1.6;
-    else if (w < 900) this.basePixelScale = 1.9;
-    else if (w < 1300) this.basePixelScale = 2.15;
-    else this.basePixelScale = 2.35;
-    this.pixelScale = this.player?.lookoutActive ? this.basePixelScale * 0.6 : this.basePixelScale;
+    // Balanced base pixel scale multiplied by user cameraZoom (default 0.8 = comfortably zoomed out!)
+    const minDim = Math.min(w, h);
+    if (w < 520) this.basePixelScale = 1.8;
+    else if (minDim < 500) this.basePixelScale = 1.85;
+    else if (w < 900) this.basePixelScale = 2.05;
+    else if (w < 1300) this.basePixelScale = 2.25;
+    else this.basePixelScale = 2.45;
+    this.applyPixelScale();
+  }
+
+  public setCameraZoom(zoom: number): void {
+    const clamped = Math.max(0.65, Math.min(1.5, zoom));
+    if (Math.abs(this.cameraZoom - clamped) < 0.001) return;
+    this.cameraZoom = clamped;
+    this.applyPixelScale();
+  }
+
+  private applyPixelScale(): void {
+    const lookoutFactor = this.player?.lookoutActive ? 0.65 : 1;
+    this.pixelScale = Math.max(0.95, this.basePixelScale * this.cameraZoom * lookoutFactor);
   }
 
   public hasSave(): boolean {
@@ -978,6 +1024,10 @@ export class ElariaEngine {
     this.mythicCheckAccum = 0;
     this.watchtowerFireAccum = 0;
     this.panicPulseAccum = 0;
+    this.luminousStag.active = false;
+    for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
+    this.magicCreatureSpawnAccum = 0;
+    this.heroNpcAiAccum = 0;
     this.hudSlowCacheDirty = true;
     this.hudSlowCacheTime = -999;
     this.cachedEcoHud = undefined;
@@ -1041,7 +1091,7 @@ export class ElariaEngine {
     this.attackCooldown = 0;
     this.activeVillagerId = null;
     this.selectedSlot = 0;
-    this.pixelScale = this.basePixelScale;
+    this.applyPixelScale();
     this.magic = createInitialMagicState();
     this.activeGhosts = [];
     this.ghostProjectiles = [];
@@ -1198,6 +1248,10 @@ export class ElariaEngine {
       this.mythicCheckAccum = 0;
       this.watchtowerFireAccum = 0;
       this.panicPulseAccum = 0;
+      this.luminousStag.active = false;
+      for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
+      this.magicCreatureSpawnAccum = 0;
+      this.heroNpcAiAccum = 0;
       this.hudSlowCacheDirty = true;
       this.hudSlowCacheTime = -999;
       this.cachedEcoHud = undefined;
@@ -2331,6 +2385,344 @@ export class ElariaEngine {
       return true;
     }
 
+    // --- Black Market Tactical, Potion, Document & Mystery Items ---
+    const slotItem = slot.item;
+    if (slotItem === 'smoke_bomb') {
+      this.removeItemAt(index, 1);
+      this.smokeStealthTimer = Math.max(this.smokeStealthTimer, 10);
+      for (let i = 0; i < this.monsters.length; i++) {
+        const m = this.monsters[i];
+        if (Math.hypot(m.x - this.player.x, m.y - this.player.y) < 180) {
+          m.aggro = false;
+        }
+      }
+      if (this.stalker?.active && Math.hypot(this.stalker.x - this.player.x, this.stalker.y - this.player.y) < 220) {
+        this.stalker.behavior = 'distracted';
+        this.stalker.distractTimer = Math.max(this.stalker.distractTimer, 6);
+      }
+      for (let i = 0; i < this.village.villagers.length; i++) {
+        const v = this.village.villagers[i];
+        if (v.profession === 'guard' && Math.hypot(v.x - this.player.x, v.y - this.player.y) < 170) {
+          v.angryTimer = 0;
+        }
+      }
+      sound.playForage();
+      this.spawnParticles(this.player.x, this.player.y - 10, '#cfd8e3', 24, 95);
+      this.spawnFloatingText(this.player.x, this.player.y - 36, 'STEALTH 10s', '#dce9f7');
+      this.showToast('Bom asap meledak! Kamu tersembunyi dari musuh & penjaga selama 10 detik.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'shadow_tonic') {
+      this.removeItemAt(index, 1);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 70);
+      this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 85);
+      this.player.mana = Math.min(this.player.maxMana, this.player.mana + 65);
+      this.speedBuffTimer = Math.max(this.speedBuffTimer, 20);
+      this.attackBuffTimer = Math.max(this.attackBuffTimer, 20);
+      sound.playEat();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#c084ff', 18, 78);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'SHADOW SURGE!', '#d8b4fe');
+      this.showToast('Shadow Tonic aktif! HP/MP/ST pulih + Kecepatan & Serangan +20 dtk.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'black_lotus_elixir') {
+      this.removeItemAt(index, 1);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + (def.healHp ?? 90));
+      this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + (def.healStamina ?? 100));
+      this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + (def.healHunger ?? 20));
+      this.player.mana = Math.min(this.player.maxMana, this.player.mana + 50);
+      this.speedBuffTimer = Math.max(this.speedBuffTimer, 12);
+      sound.playEat();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#7de8ff', 16, 72);
+      this.spawnFloatingText(this.player.x, this.player.y - 36, 'Black Lotus!', '#9cf2ff');
+      this.showToast('Black Lotus Elixir diminum! Vitalitas & fokus pulih besar.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'hunter_snare') {
+      const off = this.dirOffset();
+      const tx = this.player.x + off.dx * TILE_SIZE;
+      const ty = this.player.y + off.dy * TILE_SIZE;
+      if (this.activeTraps.length >= 12) this.activeTraps.shift();
+      this.activeTraps.push({ x: tx, y: ty, timer: 90 });
+      this.removeItemAt(index, 1);
+      sound.playMine();
+      this.spawnParticles(tx, ty, '#c2935e', 10, 48);
+      this.spawnFloatingText(tx, ty - 22, 'Trap Armed', '#ffe099');
+      this.showToast('Perangkap berburu terpasang! Monster/satwa yang melintas akan terjerat.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'mystery_curio') {
+      this.removeItemAt(index, 1);
+      this.checkIllegalItemUseNearGuards(def.name, 1);
+      const roll = Math.random();
+      sound.playAchievement();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#f4c65b', 22, 85);
+      if (roll < 0.28) {
+        const gold = 80 + Math.floor(Math.random() * 140);
+        this.player.coins += gold;
+        this.spawnFloatingText(this.player.x, this.player.y - 38, `+${gold}g!`, '#ffd666');
+        this.showToast(`Kotak Misterius berisi koin kuno! +${gold}g.`);
+      } else if (roll < 0.52) {
+        const bonusPool: ItemId[] = ['shadow_tonic', 'smoke_bomb', 'pearl', 'crystal', 'hunter_snare', 'healing_potion'];
+        const prize = bonusPool[Math.floor(Math.random() * bonusPool.length)];
+        this.addItem(prize, 1, false);
+        this.spawnFloatingText(this.player.x, this.player.y - 38, ITEMS[prize].name, '#8ef5ff');
+        this.showToast(`Kotak Misterius membuka harta: ${ITEMS[prize].name}!`);
+      } else if (roll < 0.78) {
+        this.attackBuffTimer = Math.max(this.attackBuffTimer, 30);
+        this.speedBuffTimer = Math.max(this.speedBuffTimer, 30);
+        this.player.mana = this.player.maxMana;
+        this.spawnFloatingText(this.player.x, this.player.y - 38, 'Arcane Blessing!', '#c084ff');
+        this.showToast('Aura misterius menyelimutimu! Serangan & kecepatan naik 30 dtk.');
+      } else {
+        this.smokeStealthTimer = Math.max(this.smokeStealthTimer, 8);
+        this.player.stamina = Math.max(10, this.player.stamina - 15);
+        this.spawnParticles(this.player.x, this.player.y - 12, '#7d4cb8', 24, 90);
+        this.spawnFloatingText(this.player.x, this.player.y - 38, 'Shadow Mist!', '#c799ff');
+        this.showToast('Kabut gelap meledak! Sedikit menguras stamina, tapi kamu menghilang 8 dtk.');
+      }
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'secret_intel_scroll') {
+      const bm = this.ensureBlackMarket();
+      const hidden = bm.sites.find((s) => !s.discovered);
+      this.removeItemAt(index, 1);
+      this.checkIllegalItemUseNearGuards(def.name, 1);
+      if (hidden) {
+        hidden.discovered = true;
+        hidden.unlocked = true;
+        hidden.merchant.met = true;
+        this.pinWorldLocation(hidden.mapTx, hidden.mapTy, hidden.name, '#c77dff');
+        this.showBanner('rare', 'Lokasi Pasar Gelap Terungkap!', `${hidden.name} kini ditandai di peta duniamu.`);
+      } else {
+        bm.network.influence += 10;
+        bm.network.reputation = Math.min(100, bm.network.reputation + 8);
+        this.player.coins += 65;
+        this.showToast('Semua pasar gelap sudah terungkap! Intel dijual seharga +65g (+10 Pengaruh).');
+      }
+      sound.playClick();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#e6b8ff', 14, 65);
+      this.hudSlowCacheDirty = true;
+      this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'dungeon_map') {
+      this.removeItemAt(index, 1);
+      const emp = this.ensureEmpire();
+      const hiddenLoc = emp.locations.find((l) => !l.discovered);
+      if (hiddenLoc) {
+        hiddenLoc.discovered = true;
+        this.pinWorldLocation(hiddenLoc.mapTx, hiddenLoc.mapTy, hiddenLoc.name, '#ffd97d');
+        this.showBanner('rare', 'Peta Kuno Terbaca!', `Lokasi baru ditandai: ${hiddenLoc.name}.`);
+      } else {
+        this.player.coins += 75;
+        this.gainSkillXp('combat', 35);
+        this.showToast('Peta sudah lengkap! Kamu menjual catatan ekspedisi (+75g).');
+      }
+      sound.playClick();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#ffe07d', 14, 65);
+      this.hudSlowCacheDirty = true;
+      this.emitHud();
+      return true;
+    }
+
+    if (
+      slotItem === 'doc_defense_map' ||
+      slotItem === 'doc_army_plan' ||
+      slotItem === 'doc_trade_intel' ||
+      slotItem === 'doc_official_list' ||
+      slotItem === 'doc_fortress_weakness' ||
+      slotItem === 'doc_weapon_blueprint' ||
+      slotItem === 'doc_conflict_intel'
+    ) {
+      const lw = this.ensureLivingWorld();
+      const alreadyRead = lw.readDocuments.includes(slotItem);
+      if (!alreadyRead) {
+        lw.readDocuments.push(slotItem);
+        this.checkIllegalItemUseNearGuards(def.name, 2);
+        this.player.coins += 45;
+        this.gainSkillXp('combat', 30);
+        sound.playAchievement();
+        this.spawnParticles(this.player.x, this.player.y - 14, '#ffe699', 16, 65);
+        this.showBanner('rare', 'Dokumen Rahasia Dibaca', `${def.name} — memberi keuntungan taktis & +45g intel!`);
+      } else {
+        this.removeItemAt(index, 1);
+        this.checkIllegalItemUseNearGuards(def.name, 1);
+        this.player.coins += 95;
+        sound.playCoin();
+        this.showToast(`Salinan ${def.name} dijual ke informan (+95g).`);
+      }
+      this.hudSlowCacheDirty = true;
+      this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'forged_identity') {
+      this.useForgedIdentity();
+      for (let i = 0; i < this.village.villagers.length; i++) {
+        this.village.villagers[i].angryTimer = 0;
+      }
+      this.spawnParticles(this.player.x, this.player.y - 14, '#d9f0ff', 12, 58);
+      return true;
+    }
+
+    if (slotItem === 'lockpick_set') {
+      // Try nearest unopened treasure_chest first, then nearest theftTarget
+      let bestChest: WorldObject | null = null;
+      let bestD = 96;
+      for (const obj of this.world.objects) {
+        if (obj.type === 'treasure_chest' && !obj.opened) {
+          const d = Math.hypot((obj.tx + 0.5) * TILE_SIZE - this.player.x, (obj.ty + 0.5) * TILE_SIZE - this.player.y);
+          if (d < bestD) {
+            bestD = d;
+            bestChest = obj;
+          }
+        }
+      }
+      if (bestChest) {
+        bestChest.opened = true;
+        this.openedChests.add(`${bestChest.tx},${bestChest.ty}`);
+        this.removeItemAt(index, 1);
+        this.checkIllegalItemUseNearGuards(def.name, 1);
+        const bonusGold = 55 + Math.floor(Math.random() * 75);
+        this.player.coins += bonusGold;
+        this.addItem('iron_ingot', 2, false);
+        sound.playCoin();
+        this.spawnParticles((bestChest.tx + 0.5) * TILE_SIZE, (bestChest.ty + 0.5) * TILE_SIZE, '#ffd666', 16, 70);
+        this.showToast(`Peti berhasil dibobol! +${bonusGold}g & 2 Iron Ingot.`);
+        this.saveGame();
+        this.emitHud();
+        return true;
+      }
+      const lw = this.ensureLivingWorld();
+      const target = lw.theftTargets.find((t) => t.robbedDay === undefined || this.day - t.robbedDay >= t.cooldownDays);
+      if (target) {
+        this.checkIllegalItemUseNearGuards(def.name, 2);
+        this.attemptTheft(target.id);
+        return true;
+      }
+      this.showToast('Dekati peti terkunci untuk membukanya dengan Lockpick Set.');
+      return false;
+    }
+
+    if (slotItem === 'stolen_chalice') {
+      this.removeItemAt(index, 1);
+      this.checkIllegalItemUseNearGuards(def.name, 2);
+      this.player.coins += 145;
+      sound.playCoin();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#e6f0ff', 14, 65);
+      this.spawnFloatingText(this.player.x, this.player.y - 36, '+145g (Fence)', '#ffd666');
+      this.showToast('Piala perak curian dilepas ke penadah gelap (+145g).');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'forbidden_tome') {
+      this.removeItemAt(index, 1);
+      this.checkIllegalItemUseNearGuards(def.name, 2);
+      this.player.mana = this.player.maxMana;
+      this.magic.xp += 60;
+      this.attackBuffTimer = Math.max(this.attackBuffTimer, 25);
+      sound.playStalkerWhisper();
+      this.spawnParticles(this.player.x, this.player.y - 16, '#b88cff', 24, 88);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'Forbidden Power!', '#d8b4fe');
+      this.showToast('Kitab Terlarang diserap! Mana penuh, +60 XP sihir & serangan naik 25 dtk.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'shadow_relic') {
+      this.removeItemAt(index, 1);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 45);
+      this.player.mana = Math.min(this.player.maxMana, this.player.mana + 45);
+      for (let i = 0; i < this.monsters.length; i++) {
+        const m = this.monsters[i];
+        const dx = m.x - this.player.x;
+        const dy = m.y - this.player.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 160 && d > 1) {
+          m.x += (dx / d) * 68;
+          m.y += (dy / d) * 68;
+          m.aggro = false;
+        }
+      }
+      sound.playStalkerWhisper();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#8b6bc9', 26, 105);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'Shadow Ward!', '#c7a4ff');
+      this.showToast('Shadow Relic memancarkan gelombang pelindung dan memukul mundur musuh!');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'smuggled_spice') {
+      this.removeItemAt(index, 1);
+      this.checkIllegalItemUseNearGuards(def.name, 1);
+      this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 35);
+      this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 60);
+      this.speedBuffTimer = Math.max(this.speedBuffTimer, 18);
+      sound.playEat();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#ff9f43', 14, 65);
+      this.spawnFloatingText(this.player.x, this.player.y - 36, 'Spice Rush!', '#ffbe76');
+      this.showToast('Rempah selundupan membakar semangat! Stamina pulih & lari lebih cepat 18 dtk.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'smuggled_silk') {
+      const nearNpc = this.village.villagers.find((v) => Math.hypot(v.x - this.player.x, v.y - this.player.y) < 90);
+      this.removeItemAt(index, 1);
+      if (nearNpc) {
+        this.player.coins += 130;
+        nearNpc.trust = Math.min(100, (nearNpc.trust ?? 20) + 12);
+        sound.playCoin();
+        this.spawnParticles(nearNpc.x, nearNpc.y - 14, '#c7a4ff', 14, 60);
+        this.showToast(`Sutra Malam dijual ke ${nearNpc.name} (+130g & kepercayaan naik)!`);
+      } else {
+        this.smokeStealthTimer = Math.max(this.smokeStealthTimer, 8);
+        sound.playForage();
+        this.spawnParticles(this.player.x, this.player.y - 14, '#8b6bc9', 14, 60);
+        this.showToast('Sutra Malam dipakai sebagai kerudung samaran selama 8 detik.');
+      }
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'shadow_fang' || slotItem === 'dragon_claw') {
+      this.removeItemAt(index, 1);
+      this.attackBuffTimer = Math.max(this.attackBuffTimer, slotItem === 'dragon_claw' ? 35 : 25);
+      sound.playHit();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#ff786b', 16, 75);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'ATK UP!', '#ffb8b0');
+      this.showToast(`${def.name} dioleskan ke senjata! Serangan +45% sementara.`);
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'dragon_scale') {
+      this.removeItemAt(index, 1);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 80);
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 4);
+      sound.playRest();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#ffd97d', 16, 72);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'SCALE WARD', '#ffe899');
+      this.showToast('Sisik Naga melindungi tubuhmu! HP +80 & kebal sesaat.');
+      this.emitHud();
+      return true;
+    }
+
     // Consume food & potions
     if (def.category === 'food' || def.category === 'potion') {
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + (def.healHp ?? 0));
@@ -2378,6 +2770,79 @@ export class ElariaEngine {
       return this.tryPlaceAt(index, tx, ty);
     }
     return false;
+  }
+
+  private getHeldItemUseLabel(): string | null {
+    const slot = this.inventory[this.selectedSlot];
+    if (!slot) return null;
+    switch (slot.item) {
+      case 'smoke_bomb': return 'Smoke';
+      case 'shadow_tonic': return 'Drink';
+      case 'black_lotus_elixir': return 'Drink';
+      case 'hunter_snare': return 'Trap';
+      case 'mystery_curio': return 'Open';
+      case 'secret_intel_scroll': return 'Intel';
+      case 'dungeon_map': return 'Map';
+      case 'doc_defense_map':
+      case 'doc_army_plan':
+      case 'doc_trade_intel':
+      case 'doc_official_list':
+      case 'doc_fortress_weakness':
+      case 'doc_weapon_blueprint':
+      case 'doc_conflict_intel':
+        return 'Read';
+      case 'forged_identity': return 'Forge ID';
+      case 'lockpick_set': return 'Pick';
+      case 'stolen_chalice': return 'Fence';
+      case 'forbidden_tome': return 'Absorb';
+      case 'shadow_relic': return 'Ward';
+      case 'smuggled_spice': return 'Spice';
+      case 'smuggled_silk': return 'Silk';
+      case 'shadow_fang':
+      case 'dragon_claw': return 'Imbue';
+      case 'dragon_scale': return 'Shield';
+      case 'shadow_charm': return 'Lure';
+      case 'rowboat_kit': return 'Boat';
+      default: {
+        const def = ITEMS[slot.item];
+        if (def.category === 'food') return 'Eat';
+        if (def.category === 'potion') return 'Drink';
+        return null;
+      }
+    }
+  }
+
+  private checkIllegalItemUseNearGuards(itemName: string, severity: number): void {
+    const disguised =
+      this.smokeStealthTimer > 0 ||
+      this.equipment.armor?.item === 'infiltration_cloak' ||
+      this.equipment.armor?.item === 'stealth_armor';
+    if (disguised) return;
+    let guardSpotted: Villager | null = null;
+    for (let i = 0; i < this.village.villagers.length; i++) {
+      const v = this.village.villagers[i];
+      if (v.profession === 'guard' && Math.hypot(v.x - this.player.x, v.y - this.player.y) < 165) {
+        guardSpotted = v;
+        break;
+      }
+    }
+    if (!guardSpotted) return;
+    guardSpotted.angryTimer = 18;
+    const emp = this.ensureEmpire();
+    emp.law.wantedLevel = Math.min(5, emp.law.wantedLevel + 1);
+    const bm = this.ensureBlackMarket();
+    createWitnessRecord(bm, {
+      crimeType: 'stolen_trade',
+      description: `${guardSpotted.name} melihatmu memakai barang ilegal (${itemName}).`,
+      severity,
+      bountyAmount: 55 * severity,
+      day: this.day,
+      witnessChance: 1,
+    });
+    this.village.reputation = Math.max(-100, this.village.reputation - severity * 4);
+    this.spawnFloatingText(guardSpotted.x, guardSpotted.y - 38, '!', '#ff4a5c');
+    this.showToast(`Penjaga ${guardSpotted.name} melihatmu memakai ${itemName}! Buronan +1.`);
+    this.hudSlowCacheDirty = true;
   }
 
   private tryPlantCrop(tx: number, ty: number, slotIndex: number): boolean {
@@ -4054,6 +4519,14 @@ export class ElariaEngine {
       this.journal.stalkerSurvived += 1;
       this.unlockAchievement('stalker_survive');
       this.showBanner('stalker', 'Dawn Broke!', 'The Stalker vanished into the retreating shadows.');
+      recordHeroThreatDefeat(this.civilization, 1);
+      if (checkImperialHeroEligibility(this.civilization, this.village.reputation, this.day)) {
+        this.showBanner(
+          'achievement',
+          'Dekrit Kekaisaran Siap!',
+          'Buka Menu > Civil untuk menerima pengakuan resmi sebagai Champion of Elaria!'
+        );
+      }
     }
   }
 
@@ -4293,6 +4766,26 @@ export class ElariaEngine {
     for (const msg of popRes.notices) {
       this.showToast(msg);
     }
+    // Advance short-lived True Hero NPC lifecycle (deterministic seeded birth & 5-day arc)
+    const heroDayRes = advanceNpcHeroDay(this.civilization, this.day, this.village.centerTx, this.village.centerTy);
+    if (heroDayRes.notice) {
+      if (heroDayRes.event === 'born') {
+        this.showBanner('levelup', 'Cahaya Lahir!', heroDayRes.notice);
+      } else if (heroDayRes.event === 'matured') {
+        this.showBanner('achievement', 'Pahlawan Bangkit!', heroDayRes.notice);
+      } else if (heroDayRes.event === 'died') {
+        this.showBanner('raid', 'Duka di Elaria', heroDayRes.notice);
+      } else {
+        this.showToast(heroDayRes.notice);
+      }
+    }
+    if (checkImperialHeroEligibility(this.civilization, this.village.reputation, this.day)) {
+      this.showBanner(
+        'achievement',
+        'Utusan Kekaisaran Tiba!',
+        'Kamu memenuhi syarat menjadi Pahlawan Kekaisaran. Buka Menu > Civil untuk menerima Dekrit Pengakuan!'
+      );
+    }
     this.spawnRareSupernaturalIfDue();
     this.hudSlowCacheDirty = true;
   }
@@ -4313,6 +4806,7 @@ export class ElariaEngine {
 
   public clearSelectedTile(): void {
     this.selectedTile = null;
+    this.cancelBlockClickUntil = performance.now() + 360;
     if (this.interactionMode === 'move' && this.movingBuilding) {
       this.movingBuilding = null;
       this.interactionMode = 'normal';
@@ -4588,6 +5082,7 @@ export class ElariaEngine {
   public selectTileAtClient(clientX: number, clientY: number): void {
     sound.unlock();
     if (this.mode !== 'PLAYING') return;
+    if (performance.now() < this.cancelBlockClickUntil) return;
     const rect = this.canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
@@ -4765,7 +5260,12 @@ export class ElariaEngine {
             `${nearest.name} (${WORLD_NPC_ROLE_LABELS[nearest.role]}, ${nearest.age} thn) — ${nearest.activity}${nearest.isRefugee ? ' · Pengungsi' : ''}`
           );
           sound.playClick();
+          return;
         }
+      }
+      // Fallback: if player holds a usable Black Market / tactical / consumable item, USE triggers it directly!
+      if (this.getHeldItemUseLabel()) {
+        this.useSlot(this.selectedSlot);
       }
       return;
     }
@@ -5106,7 +5606,7 @@ export class ElariaEngine {
 
     if (target.actionType === 'watchtower') {
       this.player.lookoutActive = !this.player.lookoutActive;
-      this.pixelScale = this.player.lookoutActive ? this.basePixelScale * 0.6 : this.basePixelScale;
+      this.applyPixelScale();
       sound.playClick();
       this.showToast(this.player.lookoutActive ? 'Watchtower Lookout ON — wide view!' : 'Returned to normal view');
       this.emitHud();
@@ -5455,7 +5955,8 @@ export class ElariaEngine {
     let hit = false;
     let hitHostile = false;
     const weaponDef = this.equipment.weapon ? ITEMS[this.equipment.weapon.item] : null;
-    const baseDmg = (weaponDef?.damage ?? 8) + (this.skills.combat.level - 1) * 3;
+    const rawDmg = (weaponDef?.damage ?? 8) + (this.skills.combat.level - 1) * 3;
+    const baseDmg = this.attackBuffTimer > 0 ? Math.round(rawDmg * 1.45) : rawDmg;
 
     // Attack The Stalker (resistant to starter wooden weapons!)
     if (this.stalker && this.stalker.active) {
@@ -5544,6 +6045,14 @@ export class ElariaEngine {
             this.player.coins += m.kind === 'ancient_demon' ? 120 : 38;
             this.hudSlowCacheDirty = true;
             this.showToast(`Pahlawan Desa! ${def.name} dikalahkan! (+${repGain} Reputasi)`);
+            recordHeroThreatDefeat(this.civilization, 1);
+            if (checkImperialHeroEligibility(this.civilization, this.village.reputation, this.day)) {
+              this.showBanner(
+                'achievement',
+                'Dekrit Kekaisaran Siap!',
+                'Buka Menu > Civil untuk menerima pengakuan resmi sebagai Champion of Elaria!'
+              );
+            }
           }
           // Check Supernatural rare monster honor award
           const lwSup = this.ensureLivingWorld();
@@ -5567,6 +6076,14 @@ export class ElariaEngine {
             this.journal.bossesDefeated += 1;
             this.advanceQuest('boss', undefined, 1);
             this.unlockAchievement('fearless');
+            recordHeroThreatDefeat(this.civilization, 1);
+            if (checkImperialHeroEligibility(this.civilization, this.village.reputation, this.day)) {
+              this.showBanner(
+                'achievement',
+                'Dekrit Kekaisaran Siap!',
+                'Buka Menu > Civil untuk menerima pengakuan resmi sebagai Champion of Elaria!'
+              );
+            }
             this.grantMagicProgression(m.kind === 'ancient_demon' ? 95 : 70, m.kind === 'ancient_demon' ? 'Spellbook of the Veil' : 'Oathkeeper Sigil');
             this.showBanner(
               'boss',
@@ -5758,8 +6275,14 @@ export class ElariaEngine {
           this.spawnFloatingText(a.x, a.y - 22, `-${baseDmg}`, '#ffbe7b');
           this.spawnParticles(a.x, a.y - 8, '#f5c299', 6, 55);
           if (a.hp <= 0) {
-            this.spawnDrop('raw_meat', a.kind === 'deer' ? 2 : 1, a.x, a.y);
-            if (a.kind === 'deer' || Math.random() < 0.55) this.spawnDrop('leather', 1, a.x, a.y);
+            if (a.kind === 'anaconda') {
+              this.spawnDrop('raw_meat', 3, a.x, a.y);
+              this.spawnDrop('leather', 2, a.x, a.y);
+              if (Math.random() < 0.6) this.spawnDrop('alchemy_reagent', 1, a.x, a.y);
+            } else {
+              this.spawnDrop('raw_meat', a.kind === 'deer' ? 2 : 1, a.x, a.y);
+              if (a.kind === 'deer' || Math.random() < 0.55) this.spawnDrop('leather', 1, a.x, a.y);
+            }
             this.animals.splice(i, 1);
             sound.playBreak();
           }
@@ -6733,6 +7256,61 @@ export class ElariaEngine {
     this.prevCamY = this.camY;
     this.worldAnimTime += dt;
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.smokeStealthTimer > 0) this.smokeStealthTimer = Math.max(0, this.smokeStealthTimer - dt);
+    if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
+    if (this.attackBuffTimer > 0) this.attackBuffTimer = Math.max(0, this.attackBuffTimer - dt);
+    // Step active Hunter's Snare traps (cap 12)
+    for (let ti = this.activeTraps.length - 1; ti >= 0; ti--) {
+      const trap = this.activeTraps[ti];
+      trap.timer -= dt;
+      if (trap.timer <= 0) {
+        this.activeTraps.splice(ti, 1);
+        continue;
+      }
+      let triggered = false;
+      for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
+        const m = this.monsters[mi];
+        if (Math.hypot(m.x - trap.x, m.y - trap.y) < 26) {
+          m.hp -= 35;
+          m.hurtTimer = 0.45;
+          m.aggro = false;
+          this.spawnParticles(trap.x, trap.y, '#e6b85c', 12, 65);
+          this.spawnFloatingText(m.x, m.y - 26, 'SNARED -35', '#ffd97d');
+          sound.playHit();
+          if (m.hp <= 0) {
+            this.spawnDrop('raw_meat', 1, m.x, m.y);
+            this.monsters.splice(mi, 1);
+          }
+          triggered = true;
+          break;
+        }
+      }
+      if (!triggered) {
+        for (let ai = this.animals.length - 1; ai >= 0; ai--) {
+          const a = this.animals[ai];
+          if (a.kind === 'bird') continue;
+          if (Math.hypot(a.x - trap.x, a.y - trap.y) < 24) {
+            const meat = a.kind === 'anaconda' ? 3 : a.kind === 'deer' ? 2 : 1;
+            this.spawnDrop('raw_meat', meat, a.x, a.y);
+            if (a.kind === 'deer' || a.kind === 'anaconda') this.spawnDrop('leather', 1, a.x, a.y);
+            this.spawnParticles(trap.x, trap.y, '#f2d399', 10, 58);
+            this.spawnFloatingText(trap.x, trap.y - 26, `Caught ${a.kind}!`, '#ffe699');
+            this.animals.splice(ai, 1);
+            sound.playForage();
+            triggered = true;
+            break;
+          }
+        }
+      }
+      if (triggered) this.activeTraps.splice(ti, 1);
+    }
+    // Step transient carcasses (decompose cleanly after feeding scavengers)
+    for (let ci = this.carcasses.length - 1; ci >= 0; ci--) {
+      this.carcasses[ci].timer -= dt;
+      if (this.carcasses[ci].timer <= 0 || this.carcasses[ci].meat <= 0) {
+        this.carcasses.splice(ci, 1);
+      }
+    }
     if (this.toast) {
       this.toast.timer -= dt;
       if (this.toast.timer <= 0) {
@@ -7067,7 +7645,8 @@ export class ElariaEngine {
       const canSprint = wantsSprint && this.player.stamina > 3 && len > 0.1 && !this.player.isSwimming && !this.player.inShallowWater;
       this.player.sprinting = canSprint;
       let speed = this.player.stamina <= 0 ? 78 : canSprint ? 156 : 114;
-      if (this.player.inBoat) speed = 152;
+      if (this.speedBuffTimer > 0) speed *= 1.3;
+      if (this.player.inBoat) speed = this.speedBuffTimer > 0 ? 185 : 152;
       else if (this.player.isSwimming) speed = 64;
       else if (this.player.inShallowWater) speed = 78;
 
@@ -7349,7 +7928,9 @@ export class ElariaEngine {
       // LOD-culled living world NPC simulation (only NPCs within 980px run smooth AI)
       const lwPop = this.ecosystem.livingWorld?.worldPopulation;
       if (lwPop && this.ecosystem.livingWorld) {
-        const threatPts: { x: number; y: number }[] = [];
+        // Reuse pooled array (zero per-frame allocations!)
+        const threatPts = this.threatPtsPool;
+        threatPts.length = 0;
         for (let mi = 0; mi < this.monsters.length; mi++) {
           const m = this.monsters[mi];
           if (Math.abs(m.x - this.player.x) < 1100 && Math.abs(m.y - this.player.y) < 1100) {
@@ -7384,6 +7965,7 @@ export class ElariaEngine {
       }
       this.updateMythicThreatsAndDefenses(dt, isNight);
       this.updateDragonCombatAndDisasters(dt);
+      this.updateMagicalCreaturesAndNpcHero(dt, isNight);
     } else {
       // Very light distant ecosystem clock while safe indoors (no combat/spawning/lava)
       this.ecoSimAccum += dt;
@@ -7577,9 +8159,57 @@ export class ElariaEngine {
     const maxY = (this.world.height - 8) * TILE_SIZE;
     const ACTIVE_SQ = 760 * 760;
     const FAR_SQ = 1200 * 1200;
+    const isNight = isNightHour(this.minute);
+    const wTiles = this.world.tiles;
+    const wWidth = this.world.width;
+    const wHeight = this.world.height;
     let activeCount = 0;
 
-    for (let i = 0; i < this.animals.length; i++) {
+    // Periodic lightweight food-chain population regrowth (keeps wildlife balanced, capped for Android FPS)
+    this.ecoBreedAccum += dt;
+    if (this.ecoBreedAccum >= 18) {
+      this.ecoBreedAccum = 0;
+      if (this.animals.length < 78) {
+        for (let i = 0; i < this.animals.length; i++) {
+          const parent = this.animals[i];
+          if (parent.kind === 'bird') continue;
+          if ((parent.hunger ?? 80) < 70 || (parent.thirst ?? 80) < 60) continue;
+          if ((parent.breedCooldown ?? 0) > 0) continue;
+          const dSq = (parent.x - this.player.x) ** 2 + (parent.y - this.player.y) ** 2;
+          if (dSq > 360 * 360 && dSq < 1100 * 1100 && Math.random() < 0.22) {
+            const ox = parent.x + (Math.random() - 0.5) * 48;
+            const oy = parent.y + (Math.random() - 0.5) * 48;
+            const tx = Math.floor(ox / TILE_SIZE);
+            const ty = Math.floor(oy / TILE_SIZE);
+            if (tx > 8 && ty > 8 && tx < wWidth - 8 && ty < wHeight - 8 && !isWaterTile(wTiles[ty * wWidth + tx])) {
+              parent.breedCooldown = 95 + Math.random() * 60;
+              this.animals.push({
+                id: Math.floor(Date.now() % 1000000) + Math.floor(Math.random() * 9999),
+                kind: parent.kind,
+                x: ox,
+                y: oy,
+                vx: 0,
+                vy: 0,
+                hp: parent.maxHp,
+                maxHp: parent.maxHp,
+                hurtTimer: 0,
+                fleeTimer: 0,
+                aiTimer: 2,
+                phase: Math.random() * Math.PI * 2,
+                color: parent.color,
+                hunger: 75,
+                thirst: 75,
+                state: 'wander',
+                breedCooldown: 110,
+              });
+              break; // At most 1 birth per cycle
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = this.animals.length - 1; i >= 0; i--) {
       const a = this.animals[i];
       const dx = a.x - this.player.x;
       const dy = a.y - this.player.y;
@@ -7589,31 +8219,247 @@ export class ElariaEngine {
       activeCount++;
       if (a.hurtTimer > 0) a.hurtTimer = Math.max(0, a.hurtTimer - dt);
       if (a.fleeTimer > 0) a.fleeTimer = Math.max(0, a.fleeTimer - dt);
+      if ((a.fedTimer ?? 0) > 0) a.fedTimer = Math.max(0, (a.fedTimer ?? 0) - dt);
+      if ((a.breedCooldown ?? 0) > 0) a.breedCooldown = Math.max(0, (a.breedCooldown ?? 0) - dt);
+      a.hunger = Math.max(0, (a.hunger ?? 85) - dt * 0.45);
+      a.thirst = Math.max(0, (a.thirst ?? 85) - dt * 0.52);
+
+      const isPredator = a.kind === 'anaconda' || a.kind === 'wild_snake';
+      const curTx = Math.max(0, Math.min(wWidth - 1, Math.floor(a.x / TILE_SIZE)));
+      const curTy = Math.max(0, Math.min(wHeight - 1, Math.floor(a.y / TILE_SIZE)));
+      const curTile = wTiles[curTy * wWidth + curTx];
+      a.isSwimming = isWaterTile(curTile);
 
       if (dSq <= ACTIVE_SQ) {
-        a.phase += dt * (a.fleeTimer > 0 ? 11 : 4.2);
-        if (dSq < 6084 || a.fleeTimer > 0) { // 78^2
-          const dist = Math.max(1, Math.sqrt(dSq));
-          const fleeSpeed = a.kind === 'deer' ? 92 : 70;
-          a.vx = (dx / dist) * fleeSpeed;
-          a.vy = (dy / dist) * fleeSpeed;
+        a.phase += dt * (a.state === 'constrict' ? 3.2 : a.fleeTimer > 0 || a.state === 'stalk' ? 10 : a.state === 'rest' || a.state === 'ambush' ? 1.1 : 4.2);
+
+        // --- ANACONDA & WILD SNAKE PREDATOR AI ---
+        if (isPredator) {
+          if (a.state === 'constrict') {
+            a.vx = 0;
+            a.vy = 0;
+            a.constrictTimer = (a.constrictTimer ?? 2.5) - dt;
+            if (a.constrictTimer <= 0) {
+              // Finish constricting prey cleanly (non-graphic!) -> carcass for scavengers
+              const preyIdx = this.animals.findIndex((p) => p.id === a.targetPreyId);
+              if (preyIdx !== -1) {
+                const prey = this.animals[preyIdx];
+                if (this.carcasses.length >= 12) this.carcasses.shift();
+                this.carcasses.push({
+                  x: prey.x,
+                  y: prey.y,
+                  timer: 55,
+                  meat: prey.kind === 'deer' ? 2 : 1,
+                  kind: prey.kind,
+                });
+                this.animals.splice(preyIdx, 1);
+                if (preyIdx < i) i--;
+              }
+              a.hunger = Math.min(100, (a.hunger ?? 60) + 55);
+              a.fedTimer = 28;
+              a.targetPreyId = undefined;
+              a.state = 'retreat';
+              a.aiTimer = 4;
+            }
+            continue;
+          }
+
+          // Only defend against player if player steps too close or hits the snake (unless player is stealthed!)
+          const aggroDist = a.kind === 'anaconda' ? 54 : 38;
+          const distPlayer = Math.sqrt(dSq);
+          if (
+            this.smokeStealthTimer <= 0 &&
+            (a.hurtTimer > 0 || distPlayer < aggroDist) &&
+            (a.fedTimer ?? 0) <= 0
+          ) {
+            if (distPlayer < 24 && a.hurtTimer <= 0.05 && this.player.invulnTimer <= 0) {
+              const dmg = a.kind === 'anaconda' ? 11 : 5;
+              this.player.hp = Math.max(0, this.player.hp - dmg);
+              this.player.invulnTimer = 1.05;
+              sound.playHit();
+              this.spawnFloatingText(this.player.x, this.player.y - 34, `${a.kind === 'anaconda' ? 'Anaconda' : 'Snake'} -${dmg}`, '#ff9494');
+              if (this.player.hp <= 0) this.handleFaint();
+            } else if (a.kind === 'anaconda' && distPlayer < 95) {
+              a.state = 'stalk';
+              const sp = 56;
+              a.vx = (-dx / Math.max(1, distPlayer)) * sp;
+              a.vy = (-dy / Math.max(1, distPlayer)) * sp;
+            }
+          } else if ((a.fedTimer ?? 0) > 0) {
+            // Full snake peacefully retreats toward vegetation/water and rests
+            a.aiTimer -= dt;
+            if (a.aiTimer <= 0) {
+              a.aiTimer = 3 + Math.random() * 2.5;
+              a.state = Math.random() < 0.55 ? 'ambush' : 'wander';
+              if (a.state === 'ambush') {
+                a.vx = 0;
+                a.vy = 0;
+              } else {
+                const ang = Math.random() * Math.PI * 2;
+                a.vx = Math.cos(ang) * 20;
+                a.vy = Math.sin(ang) * 20;
+              }
+            }
+          } else {
+            // Natural hunting: search for nearby prey (deer/rabbit/chicken)
+            a.aiTimer -= dt;
+            let prey: Animal | null = null;
+            let bestPreyD = a.kind === 'anaconda' ? 185 : 115;
+            if (a.hunger < 82) {
+              for (let pi = 0; pi < this.animals.length; pi++) {
+                const cand = this.animals[pi];
+                if (cand.id === a.id || cand.kind === 'anaconda' || cand.kind === 'wild_snake' || cand.kind === 'bird') continue;
+                if (a.kind === 'wild_snake' && cand.kind === 'deer') continue; // small snakes hunt small prey
+                const pd = Math.hypot(cand.x - a.x, cand.y - a.y);
+                if (pd < bestPreyD) {
+                  bestPreyD = pd;
+                  prey = cand;
+                }
+              }
+            }
+            if (prey) {
+              if (bestPreyD < 20) {
+                a.state = 'constrict';
+                a.targetPreyId = prey.id;
+                a.constrictTimer = a.kind === 'anaconda' ? 2.6 : 1.5;
+                prey.vx = 0;
+                prey.vy = 0;
+                prey.fleeTimer = 0;
+                this.spawnParticles(prey.x, prey.y - 6, '#90b870', 6, 30);
+                continue;
+              }
+              a.state = 'stalk';
+              const chaseSp = a.kind === 'anaconda' ? (a.isSwimming ? 54 : 46) : 40;
+              a.vx = ((prey.x - a.x) / Math.max(1, bestPreyD)) * chaseSp;
+              a.vy = ((prey.y - a.y) / Math.max(1, bestPreyD)) * chaseSp;
+            } else if (a.aiTimer <= 0) {
+              a.aiTimer = 2.6 + Math.random() * 3.5;
+              if (a.kind === 'anaconda' && Math.random() < 0.58) {
+                a.state = 'ambush';
+                a.vx = 0;
+                a.vy = 0;
+              } else {
+                a.state = 'wander';
+                const ang = Math.random() * Math.PI * 2;
+                const sp = a.kind === 'anaconda' ? 22 : 18;
+                a.vx = Math.cos(ang) * sp;
+                a.vy = Math.sin(ang) * sp;
+              }
+            }
+          }
         } else {
-          a.aiTimer -= dt;
-          if (a.aiTimer <= 0) {
-            a.aiTimer = 1.8 + Math.random() * 2.8;
-            if (Math.random() < 0.5) {
-              a.vx = 0;
-              a.vy = 0;
-            } else {
-              const ang = Math.random() * Math.PI * 2;
-              const sp = a.kind === 'deer' ? 28 : 20;
-              a.vx = Math.cos(ang) * sp;
-              a.vy = Math.sin(ang) * sp;
+          // --- HERBIVORE & PREY AI (deer, rabbit, chicken) ---
+          let threatX = 0;
+          let threatY = 0;
+          let threatDist = 999;
+
+          // Flee from nearby predators (anaconda, wild_snake, forest_wolf, bear)
+          for (let pi = 0; pi < this.animals.length; pi++) {
+            const pred = this.animals[pi];
+            if (pred.kind !== 'anaconda' && pred.kind !== 'wild_snake') continue;
+            if (pred.state === 'ambush' && Math.hypot(pred.x - a.x, pred.y - a.y) > 48) continue; // surprise ambush works!
+            const pd = Math.hypot(a.x - pred.x, a.y - pred.y);
+            if (pd < 110 && pd < threatDist) {
+              threatDist = pd;
+              threatX = a.x - pred.x;
+              threatY = a.y - pred.y;
+            }
+          }
+          for (let mi = 0; mi < this.monsters.length; mi++) {
+            const m = this.monsters[mi];
+            if (m.kind !== 'forest_wolf' && m.kind !== 'bear' && m.kind !== 'wild_boar') continue;
+            const md = Math.hypot(a.x - m.x, a.y - m.y);
+            if (md < 120 && md < threatDist) {
+              threatDist = md;
+              threatX = a.x - m.x;
+              threatY = a.y - m.y;
+            }
+          }
+          if (this.smokeStealthTimer <= 0 && (dSq < 6084 || a.fleeTimer > 0)) {
+            const dist = Math.max(1, Math.sqrt(dSq));
+            if (dist < threatDist) {
+              threatDist = dist;
+              threatX = dx;
+              threatY = dy;
+            }
+          }
+
+          if (threatDist < 120 || a.fleeTimer > 0) {
+            a.state = 'flee';
+            const fleeSpeed = a.kind === 'deer' ? 92 : 70;
+            const norm = Math.max(1, Math.hypot(threatX, threatY));
+            a.vx = (threatX / norm) * fleeSpeed;
+            a.vy = (threatY / norm) * fleeSpeed;
+          } else {
+            a.aiTimer -= dt;
+            if (a.aiTimer <= 0) {
+              if (isNight && Math.random() < 0.65) {
+                a.state = 'rest';
+                a.vx = 0;
+                a.vy = 0;
+                a.aiTimer = 4 + Math.random() * 4;
+              } else if (a.thirst < 50) {
+                // Seek nearby river/lake tile within 5 tiles
+                let foundWx = 0;
+                let foundWy = 0;
+                let found = false;
+                for (let ry = -4; ry <= 4 && !found; ry++) {
+                  for (let rx = -4; rx <= 4; rx++) {
+                    const ntx = curTx + rx;
+                    const nty = curTy + ry;
+                    if (ntx < 0 || nty < 0 || ntx >= wWidth || nty >= wHeight) continue;
+                    if (isWaterTile(wTiles[nty * wWidth + ntx])) {
+                      foundWx = (ntx + 0.5) * TILE_SIZE;
+                      foundWy = (nty + 0.5) * TILE_SIZE;
+                      found = true;
+                      break;
+                    }
+                  }
+                }
+                if (found) {
+                  const wd = Math.max(1, Math.hypot(foundWx - a.x, foundWy - a.y));
+                  if (wd < 42) {
+                    a.state = 'drink';
+                    a.thirst = Math.min(100, (a.thirst ?? 50) + 45);
+                    a.vx = 0;
+                    a.vy = 0;
+                    a.aiTimer = 2.5;
+                  } else {
+                    a.state = 'wander';
+                    a.vx = ((foundWx - a.x) / wd) * 26;
+                    a.vy = ((foundWy - a.y) / wd) * 26;
+                    a.aiTimer = 2.2;
+                  }
+                } else {
+                  a.state = 'wander';
+                  a.aiTimer = 2;
+                }
+              } else if (a.hunger < 60) {
+                // Graze grass/meadow
+                a.state = 'graze';
+                a.hunger = Math.min(100, (a.hunger ?? 60) + 32);
+                a.vx = 0;
+                a.vy = 0;
+                a.aiTimer = 2.6 + Math.random() * 1.6;
+              } else {
+                a.aiTimer = 2.0 + Math.random() * 2.8;
+                if (Math.random() < 0.45) {
+                  a.state = 'wander';
+                  a.vx = 0;
+                  a.vy = 0;
+                } else {
+                  a.state = 'wander';
+                  const ang = Math.random() * Math.PI * 2;
+                  const sp = a.kind === 'deer' ? 28 : 20;
+                  a.vx = Math.cos(ang) * sp;
+                  a.vy = Math.sin(ang) * sp;
+                }
+              }
             }
           }
         }
       } else {
-        // Mid-range simplified wander (skip phase/flee checks)
+        // Mid-range simplified wander (zero heavy AI checks)
         a.aiTimer -= dt;
         if (a.aiTimer > 0) continue;
         a.aiTimer = 2.8 + Math.random() * 2.5;
@@ -7625,11 +8471,29 @@ export class ElariaEngine {
 
       const nx = a.x + a.vx * dt;
       const ny = a.y + a.vy * dt;
-      if (nx > minX && nx < maxX && !isWaterTile(this.world.tiles[Math.floor(a.y / TILE_SIZE) * this.world.width + Math.floor(nx / TILE_SIZE)])) {
+      const canSwim = a.kind === 'anaconda';
+      const txNext = Math.floor(nx / TILE_SIZE);
+      const tyNext = Math.floor(ny / TILE_SIZE);
+      if (nx > minX && nx < maxX && (canSwim || !isWaterTile(wTiles[curTy * wWidth + txNext]))) {
         a.x = nx;
       }
-      if (ny > minY && ny < maxY && !isWaterTile(this.world.tiles[Math.floor(ny / TILE_SIZE) * this.world.width + Math.floor(a.x / TILE_SIZE)])) {
+      if (ny > minY && ny < maxY && (canSwim || !isWaterTile(wTiles[tyNext * wWidth + curTx]))) {
         a.y = ny;
+      }
+    }
+    // Wolves also compete for fresh carcasses (scavenging!)
+    for (let mi = 0; mi < this.monsters.length; mi++) {
+      const m = this.monsters[mi];
+      if (m.kind !== 'forest_wolf' && m.kind !== 'bear') continue;
+      if (this.carcasses.length === 0) break;
+      const c = this.carcasses[0];
+      const cd = Math.hypot(c.x - m.x, c.y - m.y);
+      if (cd < 22) {
+        c.meat -= 1;
+        m.hp = Math.min(m.maxHp, m.hp + 15);
+      } else if (cd < 160 && !m.aggro) {
+        m.vx = ((c.x - m.x) / cd) * 42;
+        m.vy = ((c.y - m.y) / cd) * 42;
       }
     }
     this.lastAnimalsActive = activeCount;
@@ -8270,8 +9134,8 @@ export class ElariaEngine {
     const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * 2 * this.shakeStrength : 0;
     const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * 2 * this.shakeStrength : 0;
 
-    // Snap camera and all moving entities to one shared physical device-pixel grid
-    const snapScale = this.pixelScale * this.dpr;
+    // Unified smooth pixel-grid snapping (eliminates shimmer/jitter between player and camera)
+    const snapScale = Math.max(1, this.pixelScale * this.dpr);
     const snap = (v: number) => Math.round(v * snapScale) / snapScale;
     const rawCamX = this.prevCamX + (this.camX - this.prevCamX) * this.renderAlpha + shakeX;
     const rawCamY = this.prevCamY + (this.camY - this.prevCamY) * this.renderAlpha + shakeY;
@@ -8279,8 +9143,8 @@ export class ElariaEngine {
     const camY = snap(rawCamY);
     this.lastRenderCamX = camX;
     this.lastRenderCamY = camY;
-    const snapRelX = (wx: number) => camX + snap(wx - camX);
-    const snapRelY = (wy: number) => camY + snap(wy - camY);
+    const snapRelX = (wx: number) => snap(wx);
+    const snapRelY = (wy: number) => snap(wy);
     const interpPx = this.prevPlayerX + (this.player.x - this.prevPlayerX) * this.renderAlpha;
     const interpPy = this.prevPlayerY + (this.player.y - this.prevPlayerY) * this.renderAlpha;
     const pDrawX = snapRelX(interpPx);
@@ -8697,7 +9561,7 @@ export class ElariaEngine {
         }
         case 'animal': {
           const a = entry.ref as Animal;
-          drawAnimalSprite(ctx, a.kind, snapRelX(a.x), snapRelY(a.y) + 4, a.phase, a.hurtTimer > 0, a.color, false);
+          drawAnimalSprite(ctx, a.kind, snapRelX(a.x), snapRelY(a.y) + 4, a.phase, a.hurtTimer > 0, a.color, false, a.state, Boolean(a.isSwimming));
           break;
         }
         case 'player': {
@@ -8710,8 +9574,23 @@ export class ElariaEngine {
           if (this.player.inBoat) {
             drawBoatSprite(ctx, pDrawX, pDrawY + 8, this.player.dir, this.worldAnimTime, false);
           }
+          if (this.smokeStealthTimer > 0) {
+            ctx.globalAlpha = 0.42;
+            ctx.fillStyle = 'rgba(205, 218, 232, 0.35)';
+            ctx.beginPath();
+            ctx.arc(pDrawX, pDrawY - 10, 16, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          if (this.civilization.imperialHero?.status === 'recognized' && this.civilization.imperialHero.auraEnabled !== false) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(255, 224, 112, 0.16)';
+            ctx.beginPath();
+            ctx.arc(pDrawX, pDrawY - 6, 15 + Math.sin(this.worldAnimTime * 3.8) * 1.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
           const blink = this.player.invulnTimer > 0 && Math.floor(this.player.invulnTimer * 18) % 2 === 0;
-          if (blink) ctx.globalAlpha = 0.65;
+          if (blink) ctx.globalAlpha = Math.min(ctx.globalAlpha, 0.65);
           const swingProg = this.player.swingTimer > 0 ? this.player.swingTimer / this.player.swingDuration : 0;
           drawPlayerSprite(
             ctx,
@@ -8872,23 +9751,84 @@ export class ElariaEngine {
       }
     }
 
-    // Living World Settlement NPCs (strict viewport culling + lightweight Y-sort for visible NPCs only!)
+    // Active Hunter's Snare Traps & Carcasses (strictly culled)
+    for (let ti = 0; ti < this.activeTraps.length; ti++) {
+      const tr = this.activeTraps[ti];
+      if (tr.x < camX - 24 || tr.x > camX + viewWWorld + 24 || tr.y < camY - 24 || tr.y > camY + viewHWorld + 24) continue;
+      ctx.strokeStyle = '#c2935e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(Math.round(tr.x), Math.round(tr.y), 9, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (let ci = 0; ci < this.carcasses.length; ci++) {
+      const c = this.carcasses[ci];
+      if (c.x < camX - 24 || c.x > camX + viewWWorld + 24 || c.y < camY - 24 || c.y > camY + viewHWorld + 24) continue;
+      ctx.fillStyle = 'rgba(20, 22, 18, 0.25)';
+      ctx.fillRect(Math.round(c.x - 8), Math.round(c.y - 2), 16, 4);
+      ctx.fillStyle = '#c7a98a';
+      ctx.fillRect(Math.round(c.x - 5), Math.round(c.y - 5), 10, 4);
+      ctx.fillStyle = '#f2ede4';
+      ctx.fillRect(Math.round(c.x - 3), Math.round(c.y - 4), 6, 2);
+    }
+
+    // Living World Settlement NPCs (strict viewport culling + pooled array for zero GC stutter!)
     const wPopDraw = this.ecosystem.livingWorld?.worldPopulation;
     if (wPopDraw && wPopDraw.npcs.length > 0) {
-      const visNpcs: (typeof wPopDraw.npcs)[number][] = [];
+      const visNpcs = this.visNpcsPool;
+      visNpcs.length = 0;
+      const npcMinX = camX - 48;
+      const npcMaxX = camX + viewWWorld + 48;
+      const npcMinY = camY - 48;
+      const npcMaxY = camY + viewHWorld + 48;
       for (let ni = 0; ni < wPopDraw.npcs.length; ni++) {
         const n = wPopDraw.npcs[ni];
         if (!n.alive) continue;
-        if (n.x < camX - 48 || n.x > camX + viewWWorld + 48 || n.y < camY - 48 || n.y > camY + viewHWorld + 48) continue;
+        if (n.x < npcMinX || n.x > npcMaxX || n.y < npcMinY || n.y > npcMaxY) continue;
         visNpcs.push(n);
       }
       if (visNpcs.length > 1) visNpcs.sort((a, b) => a.y - b.y);
       const isWinNpc = this.season === 'Winter';
       for (let ni = 0; ni < visNpcs.length; ni++) {
         const n = visNpcs[ni];
-        const nearPlayer = Math.hypot(n.x - this.player.x, n.y - this.player.y) < 110;
-        drawSettlementNpcSprite(ctx, n, snapRelX(n.x), snapRelY(n.y), this.worldAnimTime, isWinNpc, nearPlayer);
+        const ndx = n.x - this.player.x;
+        const ndy = n.y - this.player.y;
+        const ndSq = ndx * ndx + ndy * ndy;
+        const nearPlayer = ndSq < 12100;
+        const distLod: 0 | 1 = ndSq > 90000 ? 1 : 0;
+        drawSettlementNpcSprite(ctx, n, snapRelX(n.x), snapRelY(n.y), this.worldAnimTime, isWinNpc, nearPlayer, distLod);
       }
+    }
+
+    // Active True Hero NPC (short-lived child -> adult -> elder cycle)
+    const activeHero = this.civilization.npcHero?.active;
+    if (
+      activeHero &&
+      activeHero.x >= camX - 48 &&
+      activeHero.x <= camX + viewWWorld + 48 &&
+      activeHero.y >= camY - 48 &&
+      activeHero.y <= camY + viewHWorld + 48
+    ) {
+      const hdx = activeHero.x - this.player.x;
+      const hdy = activeHero.y - this.player.y;
+      drawNpcHeroSprite(ctx, activeHero, snapRelX(activeHero.x), snapRelY(activeHero.y), this.worldAnimTime, hdx * hdx + hdy * hdy < 16900);
+    }
+
+    // Friendly Mythic Night Guide (Luminous Stag) & Glowing Sprites/Butterflies
+    if (this.luminousStag.active) {
+      drawLuminousStagSprite(
+        ctx,
+        this.luminousStag,
+        snapRelX(this.luminousStag.x),
+        snapRelY(this.luminousStag.y),
+        this.worldAnimTime
+      );
+    }
+    for (let si = 0; si < this.glowingSprites.length; si++) {
+      const sp = this.glowingSprites[si];
+      if (!sp.active) continue;
+      if (sp.x < camX - 24 || sp.x > camX + viewWWorld + 24 || sp.y < camY - 24 || sp.y > camY + viewHWorld + 24) continue;
+      drawGlowingSprite(ctx, sp, snapRelX(sp.x), snapRelY(sp.y), this.worldAnimTime);
     }
 
     // Ghost Army Summons & Spectral Projectiles
@@ -9330,6 +10270,17 @@ export class ElariaEngine {
     };
 
     punch(playerX, playerY - 10, this.player.lookoutActive ? 105 : 74, 0.88);
+    if (this.luminousStag.active && this.luminousStag.alpha > 0.08) {
+      punch(this.luminousStag.x, this.luminousStag.y - 8, 92, this.luminousStag.alpha * 0.9);
+    }
+    for (let si = 0; si < this.glowingSprites.length; si++) {
+      const sp = this.glowingSprites[si];
+      if (sp.active && sp.alpha > 0.1) punch(sp.x, sp.y, 34, sp.alpha * 0.65);
+    }
+    const litHero = this.civilization.npcHero?.active;
+    if (litHero && litHero.stage !== 'elder') {
+      punch(litHero.x, litHero.y - 6, litHero.stage === 'adult' ? 76 : 48, 0.78);
+    }
     const flicker = this.lowFx ? 0 : Math.sin(this.worldAnimTime * 9.5) * 4;
     const viewWWorld = this.viewWidth / this.pixelScale;
     const viewHWorld = this.viewHeight / this.pixelScale;
@@ -12141,6 +13092,258 @@ export class ElariaEngine {
     return this.ecosystem.empire;
   }
 
+  public claimImperialHeroRecognition(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    if (grantImperialRecognition(this.civilization, this.day)) {
+      sound.playLevelUp();
+      this.player.coins += 200;
+      this.village.reputation = Math.min(100, this.village.reputation + 15);
+      this.spawnParticles(this.player.x, this.player.y - 8, '#ffe680', 18, 65);
+      this.showBanner(
+        'achievement',
+        'Pahlawan Kekaisaran!',
+        'Dekrit resmi diterima: gelar Champion of Elaria, aura emas aktif, dan +200g!'
+      );
+      this.hudSlowCacheDirty = true;
+      this.emitHud();
+    } else {
+      const imp = this.civilization.imperialHero!;
+      if (imp.status === 'recognized') {
+        this.showToast('Kamu sudah resmi diakui sebagai Pahlawan Kekaisaran.');
+      } else {
+        this.showToast('Syarat Dekrit Pengakuan Kekaisaran belum terpenuhi.');
+      }
+    }
+  }
+
+  public toggleImperialHeroAura(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const imp = this.civilization.imperialHero!;
+    if (imp.status !== 'recognized') return;
+    imp.auraEnabled = imp.auraEnabled === false;
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  private updateMagicalCreaturesAndNpcHero(dt: number, isNight: boolean): void {
+    // 1. Friendly Mythic Creatures (pooled caps: 1 Luminous Stag, 6 Glowing Sprites)
+    const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    const distFromVilSq =
+      (this.player.x - vilX) * (this.player.x - vilX) + (this.player.y - vilY) * (this.player.y - vilY);
+
+    this.magicCreatureSpawnAccum += dt;
+    if (this.magicCreatureSpawnAccum >= 4.5) {
+      this.magicCreatureSpawnAccum = 0;
+
+      // Spawn Luminous Stag occasionally at night (only 1 at a time)
+      if (isNight && !this.luminousStag.active && Math.random() < 0.28) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 135 + Math.random() * 85;
+        const sx = this.player.x + Math.cos(ang) * rad;
+        const sy = this.player.y + Math.sin(ang) * rad;
+        this.luminousStag.active = true;
+        this.luminousStag.x = sx;
+        this.luminousStag.y = sy;
+        this.luminousStag.vx = 0;
+        this.luminousStag.vy = 0;
+        this.luminousStag.life = 0;
+        this.luminousStag.maxLife = 28 + Math.random() * 14;
+        this.luminousStag.alpha = 0;
+        this.luminousStag.guiding = distFromVilSq > (20 * TILE_SIZE) * (20 * TILE_SIZE);
+        if (this.luminousStag.guiding) {
+          this.luminousStag.targetX = vilX;
+          this.luminousStag.targetY = vilY;
+          this.showToast('Rusa Bersinar muncul di kegelapan... ia tampak menuntun ke arah desa.');
+        } else {
+          const tang = ang + Math.PI * 0.55;
+          this.luminousStag.targetX = this.player.x + Math.cos(tang) * 170;
+          this.luminousStag.targetY = this.player.y + Math.sin(tang) * 170;
+        }
+      }
+
+      // Spawn gentle Glowing Sprites/Butterflies in nature/night (pool cap 6)
+      if ((isNight || Math.random() < 0.45) && distFromVilSq > (6 * TILE_SIZE) * (6 * TILE_SIZE)) {
+        for (let si = 0; si < this.glowingSprites.length; si++) {
+          const sp = this.glowingSprites[si];
+          if (sp.active) continue;
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 85 + Math.random() * 105;
+          sp.active = true;
+          sp.x = this.player.x + Math.cos(ang) * rad;
+          sp.y = this.player.y + Math.sin(ang) * rad;
+          sp.baseY = sp.y;
+          sp.vx = (Math.random() - 0.5) * 18;
+          sp.life = 0;
+          sp.maxLife = 16 + Math.random() * 10;
+          sp.alpha = 0;
+          sp.buffed = false;
+          break;
+        }
+      }
+    }
+
+    // Update Luminous Stag
+    const stag = this.luminousStag;
+    if (stag.active) {
+      stag.life += dt;
+      stag.animTime += dt;
+      const fadeOut = !isNight || stag.life >= stag.maxLife - 4;
+      if (fadeOut) {
+        stag.alpha = Math.max(0, stag.alpha - dt * 0.3);
+        if (stag.alpha <= 0.02) {
+          this.spawnParticles(stag.x, stag.y - 8, '#a8f6ff', 8, 28);
+          stag.active = false;
+        }
+      } else {
+        stag.alpha = Math.min(0.92, stag.alpha + dt * 0.45);
+      }
+
+      if (stag.active) {
+        const dx = stag.targetX - stag.x;
+        const dy = stag.targetY - stag.y;
+        const dSq = dx * dx + dy * dy;
+        const pDx = stag.x - this.player.x;
+        const pDy = stag.y - this.player.y;
+        const pDSq = pDx * pDx + pDy * pDy;
+        // Wait gently if player falls behind while guiding
+        const waiting = stag.guiding && pDSq > 190 * 190;
+        if (!waiting && dSq > 900) {
+          const d = Math.sqrt(dSq);
+          const speed = stag.guiding ? 42 : 24;
+          stag.vx = (dx / d) * speed;
+          stag.vy = (dy / d) * speed;
+          stag.x += stag.vx * dt;
+          stag.y += stag.vy * dt;
+          stag.facingLeft = stag.vx < 0;
+        } else {
+          stag.vx = 0;
+          stag.vy = 0;
+          if (stag.guiding && dSq <= 1600) {
+            stag.life = Math.max(stag.life, stag.maxLife - 3.5);
+          }
+        }
+        if (pDSq < 68 * 68 && Math.random() < dt * 0.9) {
+          this.player.mana = Math.min(this.player.maxMana, this.player.mana + 2);
+          this.spawnParticles(stag.x, stag.y - 10, '#c8f8ff', 1, 14);
+        }
+      }
+    }
+
+    // Update Glowing Sprites/Butterflies
+    for (let si = 0; si < this.glowingSprites.length; si++) {
+      const sp = this.glowingSprites[si];
+      if (!sp.active) continue;
+      sp.life += dt;
+      sp.x += sp.vx * dt;
+      sp.y = sp.baseY + Math.sin(this.worldAnimTime * 2.2 + sp.phase) * 9;
+      if (sp.life > sp.maxLife - 3 || sp.buffed) {
+        sp.alpha = Math.max(0, sp.alpha - dt * 0.45);
+        if (sp.alpha <= 0.02) sp.active = false;
+      } else {
+        sp.alpha = Math.min(0.95, sp.alpha + dt * 0.65);
+      }
+      if (sp.active && !sp.buffed) {
+        const dx = sp.x - this.player.x;
+        const dy = sp.y - this.player.y;
+        if (dx * dx + dy * dy < 24 * 24) {
+          sp.buffed = true;
+          this.player.mana = Math.min(this.player.maxMana, this.player.mana + 6);
+          this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 8);
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4);
+          this.spawnParticles(sp.x, sp.y, sp.color, 6, 26);
+          this.spawnFloatingText(this.player.x, this.player.y - 24, '+Berkat Peri', sp.color);
+        }
+      }
+    }
+
+    // 2. Active True Hero NPC AI (throttled to ~0.25s intervals for zero overhead)
+    const hero = this.civilization.npcHero?.active;
+    if (!hero) return;
+    this.heroNpcAiAccum += dt;
+    if (this.heroNpcAiAccum < 0.25) return;
+    const stepDt = this.heroNpcAiAccum;
+    this.heroNpcAiAccum = 0;
+
+    const homeX = (hero.homeTx + 0.5) * TILE_SIZE;
+    const homeY = (hero.homeTy + 0.5) * TILE_SIZE;
+
+    if (hero.stage === 'adult') {
+      // Seek nearest monster around village/hero
+      let nearestM: Monster | null = null;
+      let bestDSq = 230 * 230;
+      for (let mi = 0; mi < this.monsters.length; mi++) {
+        const m = this.monsters[mi];
+        const dx = m.x - hero.x;
+        const dy = m.y - hero.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDSq) {
+          bestDSq = dSq;
+          nearestM = m;
+        }
+      }
+      if (nearestM) {
+        const dx = nearestM.x - hero.x;
+        const dy = nearestM.y - hero.y;
+        const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+        if (d > 28) {
+          hero.x += (dx / d) * 62 * stepDt;
+          hero.y += (dy / d) * 62 * stepDt;
+          hero.facingLeft = dx < 0;
+        } else if (this.worldAnimTime - (hero.lastActionTime ?? 0) >= 1.15) {
+          hero.lastActionTime = this.worldAnimTime;
+          const dmg = hero.power === 'storm_blade' ? 34 : 22;
+          nearestM.hp -= dmg;
+          nearestM.hurtTimer = 0.2;
+          this.spawnParticles(nearestM.x, nearestM.y - 6, '#ffe680', 5, 36);
+          if (nearestM.hp <= 0) {
+            hero.deeds += 1;
+            const idx = this.monsters.indexOf(nearestM);
+            if (idx >= 0) this.monsters.splice(idx, 1);
+            this.showToast(`${hero.name} (${NPC_HERO_POWER_LABELS[hero.power]}) melindungi desa!`);
+          }
+        }
+      } else {
+        // Gentle patrol around village center
+        const patX = vilX + Math.cos(this.worldAnimTime * 0.25) * 68;
+        const patY = vilY + Math.sin(this.worldAnimTime * 0.22) * 52;
+        const dx = patX - hero.x;
+        const dy = patY - hero.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > 16) {
+          const d = Math.sqrt(dSq);
+          hero.x += (dx / d) * 32 * stepDt;
+          hero.y += (dy / d) * 32 * stepDt;
+          hero.facingLeft = dx < 0;
+        }
+      }
+
+      // Passive Hero Aura / Blessing for nearby player
+      const pdx = this.player.x - hero.x;
+      const pdy = this.player.y - hero.y;
+      if (pdx * pdx + pdy * pdy < 110 * 110 && this.worldAnimTime - (hero.lastActionTime ?? 0) > 2.4) {
+        if (hero.power === 'sun_heal') this.player.hp = Math.min(this.player.maxHp, this.player.hp + 3);
+        else if (hero.power === 'guardian_aura') this.player.mana = Math.min(this.player.maxMana, this.player.mana + 4);
+        else this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 5);
+        hero.lastActionTime = this.worldAnimTime;
+      }
+    } else {
+      // Child or Elder gently stays near home
+      const swayX = homeX + Math.cos(this.worldAnimTime * (hero.stage === 'elder' ? 0.14 : 0.35)) * (hero.stage === 'elder' ? 22 : 34);
+      const swayY = homeY + Math.sin(this.worldAnimTime * (hero.stage === 'elder' ? 0.12 : 0.3)) * 20;
+      const dx = swayX - hero.x;
+      const dy = swayY - hero.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq > 9) {
+        const d = Math.sqrt(dSq);
+        const speed = hero.stage === 'elder' ? 14 : 22;
+        hero.x += (dx / d) * speed * stepDt;
+        hero.y += (dy / d) * speed * stepDt;
+        hero.facingLeft = dx < 0;
+      }
+    }
+  }
+
   public payImperialTax(): void {
     const emp = this.ensureEmpire();
     if (emp.taxDueGold <= 0) {
@@ -13009,10 +14212,10 @@ export class ElariaEngine {
       equipment: { ...this.equipment },
       selectedSlot: this.selectedSlot,
       selectedTile: this.getSelectedTileInfo(),
-      targetLabel: this.currentTarget?.label ?? null,
-      targetShortLabel: this.currentTarget?.shortLabel ?? null,
+      targetLabel: this.currentTarget?.label ?? (this.getHeldItemUseLabel() ? `Use ${ITEMS[this.inventory[this.selectedSlot]!.item].name}` : null),
+      targetShortLabel: this.currentTarget?.shortLabel ?? this.getHeldItemUseLabel(),
       targetAction: this.currentTarget?.actionType ?? null,
-      canInteract: Boolean(this.currentTarget),
+      canInteract: Boolean(this.currentTarget) || Boolean(this.getHeldItemUseLabel()),
       attackTargetLabel: this.currentAttackTarget?.label ?? null,
       attackTargetHpPct: this.currentAttackTarget?.hpPct ?? null,
       canAttack: Boolean(this.currentAttackTarget),

@@ -58,6 +58,11 @@ export const ILLEGAL_GOODS_CATALOG: {
   { itemId: 'forged_identity', category: 'forbidden_artifact', basePrice: 225, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
   { itemId: 'forbidden_blade', category: 'rare_weapon', basePrice: 465, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
   { itemId: 'stealth_armor', category: 'rare_armor', basePrice: 420, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
+  // Usable Black Market Tactical, Hunting & Mystery Goods
+  { itemId: 'smoke_bomb', category: 'smuggled_goods', basePrice: 68, minQty: 2, maxQty: 5, isIllegal: true, isStolen: false },
+  { itemId: 'shadow_tonic', category: 'rare_potion', basePrice: 175, minQty: 1, maxQty: 3, isIllegal: false, isStolen: false },
+  { itemId: 'hunter_snare', category: 'smuggled_goods', basePrice: 78, minQty: 2, maxQty: 4, isIllegal: false, isStolen: false },
+  { itemId: 'mystery_curio', category: 'forbidden_artifact', basePrice: 135, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
 ];
 
 export const ILLEGAL_ITEM_SET = new Set<ItemId>(

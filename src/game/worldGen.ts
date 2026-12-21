@@ -731,6 +731,10 @@ export function spawnAnimals(world: WorldData): Animal[] {
         aiTimer: 1 + rng() * 3,
         phase: rng() * Math.PI * 2,
         color: colors[spawned % colors.length],
+        hunger: 75 + rng() * 25,
+        thirst: 75 + rng() * 25,
+        state: kind === 'anaconda' ? 'ambush' : 'wander',
+        breedCooldown: 45 + rng() * 60,
       });
       spawned++;
     }
@@ -738,7 +742,9 @@ export function spawnAnimals(world: WorldData): Animal[] {
 
   trySpawn('rabbit', 22, 18, ['#e8dfd1', '#b89f82'], ['meadow', 'secret', 'dense_forest', 'snow_mountains', 'frozen_tundra']);
   trySpawn('chicken', 16, 18, ['#f5f0e6', '#d9a466'], ['meadow', 'dense_forest']);
-  trySpawn('deer', 16, 38, ['#9e6e43', '#b88352'], ['meadow', 'forest', 'dense_forest', 'ancient_forest', 'crystal_forest', 'secret', 'snow_mountains']);
+  trySpawn('deer', 18, 38, ['#9e6e43', '#b88352'], ['meadow', 'forest', 'dense_forest', 'ancient_forest', 'crystal_forest', 'secret', 'snow_mountains']);
+  trySpawn('wild_snake', 10, 22, ['#5c7d3b', '#4d6b34'], ['meadow', 'forest', 'dense_forest', 'swamp']);
+  trySpawn('anaconda', 8, 65, ['#486631', '#3b572d'], ['swamp', 'forest', 'dense_forest', 'ancient_forest']);
   return animals;
 }
 

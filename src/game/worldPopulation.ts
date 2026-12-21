@@ -700,6 +700,13 @@ export function getSettlementAnchor(
  *   talking, sleeping, eating, praying, fleeing danger, and guard defense!
  * - Distant NPCs consume ZERO CPU per frame.
  */
+// Reusable module-level state for zero-GC crowd simulation & caching
+let _popThreatAccum = 0;
+let _popStepCounter = 0;
+let _popLastHour = -1;
+const _anchorCache = new Map<string, { cxPx: number; cyPx: number; radPx: number }>();
+const _speechWidthCache = new Map<string, number>();
+
 export function stepWorldPopulation(
   pop: WorldPopulationState | undefined,
   dt: number,
@@ -716,28 +723,106 @@ export function stepWorldPopulation(
   goblinTribes?: GoblinTribe[]
 ): void {
   if (!pop || pop.npcs.length === 0) return;
+  const CLOSE_SQ = 420 * 420;
   const ACTIVE_SQ = 980 * 980;
   const DANGER_SQ = 210 * 210;
   const hour = Math.floor((((minute % 1440) + 1440) % 1440) / 60);
+  const hourChanged = hour !== _popLastHour;
+  if (hourChanged) _popLastHour = hour;
+
   const isNight = hour >= 20 || hour < 6;
   const isEvening = hour >= 16 && hour < 20;
   const isMorning = hour >= 6 && hour < 11;
   const isBadWeather = weather === 'rain' || weather === 'storm';
   const isMealHour = (hour >= 12 && hour < 13) || (hour >= 18 && hour < 19);
+  const shouldLightNight = isNight || isEvening;
+
+  _popStepCounter = (_popStepCounter + 1) & 0x3fffffff;
+  _popThreatAccum += dt;
+  const doThreatScan = _popThreatAccum >= 0.2 && threats.length > 0;
+  if (_popThreatAccum >= 0.2) _popThreatAccum = 0;
+
+  // Clear anchor cache once per tick (tiny map of ~10-20 settlements)
+  _anchorCache.clear();
+  let decisionBudget = 10; // Spread AI target re-rolls across frames in dense crowds
+  let closeSimCount = 0;
+  const MAX_CLOSE_FULL_AI = 28;
+  const mourningActive = (civ.npcHero?.mourningUntilDay ?? 0) > 0 && civ.npcHero?.lastMourningName;
+
+  const getCachedAnchor = (settlementId: string, workTx: number, workTy: number) => {
+    let cached = _anchorCache.get(settlementId);
+    if (!cached) {
+      const anchor = getSettlementAnchor(settlementId, village, civ, empire, lw, elfCiv, goblinTribes);
+      cached = {
+        radPx: (anchor?.radiusTiles ?? 5) * TILE_SIZE * 0.72,
+        cxPx: ((anchor?.tx ?? workTx) + 0.5) * TILE_SIZE,
+        cyPx: ((anchor?.ty ?? workTy) + 0.5) * TILE_SIZE,
+      };
+      _anchorCache.set(settlementId, cached);
+    }
+    return cached;
+  };
 
   for (let i = 0; i < pop.npcs.length; i++) {
     const npc = pop.npcs[i];
     if (!npc.alive) continue;
     const dxP = npc.x - playerX;
     const dyP = npc.y - playerY;
-    if (dxP * dxP + dyP * dyP > ACTIVE_SQ) {
-      // Lightweight distant lighting toggle (negligible cost, keeps night windows accurate!)
-      const shouldBeLit = isNight || isEvening;
-      npc.homeLampLit = shouldBeLit;
-      npc.carryingTorch = false;
+    const distSqP = dxP * dxP + dyP * dyP;
+
+    // Tier 3: Far/offscreen NPCs sleep (only toggle lamp flag on hour boundary)
+    if (distSqP > ACTIVE_SQ) {
+      if (hourChanged) {
+        npc.homeLampLit = shouldLightNight;
+        npc.carryingTorch = false;
+      }
       continue;
     }
 
+    const isClose = distSqP <= CLOSE_SQ && closeSimCount < MAX_CLOSE_FULL_AI;
+    if (isClose) closeSimCount++;
+
+    // Tier 2: Mid-range NPCs (420px - 980px) update every 3rd tick with zero threat/speech overhead
+    if (!isClose) {
+      if (npc.speechTimer && npc.speechTimer > 0) {
+        npc.speechTimer -= dt;
+        if (npc.speechTimer <= 0) npc.speechText = undefined;
+      }
+      if (hourChanged) {
+        npc.homeLampLit = shouldLightNight;
+        npc.carryingTorch = shouldLightNight && (
+          npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' ||
+          npc.role === 'wandering_trader' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior'
+        );
+      }
+      if ((i + _popStepCounter) % 3 !== 0) continue;
+      const stepDt = dt * 3;
+      const mdx = npc.targetX - npc.x;
+      const mdy = npc.targetY - npc.y;
+      const mDistSq = mdx * mdx + mdy * mdy;
+      if (mDistSq > 9) {
+        const mDist = Math.sqrt(mDistSq);
+        const step = Math.min(mDist, 36 * stepDt);
+        npc.x += (mdx / mDist) * step;
+        npc.y += (mdy / mDist) * step;
+        npc.facingLeft = mdx < 0;
+        npc.animTime += stepDt * 1.1;
+      } else {
+        npc.activityTimer -= stepDt;
+        if (npc.activityTimer <= 0 && decisionBudget > 0) {
+          decisionBudget--;
+          const anchor = getCachedAnchor(npc.settlementId, npc.workTx, npc.workTy);
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.random() * anchor.radPx * 0.85;
+          npc.targetX = anchor.cxPx + Math.cos(ang) * dist;
+          npc.targetY = anchor.cyPx + Math.sin(ang) * dist;
+          npc.activityTimer = 5 + Math.random() * 5;
+        }
+      }
+      continue;
+    }
+
+    // Tier 1: Close NPCs (< 420px, capped at MAX_CLOSE_FULL_AI) get full lively AI
     if (npc.speechTimer && npc.speechTimer > 0) {
       npc.speechTimer -= dt;
       if (npc.speechTimer <= 0) npc.speechText = undefined;
@@ -759,130 +844,150 @@ export function stepWorldPopulation(
       npc.role === 'alchemist' ||
       npc.role === 'goblin_trader';
 
-    // Explicit dynamic lighting behavior: NPCs physically light/extinguish lamps & carry torches!
-    if (isNight || isEvening) {
-      if (isFighter || isNomad) {
-        npc.carryingTorch = true;
-        npc.lightingTask = 'light_torch';
-        npc.homeLampLit = true;
+    // Update lighting flags only on hour change or when near home check needed every ~2s
+    if (hourChanged || (_popStepCounter + i) % 60 === 0) {
+      if (shouldLightNight) {
+        if (isFighter || isNomad) {
+          npc.carryingTorch = true;
+          npc.lightingTask = 'light_torch';
+          npc.homeLampLit = true;
+        } else {
+          const hdx = (npc.homeTx + 0.5) * TILE_SIZE - npc.x;
+          const hdy = (npc.homeTy + 0.5) * TILE_SIZE - npc.y;
+          const hDistSq = hdx * hdx + hdy * hdy;
+          npc.carryingTorch = hDistSq > 400;
+          npc.homeLampLit = hDistSq <= 784 || isNight;
+          npc.lightingTask = npc.homeLampLit ? null : 'light_lamp';
+        }
       } else {
-        const homeDist = Math.hypot((npc.homeTx + 0.5) * TILE_SIZE - npc.x, (npc.homeTy + 0.5) * TILE_SIZE - npc.y);
-        npc.carryingTorch = homeDist > 20;
-        npc.homeLampLit = homeDist <= 28 || isNight;
-        npc.lightingTask = npc.homeLampLit ? null : 'light_lamp';
-      }
-    } else {
-      npc.carryingTorch = false;
-      npc.homeLampLit = false;
-      npc.lightingTask = null;
-    }
-
-    // Check nearby real danger
-    let nearestThreat: { x: number; y: number } | null = null;
-    let bestDSq = DANGER_SQ;
-    for (let ti = 0; ti < threats.length; ti++) {
-      const th = threats[ti];
-      const tx = th.x - npc.x;
-      const ty = th.y - npc.y;
-      const dsq = tx * tx + ty * ty;
-      if (dsq < bestDSq) {
-        bestDSq = dsq;
-        nearestThreat = th;
+        npc.carryingTorch = false;
+        npc.homeLampLit = false;
+        npc.lightingTask = null;
       }
     }
 
-    if (nearestThreat) {
-      if (isFighter || npc.personality === 'brave') {
-        npc.activity = 'defending';
-        npc.targetX = nearestThreat.x;
-        npc.targetY = nearestThreat.y;
-        if (!npc.speechText && Math.random() < dt * 0.4) {
-          npc.speechText = GUARD_DANGER_SPEECH[Math.floor(Math.random() * GUARD_DANGER_SPEECH.length)];
-          npc.speechTimer = 2.4;
-        }
-      } else {
-        npc.activity = 'fleeing';
-        const fx = npc.x - nearestThreat.x;
-        const fy = npc.y - nearestThreat.y;
-        const fLen = Math.max(1, Math.hypot(fx, fy));
-        npc.targetX = npc.x + (fx / fLen) * 110;
-        npc.targetY = npc.y + (fy / fLen) * 110;
-        if (!npc.speechText && Math.random() < dt * 0.5) {
-          npc.speechText = DANGER_SPEECH[Math.floor(Math.random() * DANGER_SPEECH.length)];
-          npc.speechTimer = 2.5;
+    // Throttled threat detection (runs every 0.2s instead of every frame!)
+    if (doThreatScan) {
+      let nearestThreat: { x: number; y: number } | null = null;
+      let bestDSq = DANGER_SQ;
+      for (let ti = 0; ti < threats.length; ti++) {
+        const th = threats[ti];
+        const tx = th.x - npc.x;
+        const ty = th.y - npc.y;
+        const dsq = tx * tx + ty * ty;
+        if (dsq < bestDSq) {
+          bestDSq = dsq;
+          nearestThreat = th;
         }
       }
-    } else if ((isNight || (isBadWeather && !isFighter)) && !isFighter && !isNomad) {
-      // Civilians shelter indoors during rain/storm or sleep at night with lamp lit
-      npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
-      npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
-      const hd = Math.hypot(npc.targetX - npc.x, npc.targetY - npc.y);
-      npc.activity = hd < 16 ? (isNight ? 'sleeping' : 'resting') : 'walking';
-    } else {
-      npc.activityTimer -= dt;
-      if (npc.activityTimer <= 0) {
-        const anchor = getSettlementAnchor(npc.settlementId, village, civ, empire, lw, elfCiv, goblinTribes);
-        const radPx = (anchor?.radiusTiles ?? 5) * TILE_SIZE * 0.72;
-        const cxPx = ((anchor?.tx ?? npc.workTx) + 0.5) * TILE_SIZE;
-        const cyPx = ((anchor?.ty ?? npc.workTy) + 0.5) * TILE_SIZE;
-        const roll = Math.random();
 
-        if (isFighter) {
-          // Guards & soldiers patrol gates/perimeter and light torches at night
-          npc.activity = isNight ? 'lighting' : 'patrolling';
-          const ang = Math.random() * Math.PI * 2;
-          const dist = radPx * (0.68 + Math.random() * 0.35);
-          npc.targetX = cxPx + Math.cos(ang) * dist;
-          npc.targetY = cyPx + Math.sin(ang) * dist;
-          npc.activityTimer = 4 + Math.random() * 4;
-        } else if (isEvening) {
-          // Evening: shops close, residents head home or gather at plaza
-          if (roll < 0.55 || npc.personality === 'cautious' || npc.personality === 'lazy') {
-            npc.activity = 'lighting';
+      if (nearestThreat) {
+        if (isFighter || npc.personality === 'brave') {
+          npc.activity = 'defending';
+          npc.targetX = nearestThreat.x;
+          npc.targetY = nearestThreat.y;
+          if (!npc.speechText && Math.random() < 0.14) {
+            npc.speechText = GUARD_DANGER_SPEECH[Math.floor(Math.random() * GUARD_DANGER_SPEECH.length)];
+            npc.speechTimer = 2.4;
+          }
+        } else {
+          npc.activity = 'fleeing';
+          const fx = npc.x - nearestThreat.x;
+          const fy = npc.y - nearestThreat.y;
+          const fLen = Math.max(1, Math.sqrt(fx * fx + fy * fy));
+          npc.targetX = npc.x + (fx / fLen) * 110;
+          npc.targetY = npc.y + (fy / fLen) * 110;
+          if (!npc.speechText && Math.random() < 0.18) {
+            npc.speechText = DANGER_SPEECH[Math.floor(Math.random() * DANGER_SPEECH.length)];
+            npc.speechTimer = 2.5;
+          }
+        }
+      } else if (npc.activity === 'fleeing' || npc.activity === 'defending') {
+        npc.activity = 'walking';
+        npc.activityTimer = 0;
+      }
+    }
+
+    if (npc.activity !== 'fleeing' && npc.activity !== 'defending') {
+      if ((isNight || (isBadWeather && !isFighter)) && !isFighter && !isNomad) {
+        npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
+        npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
+        const hdx = npc.targetX - npc.x;
+        const hdy = npc.targetY - npc.y;
+        npc.activity = hdx * hdx + hdy * hdy < 256 ? (isNight ? 'sleeping' : 'resting') : 'walking';
+      } else {
+        npc.activityTimer -= dt;
+        if (npc.activityTimer <= 0 && decisionBudget > 0) {
+          decisionBudget--;
+          const anchor = getCachedAnchor(npc.settlementId, npc.workTx, npc.workTy);
+          const radPx = anchor.radPx;
+          const cxPx = anchor.cxPx;
+          const cyPx = anchor.cyPx;
+          const roll = Math.random();
+
+          if (isFighter) {
+            npc.activity = isNight ? 'lighting' : 'patrolling';
+            const ang = Math.random() * Math.PI * 2;
+            const dist = radPx * (0.68 + Math.random() * 0.35);
+            npc.targetX = cxPx + Math.cos(ang) * dist;
+            npc.targetY = cyPx + Math.sin(ang) * dist;
+            npc.activityTimer = 4 + Math.random() * 4;
+          } else if (isEvening) {
+            if (roll < 0.55 || npc.personality === 'cautious' || npc.personality === 'lazy') {
+              npc.activity = 'lighting';
+              npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
+              npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
+            } else {
+              npc.activity = 'socializing';
+              npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.55;
+              npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.55;
+            }
+            npc.activityTimer = 4.5 + Math.random() * 4;
+          } else if (isMealHour && roll < 0.45) {
+            npc.activity = 'eating';
             npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
             npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
+            npc.activityTimer = 4 + Math.random() * 4;
+          } else if (npc.role === 'child') {
+            npc.activity = 'socializing';
+            npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.7;
+            npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.7;
+            npc.activityTimer = 2.6 + Math.random() * 2.5;
+          } else if (npc.role === 'priest' || (roll < 0.1 && npc.settlementId === 'emp_capital')) {
+            npc.activity = 'praying';
+            npc.targetX = cxPx + 2.35 * TILE_SIZE + (Math.random() - 0.5) * 32;
+            npc.targetY = cyPx + 7.2 * TILE_SIZE;
+            npc.activityTimer = 5 + Math.random() * 4;
+          } else if (isMorning || (isShopkeeper && roll < 0.65) || roll < 0.48) {
+            npc.activity = isShopkeeper ? 'trading' : npc.role === 'hunter' || npc.role === 'woodcutter' ? 'gathering' : 'working';
+            npc.targetX = (npc.workTx + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
+            npc.targetY = (npc.workTy + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
+            npc.activityTimer = 4 + Math.random() * 5;
+          } else if (roll < 0.74) {
+            npc.activity = isNomad ? 'traveling' : 'walking';
+            const ang = Math.random() * Math.PI * 2;
+            const dist = Math.random() * radPx;
+            npc.targetX = cxPx + Math.cos(ang) * dist;
+            npc.targetY = cyPx + Math.sin(ang) * dist;
+            npc.activityTimer = 3.5 + Math.random() * 4;
           } else {
             npc.activity = 'socializing';
-            npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.55;
-            npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.55;
-          }
-          npc.activityTimer = 4.5 + Math.random() * 4;
-        } else if (isMealHour && roll < 0.45) {
-          npc.activity = 'eating';
-          npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
-          npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
-          npc.activityTimer = 4 + Math.random() * 4;
-        } else if (npc.role === 'child') {
-          npc.activity = 'socializing';
-          npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.7;
-          npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.7;
-          npc.activityTimer = 2.6 + Math.random() * 2.5;
-        } else if (npc.role === 'priest' || (roll < 0.1 && npc.settlementId === 'emp_capital')) {
-          npc.activity = 'praying';
-          npc.targetX = cxPx + 2.35 * TILE_SIZE + (Math.random() - 0.5) * 32;
-          npc.targetY = cyPx + 7.2 * TILE_SIZE;
-          npc.activityTimer = 5 + Math.random() * 4;
-        } else if (isMorning || (isShopkeeper && roll < 0.65) || roll < 0.48) {
-          npc.activity = isShopkeeper ? 'trading' : npc.role === 'hunter' || npc.role === 'woodcutter' ? 'gathering' : 'working';
-          npc.targetX = (npc.workTx + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
-          npc.targetY = (npc.workTy + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
-          npc.activityTimer = 4 + Math.random() * 5;
-        } else if (roll < 0.74) {
-          npc.activity = isNomad ? 'traveling' : 'walking';
-          const ang = Math.random() * Math.PI * 2;
-          const dist = Math.random() * radPx;
-          npc.targetX = cxPx + Math.cos(ang) * dist;
-          npc.targetY = cyPx + Math.sin(ang) * dist;
-          npc.activityTimer = 3.5 + Math.random() * 4;
-        } else {
-          npc.activity = 'socializing';
-          npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.6;
-          npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.6;
-          npc.activityTimer = 3 + Math.random() * 3.5;
-          if (!npc.speechText && Math.random() < 0.5) {
-            const lines = ROLE_SPEECH[npc.role];
-            npc.speechText = lines[Math.floor(Math.random() * lines.length)];
-            npc.speechTimer = 3.2;
+            npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.6;
+            npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.6;
+            npc.activityTimer = 3 + Math.random() * 3.5;
+            if (!npc.speechText && Math.random() < 0.5) {
+              if (mourningActive && Math.random() < 0.45) {
+                npc.speechText = `Damailah ${civ.npcHero!.lastMourningName}...`;
+                npc.speechTimer = 3.4;
+              } else if (civ.imperialHero?.status === 'recognized' && Math.random() < 0.3 && distSqP < 120 * 120) {
+                npc.speechText = 'Salam, Pahlawan Kekaisaran!';
+                npc.speechTimer = 3.2;
+              } else {
+                const lines = ROLE_SPEECH[npc.role];
+                npc.speechText = lines[Math.floor(Math.random() * lines.length)];
+                npc.speechTimer = 3.2;
+              }
+            }
           }
         }
       }
@@ -891,8 +996,9 @@ export function stepWorldPopulation(
     // Smooth movement toward target
     const mdx = npc.targetX - npc.x;
     const mdy = npc.targetY - npc.y;
-    const mDist = Math.hypot(mdx, mdy);
-    if (mDist > 3) {
+    const mDistSq = mdx * mdx + mdy * mdy;
+    if (mDistSq > 9) {
+      const mDist = Math.sqrt(mDistSq);
       const speed =
         npc.activity === 'fleeing'
           ? 76
@@ -1191,20 +1297,21 @@ export function drawSettlementNpcSprite(
   screenY: number,
   animTime: number,
   isWinter: boolean,
-  showLabel: boolean
+  showLabel: boolean,
+  distLod: 0 | 1 = 0
 ): void {
   const x = Math.round(screenX);
   const y = Math.round(screenY);
   const isChild = npc.role === 'child' || npc.lifeStage === 'child';
-  const moving = Math.hypot(npc.targetX - npc.x, npc.targetY - npc.y) > 4;
+  const mdx = npc.targetX - npc.x;
+  const mdy = npc.targetY - npc.y;
+  const moving = mdx * mdx + mdy * mdy > 16;
   const bob = moving ? Math.round(Math.sin(animTime * 9 + npc.animTime) * 1.3) : 0;
   const scaleH = isChild ? 0.78 : 1;
 
-  // Ground shadow
+  // Crisp fast pixel shadow (avoids ctx.ellipse path rasterization per NPC)
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 6, isChild ? 5 : 6, 2.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillRect(x - (isChild ? 5 : 6), y + 4, isChild ? 10 : 12, 4);
 
   const bodyH = Math.round(11 * scaleH);
   const headS = Math.round(8 * scaleH);
@@ -1241,7 +1348,6 @@ export function drawSettlementNpcSprite(
     ctx.fillRect(x - 4, headTop - 5, 2, 2);
     ctx.fillRect(x - 1, headTop - 5, 2, 2);
     ctx.fillRect(x + 2, headTop - 5, 2, 2);
-    // Royal cape
     ctx.fillStyle = npc.accentColor;
     ctx.fillRect(npc.facingLeft ? x + 3 : x - 5, bodyTop, 2, bodyH);
   } else if (npc.role === 'soldier' || npc.role === 'guard') {
@@ -1276,10 +1382,12 @@ export function drawSettlementNpcSprite(
     ctx.fillRect(x - 4, bodyTop, 8, 2);
   }
 
-  // Eyes
-  const ex = npc.facingLeft ? x - 2 : x + 1;
-  ctx.fillStyle = '#1b1410';
-  ctx.fillRect(ex, headTop + 4, 1, 1);
+  // Eyes (only full LOD)
+  if (distLod === 0) {
+    const ex = npc.facingLeft ? x - 2 : x + 1;
+    ctx.fillStyle = '#1b1410';
+    ctx.fillRect(ex, headTop + 4, 1, 1);
+  }
 
   // Visible handheld torch / lantern when outdoors at night!
   if (npc.carryingTorch && npc.activity !== 'sleeping') {
@@ -1287,12 +1395,14 @@ export function drawSettlementNpcSprite(
     const ty = bodyTop + 1;
     ctx.fillStyle = '#5c3c22';
     ctx.fillRect(tx, ty, 2, 9);
-    const flick = Math.sin(animTime * 11 + npc.animTime) > 0;
+    const flick = distLod === 0 && Math.sin(animTime * 11 + npc.animTime) > 0;
     ctx.fillStyle = npc.faction === 'high_elf' ? '#7dffd4' : npc.faction === 'dark_elf' ? '#d18cff' : '#ff8c2b';
     ctx.fillRect(tx - 1, ty - (flick ? 4 : 3), 4, 4);
     ctx.fillStyle = '#fff3b0';
     ctx.fillRect(tx, ty - 2, 2, 2);
   }
+
+  if (distLod === 1) return;
 
   // Sleeping indicator
   if (npc.activity === 'sleeping') {
@@ -1303,20 +1413,26 @@ export function drawSettlementNpcSprite(
     ctx.fillText('zZ', x + 4, zy);
   }
 
-  // Speech bubble
+  // Speech bubble (cached text width to eliminate per-frame measureText stalls!)
   if (npc.speechText && npc.speechTimer && npc.speechTimer > 0) {
+    const text = npc.speechText.length > 28 ? npc.speechText.slice(0, 28) : npc.speechText;
     ctx.font = '6px sans-serif';
-    const tw = Math.min(116, ctx.measureText(npc.speechText).width + 8);
-    const bx = Math.round(x - tw / 2);
+    let cachedW = _speechWidthCache.get(text);
+    if (cachedW === undefined) {
+      cachedW = Math.min(116, ctx.measureText(text).width + 8);
+      if (_speechWidthCache.size >= 64) _speechWidthCache.clear();
+      _speechWidthCache.set(text, cachedW);
+    }
+    const bx = Math.round(x - cachedW / 2);
     const by = headTop - 19;
     ctx.fillStyle = npc.activity === 'fleeing' ? '#ffe0e0' : 'rgba(255, 250, 235, 0.94)';
-    ctx.fillRect(bx, by, tw, 11);
+    ctx.fillRect(bx, by, cachedW, 11);
     ctx.strokeStyle = npc.activity === 'fleeing' ? '#b8322a' : '#4a311f';
     ctx.lineWidth = 1;
-    ctx.strokeRect(bx, by, tw, 11);
+    ctx.strokeRect(bx, by, cachedW, 11);
     ctx.fillStyle = '#24140d';
     ctx.textAlign = 'center';
-    ctx.fillText(npc.speechText.slice(0, 28), x, by + 8);
+    ctx.fillText(text, x, by + 8);
   } else if (showLabel) {
     ctx.font = 'bold 6px "Silkscreen", monospace';
     ctx.textAlign = 'center';

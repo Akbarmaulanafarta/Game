@@ -1669,6 +1669,38 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 9, 8, 6, 2, '#7c629c');
       px(ctx, 8, 13, 8, 2, '#4a3d5c');
       break;
+    case 'smoke_bomb':
+      drawOval(ctx, 12, 14, 6, 6, '#2d3138');
+      drawOval(ctx, 11, 13, 4, 4, '#565c66');
+      px(ctx, 11, 6, 2, 3, '#c7a45f');
+      px(ctx, 13, 4, 3, 2, '#d9e3eb');
+      px(ctx, 9, 11, 2, 2, '#8b95a6');
+      break;
+    case 'shadow_tonic':
+      px(ctx, 9, 4, 6, 3, '#c2b0d9');
+      px(ctx, 10, 7, 4, 3, '#3c2559');
+      drawOval(ctx, 12, 14, 6, 6, '#24143b');
+      drawOval(ctx, 12, 14, 5, 5, '#6d38b5');
+      px(ctx, 10, 12, 3, 4, '#c084ff');
+      px(ctx, 11, 11, 1, 2, '#f4e6ff');
+      break;
+    case 'hunter_snare':
+      drawOval(ctx, 12, 13, 7, 5, '#7a5634');
+      drawOval(ctx, 12, 13, 5, 3, '#2d2118');
+      px(ctx, 5, 11, 3, 3, '#b8b0a4');
+      px(ctx, 16, 11, 3, 3, '#b8b0a4');
+      px(ctx, 11, 6, 2, 5, '#a67b4d');
+      px(ctx, 10, 16, 4, 2, '#c2935e');
+      break;
+    case 'mystery_curio':
+      px(ctx, 5, 8, 14, 11, '#472a4f');
+      px(ctx, 6, 9, 12, 9, '#6e3f78');
+      px(ctx, 4, 7, 16, 3, '#9c6836');
+      px(ctx, 10, 11, 4, 4, '#f4c65b');
+      px(ctx, 11, 12, 2, 2, '#2b1b30');
+      px(ctx, 7, 5, 2, 2, '#8ef5ff');
+      px(ctx, 15, 4, 2, 2, '#ffe07d');
+      break;
     // --- Supernatural Rare Drops ---
     case 'ancient_magic_core':
       drawOval(ctx, 12, 12, 7, 7, '#22496e');
@@ -2520,38 +2552,155 @@ export function drawAnimalSprite(
   phase: number,
   hurt: boolean,
   color: string,
-  roundPos = true
+  roundPos = true,
+  state?: string,
+  isSwimming = false
 ): void {
   ctx.save();
   ctx.translate(roundPos ? Math.round(cx) : cx, roundPos ? Math.round(footY) : footY);
-  const hop = Math.abs(Math.sin(phase)) * (kind === 'rabbit' ? 4 : kind === 'bird' ? 2 : 1.5);
+  const resting = state === 'rest' || state === 'ambush';
+  const hop = resting ? 0 : Math.abs(Math.sin(phase)) * (kind === 'rabbit' ? 3.5 : kind === 'bird' ? 2 : 1.5);
   const col = hurt ? '#ffffff' : color;
-  if (kind === 'rabbit') {
-    px(ctx, -5, -2, 10, 3, 'rgba(15, 22, 18, 0.25)');
-    drawOval(ctx, 0, -5 - hop, 5, 4, col);
-    px(ctx, -3, -11 - hop, 2, 4, col);
-    px(ctx, 1, -11 - hop, 2, 4, col);
-    px(ctx, 2, -6 - hop, 1, 1, '#261b16');
+  const colDk = hurt ? '#e6e6e6' : adjustHex(color, 0.72);
+  const colHi = hurt ? '#ffffff' : adjustHex(color, 1.18);
+
+  if (kind === 'anaconda') {
+    // Large olive-emerald aquatic/forest constrictor (~1.6 tiles long, distinct coiled/swimming/constrict poses)
+    const slither = Math.sin(phase * 1.4);
+    if (isSwimming) {
+      ctx.strokeStyle = 'rgba(205, 240, 255, 0.58)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 18 + Math.abs(slither) * 2, 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(12, 22, 16, 0.34)';
+      ctx.fillRect(-16, -4, 32, 6);
+    }
+
+    if (state === 'constrict') {
+      // Non-graphic coiled looping ring animation
+      const pulse = Math.sin(phase * 3) * 1.2;
+      drawOval(ctx, 0, -9 + pulse * 0.3, 14 + pulse, 8, '#263820');
+      drawOval(ctx, 0, -10 + pulse * 0.3, 12 + pulse, 6.5, col);
+      drawOval(ctx, 0, -10 + pulse * 0.3, 7, 3.8, colDk);
+      // Coiled dorsal spots
+      px(ctx, -10, -12, 3, 2, '#1f2b16');
+      px(ctx, 6, -12, 3, 2, '#1f2b16');
+      px(ctx, -2, -16, 4, 2, '#1f2b16');
+      // Head raised over coil
+      px(ctx, 8, -19 + pulse * 0.5, 9, 6, col);
+      px(ctx, 9, -18 + pulse * 0.5, 6, 2, colHi);
+      px(ctx, 14, -17 + pulse * 0.5, 2, 2, '#f0c441');
+      px(ctx, 15, -17 + pulse * 0.5, 1, 2, '#1a120a');
+    } else if (resting) {
+      // Coiled ambush resting silhouette tucked in grass/swamp
+      drawOval(ctx, 0, -6, 15, 7, '#22331b');
+      drawOval(ctx, 0, -7, 13, 6, col);
+      drawOval(ctx, -1, -8, 8, 3.5, colHi);
+      px(ctx, -8, -9, 3, 2, '#1b2613');
+      px(ctx, 2, -10, 3, 2, '#1b2613');
+      px(ctx, -3, -5, 3, 2, '#1b2613');
+      // Flat broad head resting low
+      px(ctx, 7, -11, 8, 5, col);
+      px(ctx, 8, -10, 5, 2, colHi);
+      px(ctx, 12, -10, 2, 2, '#e6b83c');
+      px(ctx, 13, -10, 1, 2, '#120d08');
+    } else {
+      // Undulating S-curve segmented slither (~36px wide)
+      const s1 = slither * 2.5;
+      const s2 = Math.sin(phase * 1.4 - 1.3) * 3.0;
+      const s3 = Math.sin(phase * 1.4 - 2.6) * 2.6;
+      const s4 = Math.sin(phase * 1.4 - 3.9) * 1.8;
+      // Tail -> Body -> Head
+      drawOval(ctx, -18, -5 + s4, 4, 2.6, colDk);
+      drawOval(ctx, -13, -6 + s3, 5.5, 3.8, col);
+      px(ctx, -15, -8 + s3, 3, 2, '#1e2b15');
+      drawOval(ctx, -6, -7 + s2, 6.5, 4.6, col);
+      px(ctx, -8, -9 + s2, 4, 2, '#1e2b15');
+      px(ctx, -4, -6 + s2, 2, 2, colDk);
+      drawOval(ctx, 2, -7 + s1, 7, 5, col);
+      px(ctx, 0, -10 + s1, 5, 2, colHi);
+      px(ctx, 1, -8 + s1, 3, 2, '#1e2b15');
+      drawOval(ctx, 10, -8 + s1 * 0.7, 6.5, 4.5, col);
+      // Broad triangular head + golden eyes + subtle tongue flick
+      px(ctx, 11, -12 + s1 * 0.7, 9, 6, '#263820');
+      px(ctx, 12, -11 + s1 * 0.7, 8, 4, col);
+      px(ctx, 13, -11 + s1 * 0.7, 5, 1, colHi);
+      px(ctx, 17, -10 + s1 * 0.7, 2, 2, '#f0c441');
+      px(ctx, 18, -10 + s1 * 0.7, 1, 2, '#140f08');
+      if (Math.sin(phase * 0.9) > 0.78) {
+        px(ctx, 20, -9 + s1 * 0.7, 3, 1, '#d94d48');
+      }
+    }
+  } else if (kind === 'wild_snake') {
+    // Slender mossy forest/grass snake
+    const s = Math.sin(phase * 2.2) * 1.8;
+    ctx.fillStyle = 'rgba(15, 22, 16, 0.22)';
+    ctx.fillRect(-9, -2, 18, 3);
+    drawOval(ctx, -7, -3 - s * 0.6, 3.5, 2, colDk);
+    drawOval(ctx, -2, -4 + s * 0.5, 4, 2.3, col);
+    drawOval(ctx, 3, -4 - s * 0.5, 4, 2.4, col);
+    px(ctx, 5, -7 - s * 0.5, 5, 4, col);
+    px(ctx, 8, -6 - s * 0.5, 1, 1, '#f0c441');
+  } else if (kind === 'rabbit') {
+    px(ctx, -6, -2, 12, 4, 'rgba(15, 22, 18, 0.26)');
+    drawOval(ctx, 0, -6 - hop, 6, 4.8, col);
+    px(ctx, -5, -7 - hop, 3, 3, '#f7f2e8'); // fluffy tail
+    px(ctx, -2, -14 - hop, 2.5, 6, col);
+    px(ctx, 2, -14 - hop, 2.5, 6, colHi);
+    px(ctx, -1, -13 - hop, 1, 4, '#d9a7a7');
+    px(ctx, 3, -13 - hop, 1, 4, '#d9a7a7');
+    px(ctx, 3, -7 - hop, 1.5, 1.5, '#261b16');
+    px(ctx, 5, -6 - hop, 1, 1, '#d98a8a');
   } else if (kind === 'chicken') {
-    px(ctx, -4, -2, 8, 3, 'rgba(15, 22, 18, 0.25)');
-    drawOval(ctx, 0, -6 - hop, 5, 4, col);
-    px(ctx, 3, -9 - hop, 2, 2, '#e63946');
-    px(ctx, 5, -7 - hop, 2, 2, '#f4a261');
-    px(ctx, -2, -3, 1, 3, '#d98a36');
-    px(ctx, 1, -3, 1, 3, '#d98a36');
+    px(ctx, -5, -2, 10, 4, 'rgba(15, 22, 18, 0.26)');
+    drawOval(ctx, 0, -7 - hop, 6, 5, col);
+    drawOval(ctx, -1, -7 - hop, 4, 3, colDk); // wing shade
+    px(ctx, 3, -12 - hop, 3, 3, '#e63946'); // comb
+    px(ctx, 5, -9 - hop, 3, 2, '#f4a261'); // beak
+    px(ctx, 3, -10 - hop, 1, 1, '#1c120b');
+    px(ctx, -2, -3, 1.5, 3, '#d98a36');
+    px(ctx, 2, -3, 1.5, 3, '#d98a36');
   } else if (kind === 'deer') {
-    px(ctx, -9, -3, 18, 4, 'rgba(15, 22, 18, 0.28)');
-    px(ctx, -8, -14 - hop, 16, 8, col);
-    px(ctx, -7, -6, 2, 6, '#5c3c22');
-    px(ctx, 5, -6, 2, 6, '#5c3c22');
-    px(ctx, 5, -22 - hop, 5, 9, col);
-    px(ctx, 7, -26 - hop, 4, 4, '#47301e');
-    px(ctx, 10, -21 - hop, 1, 1, '#1c120b');
+    // Graceful Stardew-proportioned forest deer (~22px wide, ~32px tall)
+    const restDrop = resting ? 5 : 0;
+    px(ctx, -12, -3, 24, 5, 'rgba(15, 22, 18, 0.3)');
+    if (!resting) {
+      px(ctx, -9, -9, 2.5, 9, '#5c3c22');
+      px(ctx, -5, -8, 2, 8, '#4a301b');
+      px(ctx, 5, -9, 2.5, 9, '#5c3c22');
+      px(ctx, 8, -8, 2, 8, '#4a301b');
+    }
+    drawOval(ctx, 0, -14 - hop + restDrop, 11, 6.2, col);
+    px(ctx, -7, -17 - hop + restDrop, 14, 2, colHi);
+    px(ctx, -12, -16 - hop + restDrop, 3, 4, '#f2e8d5'); // white tail
+    // Soft spotted flank
+    px(ctx, -4, -15 - hop + restDrop, 2, 2, '#f0d7b4');
+    px(ctx, 1, -14 - hop + restDrop, 2, 2, '#f0d7b4');
+    // Neck & head
+    px(ctx, 6, -25 - hop + restDrop, 6, 11, col);
+    px(ctx, 7, -26 - hop + restDrop, 7, 6, col);
+    px(ctx, 13, -23 - hop + restDrop, 2, 2, '#24160e'); // nose
+    px(ctx, 10, -24 - hop + restDrop, 1.5, 1.5, '#1c120b'); // eye
+    px(ctx, 6, -29 - hop + restDrop, 2, 4, colDk); // ear
+    // Antlers
+    px(ctx, 8, -32 - hop + restDrop, 2, 6, '#47301e');
+    px(ctx, 6, -34 - hop + restDrop, 2, 3, '#47301e');
+    px(ctx, 11, -33 - hop + restDrop, 2, 4, '#47301e');
   } else {
     // bird
-    const wing = Math.sin(phase * 3) * 3;
-    px(ctx, -4, -14 - hop, 8, 3, col);
-    px(ctx, -2, -16 - hop - wing, 4, 3, col);
+    const wing = Math.sin(phase * 3) * 3.5;
+    px(ctx, -5, -14 - hop, 10, 4, col);
+    px(ctx, -2, -17 - hop - wing, 5, 3, colHi);
+    px(ctx, 4, -13 - hop, 2, 1.5, '#f4a261');
+  }
+
+  if (state === 'rest' && kind !== 'anaconda') {
+    ctx.fillStyle = 'rgba(230, 245, 255, 0.85)';
+    ctx.font = 'bold 7px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('z', 6, -26 + Math.sin(phase * 0.8) * 1.5);
   }
   ctx.restore();
 }

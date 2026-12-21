@@ -10,6 +10,7 @@ import {
   type SettlementState,
   type WorldEventEntry,
 } from './types';
+import { normalizeHeroSystems } from './heroSystems';
 
 export const OFFICIAL_ROLE_LABELS: Record<OfficialRole, string> = {
   village_chief: 'Village Chief',
@@ -226,7 +227,7 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
     },
   ];
 
-  return {
+  const freshCiv: CivilizationState = {
     settlements,
     reputations: {
       human: 20,
@@ -254,6 +255,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
     hasPlayerMonument: false,
     playerKingdom: createEmptyPlayerKingdom(),
   };
+  normalizeHeroSystems(freshCiv, Math.abs(worldWidth * 31 + worldHeight * 17) || 1337);
+  return freshCiv;
 }
 
 export function normalizeCivilizationState(
@@ -285,13 +288,17 @@ export function normalizeCivilizationState(
   if (!civ.playerKingdom.policies) {
     civ.playerKingdom.policies = createEmptyPlayerKingdom().policies;
   }
+  normalizeHeroSystems(civ, Math.abs(worldWidth * 31 + worldHeight * 17) || 1337);
   return civ;
 }
 
 export function addContribution(civ: CivilizationState, amount: number): { promoted: HeroTitle | null; monument: boolean } {
   const prevTitle = civ.heroTitle ?? 'Traveler';
   civ.contributionScore = (civ.contributionScore ?? 0) + amount;
-  const nextTitle = computeHeroTitle(civ.contributionScore);
+  const nextTitle =
+    civ.imperialHero?.status === 'recognized'
+      ? 'Champion of Elaria'
+      : computeHeroTitle(civ.contributionScore);
   civ.heroTitle = nextTitle;
   let monument = false;
   if (!civ.hasPlayerMonument && civ.contributionScore >= 150) {

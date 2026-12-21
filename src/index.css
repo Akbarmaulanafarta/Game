@@ -27,91 +27,135 @@
   image-rendering: crisp-edges;
 }
 
+/* Refined translucent wooden HUD panels (thinner border, world stays visible) */
 .wood-panel {
-  background: linear-gradient(180deg, #4b3322 0%, #3a2619 100%);
-  border: 2px solid #24160d;
+  background: linear-gradient(180deg, rgba(58, 39, 25, 0.84) 0%, rgba(39, 26, 17, 0.88) 100%);
+  border: 1px solid rgba(235, 198, 134, 0.3);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   box-shadow:
-    inset 0 2px 0 rgba(244, 211, 161, 0.22),
-    inset 0 -2px 0 rgba(20, 11, 6, 0.45),
-    0 6px 18px rgba(0, 0, 0, 0.38);
+    inset 0 1px 0 rgba(255, 229, 178, 0.16),
+    0 4px 12px rgba(0, 0, 0, 0.32);
 }
 
 .parchment-panel {
   background: linear-gradient(180deg, #f3e6ca 0%, #e7d4ad 100%);
-  border: 3px solid #4a311f;
+  border: 2px solid #4a311f;
   box-shadow:
-    inset 0 2px 0 rgba(255, 252, 240, 0.7),
-    inset 0 -3px 0 rgba(164, 128, 79, 0.35),
-    0 12px 32px rgba(0, 0, 0, 0.48);
+    inset 0 1px 0 rgba(255, 252, 240, 0.75),
+    inset 0 -2px 0 rgba(164, 128, 79, 0.3),
+    0 12px 32px rgba(0, 0, 0, 0.45);
   color: #342115;
 }
 
 .wood-slot {
-  background: linear-gradient(180deg, #2d1e14 0%, #3c291b 100%);
-  border: 2px solid #1f130b;
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.45),
-    0 1px 0 rgba(244, 211, 161, 0.14);
+  background: linear-gradient(180deg, rgba(38, 25, 16, 0.82) 0%, rgba(54, 37, 24, 0.86) 100%);
+  border: 1px solid rgba(235, 198, 134, 0.22);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.42);
 }
 
 .wood-slot-active {
-  background: linear-gradient(180deg, #6b4b2a 0%, #4d351e 100%);
+  background: linear-gradient(180deg, rgba(107, 75, 42, 0.94) 0%, rgba(77, 53, 30, 0.96) 100%);
   border: 2px solid #f4c66a;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 238, 184, 0.5),
-    0 0 12px rgba(244, 198, 106, 0.45);
+    inset 0 0 0 1px rgba(255, 238, 184, 0.45),
+    0 0 10px rgba(244, 198, 106, 0.4);
 }
 
 .wood-button {
-  background: linear-gradient(180deg, #7f5532 0%, #613f24 100%);
-  border: 2px solid #2b1a0f;
+  background: linear-gradient(180deg, rgba(114, 77, 45, 0.9) 0%, rgba(84, 55, 32, 0.92) 100%);
+  border: 1px solid rgba(244, 211, 161, 0.28);
   color: #fdf6e7;
   box-shadow:
-    inset 0 2px 0 rgba(255, 232, 190, 0.28),
-    inset 0 -2px 0 rgba(36, 20, 10, 0.45);
-  transition: transform 100ms ease, filter 120ms ease;
+    inset 0 1px 0 rgba(255, 232, 190, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  transition: transform 110ms ease, filter 120ms ease;
 }
 
 .wood-button:hover {
-  filter: brightness(1.08);
-}
-
-.wood-button:active {
-  transform: translateY(1px);
-  filter: brightness(0.96);
-}
-
-.leaf-button {
-  background: linear-gradient(180deg, #4f8c46 0%, #376832 100%);
-  border: 2px solid #1e3b1b;
-  color: #f6fbef;
-  box-shadow:
-    inset 0 2px 0 rgba(203, 240, 179, 0.35),
-    inset 0 -2px 0 rgba(24, 52, 20, 0.5);
-  transition: transform 100ms ease, filter 120ms ease;
-}
-
-.leaf-button:hover {
   filter: brightness(1.09);
 }
 
-.leaf-button:active {
-  transform: translateY(1px);
+.wood-button:active {
+  transform: scale(0.95);
   filter: brightness(0.95);
+}
+
+.leaf-button {
+  background: linear-gradient(180deg, rgba(79, 140, 70, 0.95) 0%, rgba(52, 104, 46, 0.96) 100%);
+  border: 1px solid rgba(196, 240, 173, 0.45);
+  color: #f6fbef;
+  box-shadow:
+    inset 0 1px 0 rgba(203, 240, 179, 0.32),
+    0 3px 10px rgba(0, 0, 0, 0.32);
+  transition: transform 110ms ease, filter 120ms ease;
+}
+
+.leaf-button:hover {
+  filter: brightness(1.08);
+}
+
+.leaf-button:active {
+  transform: scale(0.95);
+  filter: brightness(0.95);
+}
+
+/* Safe-area insets for notched Android / gesture-bar displays */
+.hud-safe-top {
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+}
+.hud-safe-left {
+  left: calc(env(safe-area-inset-left, 0px) + 8px);
+}
+.hud-safe-right {
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+}
+.hud-safe-bottom {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+}
+.hud-controls-bottom-mobile {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+}
+
+@media (min-width: 640px) {
+  .hud-safe-top {
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+  }
+  .hud-safe-left {
+    left: calc(env(safe-area-inset-left, 0px) + 12px);
+  }
+  .hud-safe-right {
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+  }
+  .hud-safe-bottom {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  }
+  .hud-controls-bottom-mobile {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal swipe hotbar */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Custom thin scrollbar for modals */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(74, 49, 31, 0.12);
+  background: rgba(74, 49, 31, 0.1);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(74, 49, 31, 0.4);
+  background: rgba(74, 49, 31, 0.35);
   border-radius: 4px;
 }

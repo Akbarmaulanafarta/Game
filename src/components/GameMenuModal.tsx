@@ -1440,6 +1440,96 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   Earn contribution by repairing village buildings, donating to the Guardian, investing in your settlement, and upgrading your realm.
                   {!hud.civilization.hasPlayerMonument ? ' Reach 150 Contribution to erect your Hero Monument.' : ''}
                 </div>
+
+                {/* Imperial Hero Recognition (Dekrit Pengakuan Kekaisaran) */}
+                {hud.civilization.imperialHero && (() => {
+                  const imp = hud.civilization.imperialHero;
+                  const contrib = hud.civilization.contributionScore ?? 0;
+                  const rep = hud.villageSummary?.reputation ?? hud.civilization.reputations?.village ?? 0;
+                  return (
+                    <div className="mt-2.5 rounded border border-[#b8860b]/35 bg-[#fff3c4]/70 p-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-[#5c3d08]">
+                          Pengakuan Kekaisaran:{' '}
+                          {imp.status === 'recognized'
+                            ? 'Resmi Diakui'
+                            : imp.status === 'eligible'
+                              ? 'Dekrit Siap Diterima!'
+                              : 'Belum Memenuhi Syarat'}
+                        </span>
+                        {imp.status === 'eligible' && (
+                          <button
+                            type="button"
+                            onClick={() => engine?.claimImperialHeroRecognition()}
+                            className="rounded bg-[#c48d1f] px-2.5 py-1 text-[10px] font-bold text-white shadow hover:bg-[#a67517] active:scale-95"
+                          >
+                            Terima Dekrit Pahlawan
+                          </button>
+                        )}
+                        {imp.status === 'recognized' && (
+                          <button
+                            type="button"
+                            onClick={() => engine?.toggleImperialHeroAura()}
+                            className="rounded border border-[#a67517]/50 bg-white/80 px-2 py-0.5 text-[10px] font-bold text-[#5c3d08]"
+                          >
+                            Aura: {imp.auraEnabled !== false ? 'ON' : 'OFF'}
+                          </button>
+                        )}
+                      </div>
+                      {imp.status !== 'recognized' && (
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-[#6e4c30] tabular-nums">
+                          <span>Kontribusi: {contrib}/{imp.requiredContribution}</span>
+                          <span>Reputasi Desa: {Math.round(rep)}/{imp.requiredRep}</span>
+                          <span>Ancaman/Bos: {imp.threatsDefeated}/{imp.requiredThreats}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* True Hero NPC (siklus hidup 5 hari & catatan sejarah) */}
+                {hud.civilization.npcHero && (() => {
+                  const nh = hud.civilization.npcHero;
+                  const stageLabel =
+                    nh.active?.stage === 'child'
+                      ? 'Tunas / Bayi'
+                      : nh.active?.stage === 'adult'
+                        ? 'Dewasa (Aktif)'
+                        : 'Menua';
+                  return (
+                    <div className="mt-2 rounded border border-[#7a5738]/25 bg-white/60 p-2 text-[10px] text-[#4a311f]">
+                      <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                        <span>Pahlawan NPC (Elaria)</span>
+                        {nh.mourningUntilDay >= hud.day && nh.lastMourningName && (
+                          <span className="text-[#8b2c2c]">Berkabung: {nh.lastMourningName}</span>
+                        )}
+                      </div>
+                      {nh.active ? (
+                        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[#5c3d24]">
+                          <span>
+                            ★ <b>{nh.active.name}</b> ({nh.active.title}) — {stageLabel}
+                          </span>
+                          <span className="tabular-nums">
+                            Usia: {Math.max(1, hud.day - nh.active.birthDay + 1)}/5 Hari · Jasa: {nh.active.deeds}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[#7a5738]">Belum ada Pahlawan NPC aktif saat ini.</div>
+                      )}
+                      {nh.history.length > 0 && (
+                        <div className="mt-1.5 border-t border-[#7a5738]/15 pt-1 text-[9px] text-[#6e4c30]">
+                          <span className="font-bold">Monumen Sejarah: </span>
+                          {nh.history.slice(0, 3).map((h, i) => (
+                            <span key={`${h.name}_${h.deathDay}_${i}`}>
+                              {i > 0 ? ' • ' : ''}
+                              {h.name} (H{h.birthDay}–H{h.deathDay})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Player Settlement & Kingdom Governance */}

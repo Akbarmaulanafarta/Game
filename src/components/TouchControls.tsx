@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Anchor, ArrowDownToLine, Backpack, Check, Ghost, Hand, Sword, Wind, X, Zap } from 'lucide-react';
+import type { HudPreset } from '../hooks/useHudSettings';
 
 interface TouchControlsProps {
   onVectorChange: (x: number, y: number) => void;
@@ -29,9 +30,9 @@ interface TouchControlsProps {
   isBuildPreview?: boolean;
   selectionValid?: boolean;
   dodgeReady: boolean;
+  preset?: HudPreset;
+  uiScale?: number;
 }
-
-const STICK_RADIUS = 44;
 
 export function TouchControls({
   onVectorChange,
@@ -61,11 +62,41 @@ export function TouchControls({
   isBuildPreview = false,
   selectionValid = true,
   dodgeReady,
+  preset = 'standard',
+  uiScale = 1,
 }: TouchControlsProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [sprinting, setSprinting] = useState(false);
+
+  const stickSize = preset === 'large' ? 116 : preset === 'compact' ? 88 : 100;
+  const knobSize = preset === 'large' ? 48 : preset === 'compact' ? 38 : 42;
+  const stickRadius = (stickSize - knobSize) / 2 + 8;
+
+  const skillBtnCls =
+    preset === 'large'
+      ? 'h-12 w-12'
+      : preset === 'compact'
+        ? 'h-9 w-9'
+        : 'h-10.5 w-10.5';
+
+  const skillIconCls =
+    preset === 'large' ? 'h-5 w-5' : preset === 'compact' ? 'h-4 w-4' : 'h-4.5 w-4.5';
+
+  const atkBtnCls =
+    preset === 'large'
+      ? 'h-17 w-17'
+      : preset === 'compact'
+        ? 'h-13.5 w-13.5'
+        : 'h-15 w-15';
+
+  const useBtnCls =
+    preset === 'large'
+      ? 'h-15.5 min-w-19 px-4'
+      : preset === 'compact'
+        ? 'h-12.5 min-w-15 px-3'
+        : 'h-14 min-w-17 px-3.5';
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = baseRef.current;
@@ -73,15 +104,16 @@ export function TouchControls({
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    let dx = clientX - cx;
-    let dy = clientY - cy;
+    // Normalize by rendered scale so stick tracks finger accurately at any UI scale
+    let dx = (clientX - cx) / uiScale;
+    let dy = (clientY - cy) / uiScale;
     const dist = Math.hypot(dx, dy);
-    if (dist > STICK_RADIUS) {
-      dx = (dx / dist) * STICK_RADIUS;
-      dy = (dy / dist) * STICK_RADIUS;
+    if (dist > stickRadius) {
+      dx = (dx / dist) * stickRadius;
+      dy = (dy / dist) * stickRadius;
     }
     setKnob({ x: dx, y: dy });
-    onVectorChange(dx / STICK_RADIUS, dy / STICK_RADIUS);
+    onVectorChange(dx / stickRadius, dy / stickRadius);
   };
 
   const resetStick = () => {
@@ -93,54 +125,110 @@ export function TouchControls({
   const canConfirm = isBuildPreview ? selectionValid : canInteract;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-16 z-20 flex items-end justify-between px-3 sm:bottom-24 sm:px-6">
-      {/* Virtual Analog Joystick (Movement ONLY) */}
+    <>
+      {/* Left-Bottom Analog Joystick — strictly clear of hotbar */}
       <div
-        ref={baseRef}
-        className="pointer-events-auto relative flex h-26 w-26 touch-none items-center justify-center rounded-full border-2 border-[#f4d3a1]/35 bg-[#26180f]/55 backdrop-blur-xs sm:h-28 sm:w-28"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          pointerIdRef.current = e.pointerId;
-          updateStick(e.clientX, e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (pointerIdRef.current !== e.pointerId) return;
-          updateStick(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (pointerIdRef.current === e.pointerId) resetStick();
-        }}
-        onPointerCancel={(e) => {
-          if (pointerIdRef.current === e.pointerId) resetStick();
-        }}
-        aria-label="Movement joystick"
+        className="hud-controls-bottom-mobile hud-safe-left pointer-events-none fixed z-20 origin-bottom-left"
+        style={{ transform: `scale(${uiScale})` }}
       >
-        <div className="absolute top-2 h-1.5 w-1.5 rounded-full bg-[#f4d3a1]/45" />
-        <div className="absolute bottom-2 h-1.5 w-1.5 rounded-full bg-[#f4d3a1]/45" />
-        <div className="absolute left-2 h-1.5 w-1.5 rounded-full bg-[#f4d3a1]/45" />
-        <div className="absolute right-2 h-1.5 w-1.5 rounded-full bg-[#f4d3a1]/45" />
         <div
-          style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
-          className="h-11 w-11 rounded-full border-2 border-[#26180f] bg-gradient-to-b from-[#d8b07b] to-[#9c6f3e] shadow-lg sm:h-12 sm:w-12"
-        />
+          ref={baseRef}
+          style={{ width: stickSize, height: stickSize }}
+          className="pointer-events-auto relative flex touch-none items-center justify-center rounded-full border border-[#f4d3a1]/35 bg-[#1e140d]/52 backdrop-blur-xs"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            pointerIdRef.current = e.pointerId;
+            updateStick(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (pointerIdRef.current !== e.pointerId) return;
+            updateStick(e.clientX, e.clientY);
+          }}
+          onPointerUp={(e) => {
+            if (pointerIdRef.current === e.pointerId) resetStick();
+          }}
+          onPointerCancel={(e) => {
+            if (pointerIdRef.current === e.pointerId) resetStick();
+          }}
+          aria-label="Movement joystick"
+        >
+          <span className="absolute top-1.5 h-1 w-1 rounded-full bg-[#f4d3a1]/45" />
+          <span className="absolute bottom-1.5 h-1 w-1 rounded-full bg-[#f4d3a1]/45" />
+          <span className="absolute left-1.5 h-1 w-1 rounded-full bg-[#f4d3a1]/45" />
+          <span className="absolute right-1.5 h-1 w-1 rounded-full bg-[#f4d3a1]/45" />
+          <div
+            style={{
+              width: knobSize,
+              height: knobSize,
+              transform: `translate(${knob.x}px, ${knob.y}px)`,
+            }}
+            className="rounded-full border border-[#2b1a0f] bg-gradient-to-b from-[#d8b07b]/95 to-[#8f6234]/95 shadow-lg"
+          />
+        </div>
       </div>
 
-      {/* Action Cluster */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2">
-        {(inDeepWater || (hasBoat && inWater)) && (
-          <div className="flex items-center gap-1.5">
+      {/* Right-Bottom Action Cluster — clean non-overlapping arc */}
+      <div
+        className="hud-controls-bottom-mobile hud-safe-right pointer-events-none fixed z-20 flex origin-bottom-right flex-col items-end gap-2"
+        style={{ transform: `scale(${uiScale})` }}
+      >
+        {/* Contextual Water / Cancel Row (strictly isolated from canvas clicks & separated hit-box) */}
+        {(inDeepWater || (hasBoat && inWater) || (hasSelection && onCancel)) && (
+          <div
+            className="pointer-events-auto mb-1 flex items-center gap-2"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {hasSelection && onCancel && (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onPointerUp={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCancel();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="flex min-h-9.5 items-center gap-1.5 rounded-lg border border-[#ff9d9d]/75 bg-[#7a201c]/95 px-3.5 text-[11px] font-bold text-white shadow-lg active:scale-95"
+                aria-label="Cancel selection"
+              >
+                <X className="h-4 w-4 shrink-0" />
+                <span>Batal</span>
+              </button>
+            )}
             {hasBoat && inWater && onToggleBoat && (
               <button
                 type="button"
                 onPointerDown={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   onToggleBoat();
                 }}
-                className={`flex h-9 items-center gap-1 rounded-full border-2 px-3 font-pixel text-[10px] shadow-md active:scale-95 ${
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                className={`flex h-9 items-center gap-1 rounded-lg border px-2.5 font-pixel text-[9px] shadow-md active:scale-95 ${
                   inBoat
-                    ? 'border-[#ffe28a] bg-[#8f5b2d] text-[#fff6dc]'
-                    : 'border-[#24160d] bg-[#5c3c22]/90 text-[#f4d3a1]'
+                    ? 'border-[#ffe28a] bg-[#8f5b2d]/95 text-[#fff6dc]'
+                    : 'border-[#e0c495]/40 bg-[#4b3322]/90 text-[#f4d3a1]'
                 }`}
                 aria-label="Toggle rowboat"
               >
@@ -153,12 +241,17 @@ export function TouchControls({
                 type="button"
                 onPointerDown={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   onDive();
                 }}
-                className={`flex h-9 items-center gap-1 rounded-full border-2 px-3 font-pixel text-[10px] shadow-md active:scale-95 ${
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                className={`flex h-9 items-center gap-1 rounded-lg border px-2.5 font-pixel text-[9px] shadow-md active:scale-95 ${
                   isDiving
-                    ? 'border-[#a6e3ff] bg-[#1d6fa3] text-white'
-                    : 'border-[#16364d] bg-[#2c88c4]/95 text-white'
+                    ? 'border-[#a6e3ff] bg-[#1d6fa3]/95 text-white'
+                    : 'border-[#8fd6ff]/60 bg-[#2c88c4]/90 text-white'
                 }`}
                 aria-label={isDiving ? 'Surface' : 'Dive underwater'}
               >
@@ -169,15 +262,24 @@ export function TouchControls({
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* Secondary Skill & Utility Arc */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenInventory}
+            className={`wood-button flex items-center justify-center rounded-full ${skillBtnCls}`}
+            aria-label="Open inventory"
+          >
+            <Backpack className={skillIconCls} />
+          </button>
           {onOpenMagic && (
             <button
               type="button"
               onClick={onOpenMagic}
-              className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#251a40] bg-[#4c3485]/92 text-[#d9f5ff] shadow-md active:scale-95 sm:h-11 sm:w-11"
+              className={`relative flex items-center justify-center rounded-full border border-[#a990f0]/50 bg-[#442e7a]/88 text-[#e4f7ff] shadow-md active:scale-95 ${skillBtnCls}`}
               aria-label="Open Magic Ghost Army"
             >
-              <Ghost className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+              <Ghost className={skillIconCls} />
               {ghostCount > 0 && (
                 <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#3ec7e0] px-1 text-[9px] font-bold text-[#0c212b] tabular-nums">
                   {ghostCount}/{maxGhosts}
@@ -187,26 +289,18 @@ export function TouchControls({
           )}
           <button
             type="button"
-            onClick={onOpenInventory}
-            className="wood-button flex h-10 w-10 items-center justify-center rounded-full sm:h-11 sm:w-11"
-            aria-label="Open menu"
-          >
-            <Backpack className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-          </button>
-          <button
-            type="button"
             onPointerDown={(e) => {
               e.preventDefault();
               onDodge();
             }}
-            className={`flex h-10 w-10 items-center justify-center rounded-full border-2 transition-transform active:scale-95 sm:h-11 sm:w-11 ${
+            className={`flex items-center justify-center rounded-full border shadow-md transition-transform active:scale-95 ${skillBtnCls} ${
               dodgeReady
-                ? 'border-[#24160d] bg-[#3f7ea6]/90 text-white'
-                : 'border-[#24160d] bg-[#332720]/70 text-[#9c8c7f] opacity-60'
+                ? 'border-[#8fd6ff]/60 bg-[#2f6e96]/88 text-white'
+                : 'border-[#f4d3a1]/20 bg-[#261c17]/65 text-[#9c8c7f] opacity-60'
             }`}
             aria-label="Dodge roll"
           >
-            <Wind className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+            <Wind className={skillIconCls} />
           </button>
           <button
             type="button"
@@ -227,36 +321,27 @@ export function TouchControls({
               setSprinting(false);
               onSprintChange(false);
             }}
-            className={`flex h-10 w-10 items-center justify-center rounded-full border-2 transition-transform active:scale-95 sm:h-11 sm:w-11 ${
+            className={`flex items-center justify-center rounded-full border shadow-md transition-transform active:scale-95 ${skillBtnCls} ${
               sprinting
-                ? 'border-[#ffe28a] bg-[#c98b2e] text-white'
-                : 'border-[#24160d] bg-[#4b3322]/90 text-[#f4d3a1]'
+                ? 'border-[#ffe28a] bg-[#c98b2e]/95 text-white'
+                : 'border-[#f4d3a1]/35 bg-[#452f20]/86 text-[#f4d3a1]'
             }`}
             aria-label="Hold to run"
           >
-            <Zap className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+            <Zap className={skillIconCls} />
           </button>
         </div>
 
-        <div className="flex items-end gap-2.5 sm:gap-3.5">
-          {hasSelection && onCancel && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                onCancel();
-              }}
-              className="mb-1 flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#2b120f] bg-[#a83832]/95 text-white shadow-lg active:scale-95"
-              aria-label="Cancel selection"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          )}
-
-          {/* Dedicated ATTACK button — always separate from USE and never opens chests/NPCs */}
+        {/* Primary Action Row: ATK (left) + USE (right thumb corner) */}
+        <div
+          className="pointer-events-auto flex items-end gap-3"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Dedicated ATTACK button — swapped to left side with its target label */}
           <div className="flex flex-col items-center gap-1">
             {attackTargetLabel && (
-              <span className="pointer-events-none max-w-28 truncate rounded-md border border-[#ff8e80]/70 bg-[#3a120f]/92 px-2 py-0.5 font-pixel text-[9px] leading-none text-[#ffd8d1] shadow-md whitespace-nowrap">
+              <span className="pointer-events-none max-w-28 truncate rounded border border-[#ff8e80]/55 bg-[#36100d]/90 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#ffd8d1] shadow-md whitespace-nowrap">
                 {attackTargetLabel}
               </span>
             )}
@@ -264,56 +349,63 @@ export function TouchControls({
               type="button"
               onPointerDown={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 onAttack();
               }}
-              className={`flex h-15 w-15 flex-col items-center justify-center gap-0.5 rounded-full border-2 text-[#fff5e8] shadow-xl transition-transform active:scale-90 sm:h-16 sm:w-16 ${
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-full border-2 text-[#fff5e8] shadow-xl transition-transform active:scale-90 ${atkBtnCls} ${
                 canAttack
-                  ? 'border-[#ffcf70] bg-gradient-to-b from-[#e04838] to-[#9b1f15] ring-2 ring-[#ff786b]/60'
-                  : 'border-[#2b120f] bg-gradient-to-b from-[#c44538]/95 to-[#80231b]/95'
-              } ${!attackReady ? 'opacity-75' : ''}`}
+                  ? 'border-[#ffcf70] bg-gradient-to-b from-[#e04838] to-[#9b1f15] ring-2 ring-[#ff786b]/55'
+                  : 'border-[#f4b09e]/35 bg-gradient-to-b from-[#b83f33]/92 to-[#7a2019]/92'
+              } ${!attackReady ? 'opacity-72' : ''}`}
               aria-label={attackTargetLabel ? `Attack ${attackTargetLabel}` : 'Attack'}
             >
-              <Sword className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
-              <span className="font-pixel text-[8px] leading-none tracking-tight sm:text-[9px]">
-                ATK
-              </span>
+              <Sword className={preset === 'large' ? 'h-6 w-6' : 'h-5 w-5'} />
+              <span className="font-pixel text-[8px] leading-none">ATK</span>
             </button>
           </div>
 
-          {/* Dedicated USE / INTERACT button — never attacks monsters */}
-          <div className="flex flex-col items-end gap-1">
+          {/* Dedicated USE / INTERACT button — swapped to right thumb corner with its action label */}
+          <div className="flex flex-col items-center gap-1">
             {canConfirm && (actionLabel || shortActionLabel) && (
-              <span className="pointer-events-none max-w-32 truncate rounded-md border border-[#f4d3a1]/55 bg-[#26180f]/90 px-2 py-0.5 font-pixel text-[9px] leading-none text-[#ffe899] shadow-md whitespace-nowrap">
-                {isBuildPreview ? 'Build' : actionLabel ?? shortActionLabel}
+              <span className="pointer-events-none max-w-28 truncate rounded border border-[#f4d3a1]/35 bg-[#1f140d]/88 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#ffe899] shadow-md whitespace-nowrap">
+                {isBuildPreview ? 'Place' : shortActionLabel ?? actionLabel}
               </span>
             )}
             <button
               type="button"
               onPointerDown={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 if (canConfirm) onInteract();
               }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
               disabled={!canConfirm}
-              className={`flex h-14 min-w-17 items-center justify-center gap-1 rounded-full px-3.5 shadow-xl transition-transform active:scale-95 sm:h-16 sm:min-w-19 sm:px-4 ${
+              className={`flex items-center justify-center gap-1 rounded-full shadow-lg transition-transform active:scale-92 ${useBtnCls} ${
                 !canConfirm
-                  ? 'cursor-not-allowed border-2 border-[#2b1a12] bg-[#5c483d]/75 text-[#c9b7ab] opacity-55'
+                  ? 'cursor-not-allowed border border-[#f4d3a1]/20 bg-[#3a2d25]/68 text-[#bfa99c] opacity-55'
                   : 'leaf-button'
               }`}
               aria-label={actionLabel ?? 'USE'}
             >
               {isBuildPreview ? (
-                <Check className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
+                <Check className="h-4.5 w-4.5 shrink-0" />
               ) : (
-                <Hand className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
+                <Hand className="h-4.5 w-4.5 shrink-0" />
               )}
-              <span className="font-pixel text-[10px] leading-none whitespace-nowrap sm:text-[11px]">
+              <span className="font-pixel text-[10px] leading-none whitespace-nowrap">
                 {isBuildPreview ? 'PLACE' : 'USE'}
               </span>
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }
-

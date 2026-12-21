@@ -145,7 +145,7 @@ export type MonsterKind =
   | 'phantom_knight'
   | 'celestial_creature';
 
-export type AnimalKind = 'rabbit' | 'deer' | 'chicken' | 'bird';
+export type AnimalKind = 'rabbit' | 'deer' | 'chicken' | 'bird' | 'anaconda' | 'wild_snake';
 
 export type ItemId =
   // Resources & Materials
@@ -313,6 +313,11 @@ export type ItemId =
   | 'forged_identity'
   | 'forbidden_blade'
   | 'stealth_armor'
+  // Black Market Usable Tactical & Mystery Items
+  | 'smoke_bomb'
+  | 'shadow_tonic'
+  | 'hunter_snare'
+  | 'mystery_curio'
   // Supernatural Rare Monster Drops (not sold in normal shops)
   | 'ancient_magic_core'
   | 'spirit_crystal'
@@ -520,6 +525,15 @@ export interface Animal {
   aiTimer: number;
   phase: number;
   color: string;
+  // Optional backward-compatible living food-chain AI state
+  hunger?: number;
+  thirst?: number;
+  state?: 'wander' | 'graze' | 'drink' | 'rest' | 'ambush' | 'stalk' | 'constrict' | 'flee' | 'retreat';
+  targetPreyId?: number;
+  constrictTimer?: number;
+  fedTimer?: number;
+  breedCooldown?: number;
+  isSwimming?: boolean;
 }
 
 export interface MapMarker {
@@ -1008,7 +1022,8 @@ export type HeroTitle =
   | 'Village Protector'
   | 'Royal Advisor'
   | 'Military Commander'
-  | 'Lord of the Land';
+  | 'Lord of the Land'
+  | 'Champion of Elaria';
 
 export type KingdomStage = 'settlement' | 'village' | 'town' | 'city' | 'kingdom';
 
@@ -1060,6 +1075,62 @@ export interface MapSettings {
   showDiscovered: boolean;
 }
 
+export type NpcHeroStage = 'child' | 'adult' | 'elder';
+export type NpcHeroPower = 'guardian_aura' | 'storm_blade' | 'sun_heal' | 'shield_bearer';
+
+export interface NpcHeroState {
+  id: string;
+  name: string;
+  title: string;
+  power: NpcHeroPower;
+  stage: NpcHeroStage;
+  birthDay: number;
+  x: number;
+  y: number;
+  homeTx: number;
+  homeTy: number;
+  facingLeft: boolean;
+  skinColor: string;
+  hairColor: string;
+  cloakColor: string;
+  armorColor: string;
+  hp: number;
+  maxHp: number;
+  deeds: number;
+  discovered: boolean;
+  lastActionTime?: number;
+}
+
+export interface NpcHeroHistoryEntry {
+  name: string;
+  title: string;
+  power: NpcHeroPower;
+  birthDay: number;
+  deathDay: number;
+  deeds: number;
+}
+
+export interface NpcHeroSystemState {
+  active: NpcHeroState | null;
+  nextRollDay: number;
+  rngSeed: number;
+  history: NpcHeroHistoryEntry[];
+  mourningUntilDay: number;
+  lastMourningName?: string;
+}
+
+export interface ImperialHeroState {
+  status: 'none' | 'eligible' | 'recognized';
+  decreeIssuedDay?: number;
+  recognizedDay?: number;
+  auraEnabled?: boolean;
+  requiredContribution: number;
+  requiredRep: number;
+  requiredThreats: number;
+  threatsDefeated: number;
+  questsCompleted: number;
+}
+
 export interface CivilizationState {
   settlements: SettlementState[];
   reputations: ReputationState;
@@ -1072,6 +1143,8 @@ export interface CivilizationState {
   heroTitle?: HeroTitle;
   hasPlayerMonument?: boolean;
   playerKingdom?: PlayerKingdomState;
+  npcHero?: NpcHeroSystemState;
+  imperialHero?: ImperialHeroState;
 }
 
 export interface DroppedItem {
