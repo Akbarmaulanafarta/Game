@@ -302,6 +302,31 @@ export default function App() {
   const [modal, setModal] = useState<ModalTab>('none');
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
   const [showMagicModal, setShowMagicModal] = useState(false);
+  const [showTeleportModal, setShowTeleportModal] = useState(false);
+  const [showOgreModal, setShowOgreModal] = useState(false);
+  const [tpX, setTpX] = useState('72');
+  const [tpY, setTpY] = useState('72');
+  const [contractSkillCooldown, setContractSkillCooldown] = useState(false);
+  const contractSkillLockRef = useRef(false);
+  const contractSkillTimerRef = useRef<number | null>(null);
+  const hasActiveDemonContract = Boolean(hud.hasDemonGodContract || hud.isContractedWithDemonGod);
+  const fireContractSkill = (allowVillager: boolean) => {
+    if (contractSkillLockRef.current || !hasActiveDemonContract) return;
+    contractSkillLockRef.current = true;
+    setContractSkillCooldown(true);
+    engineRef.current?.shootMagicBolt(allowVillager);
+    if (contractSkillTimerRef.current !== null) window.clearTimeout(contractSkillTimerRef.current);
+    contractSkillTimerRef.current = window.setTimeout(() => {
+      contractSkillLockRef.current = false;
+      setContractSkillCooldown(false);
+      contractSkillTimerRef.current = null;
+    }, 350);
+  };
+  useEffect(() => {
+    return () => {
+      if (contractSkillTimerRef.current !== null) window.clearTimeout(contractSkillTimerRef.current);
+    };
+  }, []);
   const [showHudSettings, setShowHudSettings] = useState(false);
   const [childNameDraft, setChildNameDraft] = useState('');
   const { settings: hudSettings, updateSettings: updateHudSettings, resetSettings: resetHudSettings } =
@@ -1327,8 +1352,70 @@ export default function App() {
               dodgeReady={hud.dodgeReady}
               preset={hudSettings.preset}
               uiScale={hudSettings.uiScale}
+              hasDemonGodContract={
+                hasActiveDemonContract &&
+                hud.mode === 'PLAYING' &&
+                !hud.demonEndingState?.endingActive &&
+                !['summoning', 'abducting', 'arena_arrival'].includes(hud.demonAbductionState ?? 'idle')
+              }
+              onCastMagicBolt={() => fireContractSkill(false)}
+              onShootVillager={() => fireContractSkill(true)}
+              contractSkillCooldown={contractSkillCooldown}
             />
           )}
+
+          {/* Desktop Dynamic Demon God Contract Quick Skills (hidden completely when hasDemonGodContract is false) */}
+          {!showTouch &&
+            hasActiveDemonContract &&
+            hud.mode === 'PLAYING' &&
+            !hud.demonEndingState?.endingActive &&
+            !['summoning', 'abducting', 'arena_arrival'].includes(hud.demonAbductionState ?? 'idle') && (
+              <div
+                className="hud-safe-right fixed bottom-20 z-20 flex flex-wrap items-center justify-end gap-1.5"
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  disabled={contractSkillCooldown}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    fireContractSkill(false);
+                  }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  className={`flex cursor-pointer items-center gap-1 rounded-lg border border-[#93c5fd]/80 bg-[#1e3a8a]/92 px-2.5 py-1.5 text-[10px] font-bold text-[#eff6ff] shadow-lg transition active:scale-95 ${
+                    contractSkillCooldown ? 'opacity-60' : 'hover:bg-[#1d4ed8]'
+                  }`}
+                >
+                  <span>✨</span>
+                  <span className="whitespace-nowrap">Tembak Sihir</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={contractSkillCooldown}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    fireContractSkill(true);
+                  }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  className={`flex cursor-pointer items-center gap-1 rounded-lg border border-[#fca5a5]/85 bg-[#7f1d1d]/95 px-2.5 py-1.5 text-[10px] font-bold text-[#fef2f2] shadow-lg transition active:scale-95 ${
+                    contractSkillCooldown ? 'opacity-60' : 'hover:bg-[#b91c1c]'
+                  }`}
+                >
+                  <span>⚡</span>
+                  <span className="whitespace-nowrap">Laser Iblis</span>
+                </button>
+              </div>
+            )}
 
           {/* Bottom Compact Swipeable Hotbar */}
           <div
@@ -1749,6 +1836,684 @@ export default function App() {
           engine={engineRef.current}
           onClose={() => setShowMagicModal(false)}
         />
+      )}
+
+      {/* Dewa Iblis Manusia (Triangle w/ 1 Eye) Choice Modal — ALWAYS on top (z-[70]) */}
+      {(hud.demonGodContractState?.choiceOpen || hud.demonGodContractState?.state === 'awaiting_choice') &&
+        hud.mode !== 'TITLE' &&
+        !hud.demonEndingState?.endingActive && (
+          <div
+            className="pointer-events-auto fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="parchment-panel pointer-events-auto w-full max-w-md overflow-hidden rounded-xl border-2 border-[#7f1d1d] shadow-2xl">
+              <div className="bg-gradient-to-r from-[#450a0a] via-[#7f1d1d] to-[#3b0764] px-4 py-3 text-center text-[#fef08a]">
+                <div className="font-pixel text-sm tracking-wider">▲ 👁 DEWA IBLIS MANUSIA</div>
+                <div className="mt-0.5 text-[10px] text-[#fecaca]">
+                  Boss menunggu keputusanmu dan tidak dapat menyerang sebelum kamu memilih
+                </div>
+              </div>
+              <div className="flex flex-col gap-2.5 p-4 text-xs text-[#342115]">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.chooseDemonGodPath('contract');
+                  }}
+                  className="flex cursor-pointer flex-col items-start rounded-lg border-2 border-[#7f1d1d] bg-[#fee2e2] p-3 text-left transition hover:bg-[#fecaca]"
+                >
+                  <span className="font-pixel text-[11px] text-[#7f1d1d]">Jalin Kontrak</span>
+                  <span className="mt-1 text-[10px] text-[#5c1616]">
+                    Dapatkan +50.000g, Magic & Mana maksimal, semua Pasukan Hantu terbuka, dan kebebasan menembak mob apa pun (termasuk Villager).
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.chooseDemonGodPath('fight');
+                  }}
+                  className="flex cursor-pointer flex-col items-start rounded-lg border-2 border-[#b45309] bg-[#fef3c7] p-3 text-left transition hover:bg-[#fde68a]"
+                >
+                  <span className="font-pixel text-[11px] text-[#78350f]">Lawan</span>
+                  <span className="mt-1 text-[10px] text-[#6b3d10]">
+                    Aktifkan Berkah 5 Dewa & keabadian sementara, lalu mulai pertarungan. Setelah boss tumbang, berkah dicabut & gelar "Setara 5 Dewa Cahaya" diberikan.
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Nearby Ghost Iblis Interaction Trigger */}
+      {hud.ghostDemonNearby &&
+        hud.mode === 'PLAYING' &&
+        !hud.demonEndingState?.choiceOpen &&
+        !hud.demonEndingState?.endingActive && (
+          <button
+            type="button"
+            onClick={() => engineRef.current?.interactWithGhostDemon()}
+            className="fixed left-1/2 bottom-24 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border-2 border-[#ef4444] bg-[#18181b]/95 px-3 py-1.5 text-[11px] font-bold text-[#fecaca] shadow-lg transition hover:bg-[#450a0a]"
+          >
+            <Ghost className="h-3.5 w-3.5 text-[#ef4444]" />
+            <span>Tanya Ghost Iblis</span>
+          </button>
+        )}
+
+      {/* Ghost Iblis Fate Choice Modal ("Ya" / "No") */}
+      {hud.demonEndingState?.choiceOpen && hud.mode !== 'TITLE' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#dc2626] bg-[#14090d] text-[#f5f5f4] shadow-2xl">
+            <div className="bg-gradient-to-r from-[#09090b] via-[#450a0a] to-[#09090b] px-4 py-3 text-center">
+              <div className="font-pixel text-xs tracking-wider text-[#f87171]">👁 👁 GHOST IBLIS</div>
+            </div>
+            <div className="flex flex-col gap-4 p-5 text-center">
+              <p className="text-sm font-semibold leading-relaxed text-[#fecaca]">
+                "kau benci dewa cahaya, aku bisa memberi mu petunjuk dewa itu"
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.chooseDemonEndingPath('yes')}
+                  className="rounded-lg border-2 border-[#ef4444] bg-[#7f1d1d] px-4 py-2.5 font-pixel text-xs text-[#fef08a] transition hover:bg-[#991b1b]"
+                >
+                  Ya
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.chooseDemonEndingPath('no')}
+                  className="rounded-lg border-2 border-[#cbd5e1] bg-[#1e293b] px-4 py-2.5 font-pixel text-xs text-[#f8fafc] transition hover:bg-[#334155]"
+                >
+                  No
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5 Gods Duel HUD (20 Contract Kills Trigger) */}
+      {hud.mode === 'PLAYING' && hud.fiveGodsDuelState === 'active' && (
+        <div className="fixed inset-x-0 top-3 z-[55] flex justify-center px-3 pointer-events-none">
+          <div className="w-full max-w-sm rounded-xl border border-[#fde047]/80 bg-[#0d0714]/90 px-3 py-2 text-[#fefce8] shadow-2xl backdrop-blur-sm">
+            <div className="flex items-center justify-between text-[10px] font-bold">
+              <span className="font-pixel text-[9px] text-[#fde047]">
+                5 DEWA CAHAYA ({hud.fiveGodsDuelAliveCount ?? 0}/5)
+              </span>
+              <span className="text-[#c084fc]">ABADI · Asap Gelap</span>
+            </div>
+            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/70">
+              <div
+                className="h-full bg-gradient-to-r from-[#fde047] via-[#fb7185] to-[#38bdf8] transition-all duration-150"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, Math.round(((hud.fiveGodsDuelTotalHp ?? 0) / Math.max(1, hud.fiveGodsDuelMaxHp ?? 1000)) * 100))
+                  )}%`,
+                }}
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[9px] font-bold text-[#e9d5ff]">
+              <span>Energi Iblis (Perisai Duel)</span>
+              <span>
+                {hud.demonDuelEnergy ?? 0}/{hud.demonDuelMaxEnergy ?? 100}
+              </span>
+            </div>
+            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-black/70">
+              <div
+                className="h-full bg-gradient-to-r from-[#581c87] to-[#ef4444] transition-all duration-150"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, Math.round(((hud.demonDuelEnergy ?? 0) / Math.max(1, hud.demonDuelMaxEnergy ?? 100)) * 100))
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Global Fear / World Outcast Curse Compact Pill */}
+      {hud.mode === 'PLAYING' && hud.fiveGodsDuelState === 'won' && hud.globalFearActive && (
+        <div className="fixed inset-x-0 top-3 z-[40] flex justify-center px-4 pointer-events-none">
+          <div className="rounded-full border border-[#ef4444]/80 bg-[#1a0505]/85 px-3.5 py-1 text-[10px] font-bold text-[#fecaca] shadow-lg backdrop-blur-sm">
+            Aura Ketakutan Global · Kiamat dalam {hud.doomCountdownDays ?? 0} hari
+          </div>
+        </div>
+      )}
+      {hud.mode === 'PLAYING' && hud.worldOutcastCurse && hud.fiveGodsDuelState === 'lost' && (
+        <div className="fixed inset-x-0 top-3 z-[40] flex justify-center px-4 pointer-events-none">
+          <div className="rounded-full border border-[#dc2626]/90 bg-[#3b0712]/90 px-3.5 py-1 text-[10px] font-bold text-[#fee2e2] shadow-lg backdrop-blur-sm">
+            Kutukan Terbuang · Semua NPC Memusuhimu
+          </div>
+        </div>
+      )}
+
+      {/* +5 Day Apocalyptic Doom Cutscene Skip Control */}
+      {hud.mode !== 'TITLE' && !saveModalMode && hud.fiveGodsDuelState === 'doom_cutscene' && (
+        <div className="fixed inset-x-0 top-3 z-[65] flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[#f97316]/80 bg-[#1c0707]/90 px-4 py-1.5 text-[11px] font-bold text-[#fed7aa] shadow-lg backdrop-blur-sm">
+            <span className="font-pixel text-[10px] tracking-wider text-[#fb923c]">
+              Kiamat Elaria Berlangsung...
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                engineRef.current?.skipWorldDoomCutscene();
+              }}
+              className="rounded-full border border-[#fb923c]/80 bg-[#7c2d12] px-2.5 py-0.5 text-[10px] font-bold text-[#fff7ed] transition hover:bg-[#9a3412]"
+            >
+              Skip
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* +5 Day Apocalyptic Doom Ending Modal with Recovery */}
+      {hud.mode !== 'TITLE' && !saveModalMode && hud.fiveGodsDuelState === 'doom_ended' && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#f97316] bg-[#160606]/95 text-[#fff7ed] shadow-2xl">
+            <div className="bg-gradient-to-r from-[#450a0a] via-[#7c2d12] to-[#1f0a0a] px-4 py-3 text-center">
+              <div className="font-pixel text-xs tracking-wider text-[#fb923c]">KIAMAT ELARIA</div>
+              <div className="mt-1 text-[10px] text-[#fed7aa]">
+                5 hari setelah jatuhnya 5 Dewa Cahaya, dunia akhirnya runtuh terbakar
+              </div>
+            </div>
+            <div className="flex flex-col gap-3 p-5 text-center">
+              <p className="rounded-lg border border-[#f97316]/40 bg-black/40 px-3 py-3 text-xs font-bold leading-relaxed text-[#ffedd5]">
+                Kemenanganmu atas 5 Dewa Cahaya menghapus keseimbangan dunia. Pilih pemulihan untuk melanjutkan.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSaveModalMode('load')}
+                className="rounded-lg border border-[#38bdf8] bg-[#0c4a6e] px-4 py-2 text-xs font-bold text-[#e0f2fe] transition hover:bg-[#075985]"
+              >
+                Load Save
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.rebirthFromDemonEnding()}
+                className="rounded-lg border border-[#fde047] bg-[#854d0e] px-4 py-2 text-xs font-bold text-[#fef9c3] transition hover:bg-[#a16207]"
+              >
+                Rebirth
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.resetCycleFromDemonEnding()}
+                className="rounded-lg border border-[#f87171] bg-[#7f1d1d] px-4 py-2 text-xs font-bold text-[#fee2e2] transition hover:bg-[#991b1b]"
+              >
+                Reset Cycle
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cancel Contract Abduction Sequence Skip Control */}
+      {hud.mode !== 'TITLE' &&
+        !saveModalMode &&
+        ['summoning', 'abducting', 'arena_arrival'].includes(hud.demonAbductionState ?? 'idle') && (
+          <div className="fixed inset-x-0 top-3 z-[65] flex justify-center px-4 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[#ef4444]/80 bg-[#1a0505]/90 px-4 py-1.5 text-[11px] font-bold text-[#fecaca] shadow-lg backdrop-blur-sm">
+              <span className="font-pixel text-[10px] tracking-wider text-[#f87171]">
+                {hud.demonAbductionState === 'summoning' && 'Portal Dewa Iblis Terbuka...'}
+                {hud.demonAbductionState === 'abducting' && 'Ditarik ke Arena...'}
+                {hud.demonAbductionState === 'arena_arrival' && 'Memasuki Fase Penebusan...'}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.skipDemonAbductionCutscene();
+                }}
+                className="rounded-full border border-[#f87171]/80 bg-[#7f1d1d] px-2.5 py-0.5 text-[10px] font-bold text-[#fef2f2] transition hover:bg-[#991b1b]"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* 5 Dewa Cahaya Judgment Cutscene Skip Control (Phases A–D) */}
+      {hud.demonEndingState?.endingActive &&
+        hud.mode !== 'TITLE' &&
+        !saveModalMode &&
+        ['gods_descending', 'ghost_execution', 'white_flash', 'aftermath'].includes(
+          hud.demonEndingState.endingSequenceState ?? 'idle'
+        ) && (
+          <div className="fixed inset-x-0 top-3 z-[60] flex justify-center px-4 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[#fde047]/60 bg-black/75 px-4 py-1.5 text-[11px] font-bold text-[#fef9c3] shadow-lg backdrop-blur-sm">
+              <span className="font-pixel text-[10px] tracking-wider text-[#fde047]">
+                {hud.demonEndingState.endingSequenceState === 'gods_descending' && '5 Dewa Turun...'}
+                {hud.demonEndingState.endingSequenceState === 'ghost_execution' && 'Eksekusi Ghost Iblis...'}
+                {hud.demonEndingState.endingSequenceState === 'white_flash' && 'Penghakiman Cahaya...'}
+                {hud.demonEndingState.endingSequenceState === 'aftermath' && 'Kehancuran Elaria...'}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.skipDemonEndingCutscene();
+                }}
+                className="rounded-full border border-[#fde047]/80 bg-[#713f12]/90 px-2.5 py-0.5 text-[10px] font-bold text-[#fefce8] transition hover:bg-[#a16207]"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* 5 Dewa Cahaya Judgment Ending ("No" Path — Phase E) with Recovery Options */}
+      {hud.demonEndingState?.endingActive &&
+        (hud.demonEndingState.endingSequenceState === 'ending_dialog' ||
+          (!hud.demonEndingState.endingSequenceState && hud.demonEndingState.worldDestroyed)) &&
+        hud.mode !== 'TITLE' &&
+        !saveModalMode && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#facc15] bg-[#120b16]/95 text-[#fefce8] shadow-2xl">
+              <div className="bg-gradient-to-r from-[#450a0a] via-[#713f12] to-[#1e1b4b] px-4 py-3 text-center">
+                <div className="font-pixel text-xs tracking-wider text-[#fde047]">5 DEWA CAHAYA TURUN</div>
+                <div className="mt-1 text-[10px] text-[#fef9c3]">
+                  Ghost Iblis dimusnahkan · Kamu membatu menjadi patung · Elaria hancur
+                </div>
+              </div>
+              <div className="flex flex-col gap-4 p-5 text-center">
+                <p className="rounded-lg border border-[#facc15]/40 bg-black/40 px-3 py-3 text-sm font-bold leading-relaxed text-[#fef08a]">
+                  "{hud.demonEndingState.fiveGodsLine || 'kami sudah mencari mu dan kamu adalah masalahnya'}"
+                </p>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSaveModalMode('load')}
+                    className="rounded-lg border border-[#38bdf8] bg-[#0c4a6e] px-4 py-2 text-xs font-bold text-[#e0f2fe] transition hover:bg-[#075985]"
+                  >
+                    Load Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.rebirthFromDemonEnding()}
+                    className="rounded-lg border border-[#fde047] bg-[#854d0e] px-4 py-2 text-xs font-bold text-[#fef9c3] transition hover:bg-[#a16207]"
+                  >
+                    Rebirth
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.resetCycleFromDemonEnding()}
+                    className="rounded-lg border border-[#f87171] bg-[#7f1d1d] px-4 py-2 text-xs font-bold text-[#fee2e2] transition hover:bg-[#991b1b]"
+                  >
+                    Reset Cycle
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Dunia Iblis Active Indicator & Glowing Return Portal Button */}
+      {hud.mode === 'PLAYING' && hud.demonRealmState?.active && hud.demonRealmState.phase === 'in_realm' && (
+        <div className="fixed inset-x-0 top-12 z-[40] flex justify-center px-4 pointer-events-none">
+          <div className="rounded-full border border-[#ef4444]/85 bg-[#2a050b]/90 px-3.5 py-1 text-[10px] font-bold text-[#fecaca] shadow-lg backdrop-blur-sm">
+            DUNIA IBLIS · Kalahkan Dewa Iblis Manusia untuk membuka Portal Keluar
+          </div>
+        </div>
+      )}
+      {hud.mode === 'PLAYING' && hud.demonRealmState?.active && hud.demonRealmState.phase === 'win_portal' && (
+        <div className="fixed inset-x-0 top-12 z-[60] flex justify-center px-4 pointer-events-none">
+          <button
+            type="button"
+            onClick={() => engineRef.current?.returnFromDemonRealm()}
+            className="pointer-events-auto rounded-full border-2 border-[#7dd3fc] bg-[#0c4a6e]/95 px-5 py-2 text-xs font-bold text-[#e0f2fe] shadow-[0_0_24px_rgba(56,189,248,0.65)] transition hover:bg-[#0284c7] active:scale-95"
+          >
+            ✨ Kembali ke Dunia Asal (Portal Terbuka)
+          </button>
+        </div>
+      )}
+      {hud.mode !== 'TITLE' && !saveModalMode && hud.demonRealmState?.phase === 'consumed_by_smoke' && (
+        <div className="fixed inset-x-0 top-3 z-[75] flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[#dc2626]/80 bg-[#14040a]/90 px-4 py-1.5 text-[11px] font-bold text-[#fecaca] shadow-lg">
+            <span>Transformasi Iblis Berlangsung...</span>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.skipDemonConsumeCutscene()}
+              className="rounded-full border border-[#f87171]/80 bg-[#7f1d1d] px-2.5 py-0.5 text-[10px] font-bold text-[#fef2f2] hover:bg-[#991b1b]"
+            >
+              Skip
+            </button>
+          </div>
+        </div>
+      )}
+      {hud.mode !== 'TITLE' && !saveModalMode && hud.demonRealmState?.phase === 'demon_ending' && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#dc2626] bg-[#140408]/95 text-[#fef2f2] shadow-2xl">
+            <div className="bg-gradient-to-r from-[#2e050b] via-[#7f1d1d] to-[#1a0408] px-4 py-3 text-center">
+              <div className="font-pixel text-xs tracking-wider text-[#f87171]">AKHIR IBLIS (GAME OVER)</div>
+              <div className="mt-1 text-[10px] text-[#fecaca]">Asap hitam menelanmu di Dunia Iblis</div>
+            </div>
+            <div className="flex flex-col gap-3 p-5 text-center">
+              <p className="rounded-lg border border-[#dc2626]/40 bg-black/45 px-3 py-3 text-xs leading-relaxed text-[#fee2e2]">
+                Kekalahanmu di Dunia Iblis mengubahmu sepenuhnya menjadi Iblis abadi. Pilih jalan pemulihanmu.
+              </p>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.rebirthFromDemonEnding()}
+                className="rounded-lg border border-[#fde047] bg-[#854d0e] px-4 py-2.5 text-xs font-bold text-[#fef9c3] transition hover:bg-[#a16207]"
+              >
+                Lahir Kembali (Rebirth)
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.resetCycleFromDemonEnding()}
+                className="rounded-lg border border-[#f87171] bg-[#7f1d1d] px-4 py-2.5 text-xs font-bold text-[#fee2e2] transition hover:bg-[#991b1b]"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ogre Cauldron Cooking Cutscene Skip & Recovery Modal */}
+      {hud.mode !== 'TITLE' &&
+        !saveModalMode &&
+        hud.ogreVillageState?.cauldronCutscene.active &&
+        !hud.ogreVillageState.cauldronCutscene.ended && (
+          <div className="fixed inset-x-0 top-3 z-[75] flex justify-center px-4 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[#f97316]/80 bg-[#1c0a05]/90 px-4 py-1.5 text-[11px] font-bold text-[#fed7aa] shadow-lg">
+              <span>Direbus di Kawah Desa Ogre...</span>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.skipCauldronCutscene()}
+                className="rounded-full border border-[#fb923c]/80 bg-[#7c2d12] px-2.5 py-0.5 text-[10px] font-bold text-[#fff7ed] hover:bg-[#9a3412]"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        )}
+      {hud.mode !== 'TITLE' && !saveModalMode && hud.ogreVillageState?.cauldronCutscene.ended && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#f97316] bg-[#1c0a05]/95 text-[#fff7ed] shadow-2xl">
+            <div className="bg-gradient-to-r from-[#431407] via-[#9a3412] to-[#1c0a05] px-4 py-3 text-center">
+              <div className="font-pixel text-xs tracking-wider text-[#fdba74]">GUGUR DI KAWAH OGRE</div>
+              <div className="mt-1 text-[10px] text-[#fed7aa]">Kamu direbus di kawah besi raksasa Desa Ogre</div>
+            </div>
+            <div className="flex flex-col gap-2.5 p-5 text-center">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.respawnFromCauldron()}
+                className="rounded-lg border border-[#4ade80] bg-[#14532d] px-4 py-2.5 text-xs font-bold text-[#dcfce7] transition hover:bg-[#166534]"
+              >
+                Respawn
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.rebirthFromDemonEnding()}
+                className="rounded-lg border border-[#fde047] bg-[#854d0e] px-4 py-2.5 text-xs font-bold text-[#fef9c3] transition hover:bg-[#a16207]"
+              >
+                Rebirth
+              </button>
+              <button
+                type="button"
+                onClick={() => setSaveModalMode('load')}
+                className="rounded-lg border border-[#38bdf8] bg-[#0c4a6e] px-4 py-2.5 text-xs font-bold text-[#e0f2fe] transition hover:bg-[#075985]"
+              >
+                Load Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desa Ogre Quick Access Button & Interactive Panel */}
+      {hud.mode === 'PLAYING' && !hud.demonRealmState?.active && (
+        <button
+          type="button"
+          onClick={() => setShowOgreModal(true)}
+          className={`wood-button fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-bold shadow ${
+            hud.mountainTeleportUnlocked ? 'top-9 sm:top-10' : 'top-2 sm:top-3'
+          } ${
+            hud.isOgreKing
+              ? 'text-[#fde047]'
+              : hud.ogreCoalition
+                ? 'text-[#86efac]'
+                : 'text-[#fdba74]'
+          }`}
+        >
+          <span>{hud.isOgreKing ? '👑 Desa Ogre' : hud.ogreCoalition ? '🤝 Desa Ogre' : '🪓 Desa Ogre'}</span>
+        </button>
+      )}
+      {showOgreModal && hud.mode !== 'TITLE' && hud.ogreVillageState && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setShowOgreModal(false)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#7c2d12] bg-[#1c100b]/96 text-[#fef3c7] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-gradient-to-r from-[#431407] to-[#7c2d12] px-4 py-2.5">
+              <div>
+                <div className="font-pixel text-xs text-[#fdba74]">DESA OGRE</div>
+                <div className="text-[10px] text-[#fed7aa]">
+                  {hud.isOgreKing
+                    ? 'Status: Kamu Raja Ogre'
+                    : hud.ogreCoalition
+                      ? 'Status: Sekutu Koalisi'
+                      : 'Status: Memusuhi Kekaisaran'}
+                </div>
+              </div>
+              <button type="button" onClick={() => setShowOgreModal(false)} aria-label="Tutup">
+                <X className="h-4 w-4 text-[#fed7aa]" />
+              </button>
+            </div>
+            <div className="flex max-h-[75vh] flex-col gap-3 overflow-y-auto p-4 text-xs">
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-[#7c2d12]/60 bg-black/35 p-2.5 text-[11px]">
+                <div>Tawanan: <strong className="text-[#fca5a5]">{hud.ogreVillageState.captives}</strong></div>
+                <div>Stok Daging: <strong className="text-[#f87171]">{hud.ogreVillageState.fleshStock}</strong></div>
+                <div>Raja Ogre: <strong>{hud.ogreVillageState.kingAlive ? 'Hidup' : 'Tumbang'}</strong></div>
+                <div>Gold: <strong className="text-[#fde047]">{hud.coins}g</strong></div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    engineRef.current?.visitOgreVillage();
+                    setShowOgreModal(false);
+                  }}
+                  className="rounded-lg border border-[#f97316]/70 bg-[#431407] px-3 py-2 font-bold text-[#fed7aa] hover:bg-[#7c2d12]"
+                >
+                  Kunjungi Desa
+                </button>
+                {!hud.ogreCoalition && !hud.isOgreKing && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.joinOgreCoalition()}
+                    className="rounded-lg border border-[#4ade80]/70 bg-[#14532d] px-3 py-2 font-bold text-[#dcfce7] hover:bg-[#166534]"
+                  >
+                    Koalisi (150g)
+                  </button>
+                )}
+                {hud.ogreVillageState.kingAlive && !hud.isOgreKing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.attackOgreKing();
+                      setShowOgreModal(false);
+                    }}
+                    className="col-span-2 rounded-lg border border-[#ef4444]/80 bg-[#7f1d1d] px-3 py-2 font-bold text-[#fee2e2] hover:bg-[#991b1b]"
+                  >
+                    Tantang Raja Ogre Grog
+                  </button>
+                )}
+                {!hud.ogreVillageState.kingAlive && !hud.isOgreKing && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.claimOgreThrone()}
+                    className="col-span-2 rounded-lg border border-[#facc15] bg-[#854d0e] px-3 py-2 font-bold text-[#fef9c3] hover:bg-[#a16207]"
+                  >
+                    👑 Klaim Takhta Raja Ogre
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-[#7c2d12]/60 bg-black/35 p-2.5">
+                <div className="mb-1.5 text-[11px] font-bold text-[#fdba74]">Pasar & Barter Desa Ogre</div>
+                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.sellHumanFlesh()}
+                    className="rounded border border-[#dc2626]/70 bg-[#450a0a] px-2 py-1.5 font-bold text-[#fecaca] hover:bg-[#7f1d1d]"
+                  >
+                    Jual Daging (+85g)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyOgreItem('human_flesh', 95)}
+                    className="rounded border border-[#991b1b] bg-[#2a0a0a] px-2 py-1.5 font-bold text-[#fee2e2] hover:bg-[#450a0a]"
+                  >
+                    Daging Manusia (95g)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyOgreItem('ogre_warhorn', 520)}
+                    className="rounded border border-[#d97706] bg-[#3b1c0a] px-2 py-1.5 font-bold text-[#fde68a] hover:bg-[#5c2b0e]"
+                  >
+                    Terompet Ogre (520g)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyOgreItem('abyssal_elixir', 420)}
+                    className="rounded border border-[#9333ea] bg-[#2e1065] px-2 py-1.5 font-bold text-[#e9d5ff] hover:bg-[#4c1d95]"
+                  >
+                    Eliksir Jurang (420g)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyOgreItem('blood_totem', 640)}
+                    className="col-span-2 rounded border border-[#dc2626] bg-[#450a0a] px-2 py-1.5 font-bold text-[#fecaca] hover:bg-[#7f1d1d]"
+                  >
+                    Totem Darah (640g)
+                  </button>
+                </div>
+              </div>
+
+              {hud.isOgreKing && (
+                <div className="rounded-lg border border-[#facc15]/60 bg-black/40 p-2.5">
+                  <div className="mb-1.5 text-[11px] font-bold text-[#fde047]">Perang Wilayah Kekuasaan Ogre</div>
+                  {hud.ogreVillageState.warActive && (
+                    <div className="mb-2 text-[10px] text-[#fed7aa]">
+                      Menyerbu <strong>{hud.ogreVillageState.warTarget}</strong> ({Math.round(hud.ogreVillageState.warProgress)}%)
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 gap-1.5 text-[10px]">
+                    {(['Kekaisaran Pusat', 'Desa Utara', 'Benteng Barat'] as const).map((t) => {
+                      const done = (hud.conqueredTerritories ?? []).includes(t);
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          disabled={done || hud.ogreVillageState?.warActive}
+                          onClick={() => engineRef.current?.launchOgreWar(t)}
+                          className={`rounded px-2.5 py-1.5 font-bold ${
+                            done
+                              ? 'border border-[#4ade80]/50 bg-[#14532d]/50 text-[#86efac]'
+                              : 'border border-[#f97316] bg-[#7c2d12] text-[#fff7ed] hover:bg-[#9a3412] disabled:opacity-50'
+                          }`}
+                        >
+                          {done ? `✓ Dikuasai: ${t}` : `Serbu ${t}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unlocked Free Teleportation (Kakek Penjaga Gerbang Iblis) */}
+      {hud.mountainTeleportUnlocked && hud.mode === 'PLAYING' && (
+        <button
+          type="button"
+          onClick={() => {
+            setTpX(String(hud.tileX));
+            setTpY(String(hud.tileY));
+            setShowTeleportModal(true);
+          }}
+          className="wood-button fixed left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-bold text-[#7dd3fc] sm:top-3"
+        >
+          <Compass className="h-3.5 w-3.5" />
+          <span>{hud.mountainTeleportCooldown ? `TP (${hud.mountainTeleportCooldown}s)` : 'Teleport'}</span>
+        </button>
+      )}
+      {showTeleportModal && hud.mountainTeleportUnlocked && hud.mode !== 'TITLE' && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setShowTeleportModal(false)}
+        >
+          <div
+            className="parchment-panel w-full max-w-sm overflow-hidden rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#1e293b] px-4 py-2.5 text-[#e0f2fe]">
+              <span className="font-pixel text-xs">Teleportasi Bebas</span>
+              <button type="button" onClick={() => setShowTeleportModal(false)} aria-label="Tutup">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-2.5 p-3 text-xs text-[#342115]">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-[10px] font-bold">
+                  Koordinat X (4–{hud.worldWidth - 5})
+                  <input
+                    type="number"
+                    value={tpX}
+                    onChange={(e) => setTpX(e.target.value)}
+                    className="rounded border border-[#4a311f]/35 bg-white px-2 py-1 text-xs"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[10px] font-bold">
+                  Koordinat Y (4–{hud.worldHeight - 5})
+                  <input
+                    type="number"
+                    value={tpY}
+                    onChange={(e) => setTpY(e.target.value)}
+                    className="rounded border border-[#4a311f]/35 bg-white px-2 py-1 text-xs"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = engineRef.current?.teleportToWorldTile(Number(tpX) || hud.tileX, Number(tpY) || hud.tileY);
+                  if (ok) setShowTeleportModal(false);
+                }}
+                className="leaf-button rounded-lg px-3 py-1.5 text-xs font-bold"
+              >
+                Teleport Sekarang
+              </button>
+              <div className="flex flex-wrap gap-1.5">
+                {(hud.ecosystem?.empire?.locations ?? []).slice(0, 4).map((loc) => (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    onClick={() => {
+                      const ok = engineRef.current?.teleportToWorldTile(loc.mapTx, loc.mapTy);
+                      if (ok) setShowTeleportModal(false);
+                    }}
+                    className="rounded border border-[#4a311f]/30 bg-[#f7ebd1] px-2 py-1 text-[10px] font-semibold"
+                  >
+                    {loc.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* World Civilization NPC Trade / Social / Quest Modal */}

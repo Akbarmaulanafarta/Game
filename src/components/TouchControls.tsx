@@ -32,6 +32,10 @@ interface TouchControlsProps {
   dodgeReady: boolean;
   preset?: HudPreset;
   uiScale?: number;
+  hasDemonGodContract?: boolean;
+  onCastMagicBolt?: () => void;
+  onShootVillager?: () => void;
+  contractSkillCooldown?: boolean;
 }
 
 export function TouchControls({
@@ -64,6 +68,10 @@ export function TouchControls({
   dodgeReady,
   preset = 'standard',
   uiScale = 1,
+  hasDemonGodContract = false,
+  onCastMagicBolt,
+  onShootVillager,
+  contractSkillCooldown = false,
 }: TouchControlsProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -270,6 +278,75 @@ export function TouchControls({
               >
                 <ArrowDownToLine className="h-3.5 w-3.5" />
                 {isDiving ? 'STOP' : 'DIVE'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Dynamic Demon God Contract Skill Cluster (ONLY visible when hasDemonGodContract === true) */}
+        {hasDemonGodContract && (onCastMagicBolt || onShootVillager) && (
+          <div
+            className="pointer-events-auto mb-0.5 flex flex-wrap items-center justify-end gap-1.5"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {onCastMagicBolt && (
+              <button
+                type="button"
+                disabled={contractSkillCooldown}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!contractSkillCooldown) onCastMagicBolt();
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                className={`flex items-center gap-1 rounded-lg border border-[#93c5fd]/80 bg-[#1e3a8a]/92 px-2 py-1 text-[9.5px] font-bold text-[#eff6ff] shadow-lg transition-transform active:scale-95 ${
+                  contractSkillCooldown ? 'opacity-60' : 'hover:bg-[#1d4ed8]'
+                }`}
+                aria-label="Tembak Sihir"
+              >
+                <span>✨</span>
+                <span className="whitespace-nowrap">Tembak Sihir</span>
+              </button>
+            )}
+            {onShootVillager && (
+              <button
+                type="button"
+                disabled={contractSkillCooldown}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!contractSkillCooldown) onShootVillager();
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                className={`flex items-center gap-1 rounded-lg border border-[#fca5a5]/85 bg-[#7f1d1d]/95 px-2 py-1 text-[9.5px] font-bold text-[#fef2f2] shadow-lg transition-transform active:scale-95 ${
+                  contractSkillCooldown ? 'opacity-60' : 'hover:bg-[#b91c1c]'
+                }`}
+                aria-label="Laser Iblis Instan ke Semua NPC & Mob"
+                title="Laser instan ke semua NPC (Villager, Penjaga, Bangsawan, Pahlawan, Budak) & mob"
+              >
+                <span>⚡</span>
+                <span className="whitespace-nowrap">Laser Iblis</span>
               </button>
             )}
           </div>

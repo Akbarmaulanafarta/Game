@@ -576,6 +576,7 @@ export function createInitialVillage(world: WorldData): VillageState {
   });
 
   world.landmarks.push({
+    id: 'elaria_village',
     tx: cx,
     ty: cy,
     label: 'Elaria Village',

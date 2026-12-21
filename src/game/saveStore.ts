@@ -10,6 +10,17 @@ import type {
   Season,
   SkillsState,
 } from './types';
+import {
+  normalizeDemonEndingState,
+  normalizeDemonGodContractState,
+  normalizeEmperorCycle,
+  normalizeRestoreEnergyBlocks,
+  normalizeRoyalGuardsSave,
+} from './worldMechanics';
+import {
+  normalizeDemonRealmState,
+  normalizeOgreVillageState,
+} from './ogreAndDemonRealm';
 
 export const CURRENT_SAVE_SCHEMA = 5;
 export const SAVE_SLOT_IDS: SaveSlotId[] = [1, 2, 3];
@@ -286,6 +297,43 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
       Number.isFinite(obj.homeVillageSpawn.y)
         ? { x: obj.homeVillageSpawn.x, y: obj.homeVillageSpawn.y }
         : undefined,
+    royalGuards: normalizeRoyalGuardsSave(obj.royalGuards, Math.max(1, Math.floor(clampFinite(obj.day, 1, 999999, 1)))),
+    emperorCycle: normalizeEmperorCycle(obj.emperorCycle, Math.max(1, Math.floor(clampFinite(obj.day, 1, 999999, 1)))),
+    coalitionId: typeof obj.coalitionId === 'string' ? obj.coalitionId : null,
+    hasDemension: Boolean(obj.hasDemension),
+    mountainTeleportUnlocked: Boolean(obj.mountainTeleportUnlocked),
+    demonGodContractState: normalizeDemonGodContractState(obj.demonGodContractState),
+    contractKillCount:
+      typeof obj.contractKillCount === 'number' && Number.isFinite(obj.contractKillCount)
+        ? Math.max(0, Math.floor(obj.contractKillCount))
+        : 0,
+    fiveGodsDuelState:
+      obj.fiveGodsDuelState === 'active' ||
+      obj.fiveGodsDuelState === 'won' ||
+      obj.fiveGodsDuelState === 'lost' ||
+      obj.fiveGodsDuelState === 'doom_ended'
+        ? obj.fiveGodsDuelState
+        : obj.fiveGodsDuelState === 'doom_cutscene'
+          ? 'doom_ended'
+          : 'idle',
+    globalFearActive: Boolean(obj.globalFearActive),
+    fiveGodsDefeatedDay:
+      typeof obj.fiveGodsDefeatedDay === 'number' && Number.isFinite(obj.fiveGodsDefeatedDay)
+        ? Math.max(1, Math.floor(obj.fiveGodsDefeatedDay))
+        : null,
+    worldOutcastCurse: Boolean(obj.worldOutcastCurse),
+    restoreEnergyBlocks: normalizeRestoreEnergyBlocks(obj.restoreEnergyBlocks),
+    hasRelicDevil: Boolean(obj.hasRelicDevil),
+    ghostDemonId: typeof obj.ghostDemonId === 'string' && obj.ghostDemonId.length > 0 ? obj.ghostDemonId : null,
+    demonEndingState: normalizeDemonEndingState(obj.demonEndingState),
+    demonRealmState: normalizeDemonRealmState(obj.demonRealmState),
+    isOgreKing: Boolean(obj.isOgreKing),
+    ogreCoalition: Boolean(obj.ogreCoalition),
+    conqueredTerritories: Array.isArray(obj.conqueredTerritories)
+      ? obj.conqueredTerritories.filter((t): t is string => typeof t === 'string' && t.length > 0).slice(0, 20)
+      : [],
+    ogreVillageState: normalizeOgreVillageState(obj.ogreVillageState, 160, 160),
+    elderDead: Boolean(obj.elderDead),
   };
 }
 

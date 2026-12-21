@@ -298,6 +298,9 @@ export type ItemId =
   | 'builder_hammer'
   | 'travelers_compass'
   | 'royal_medal'
+  | 'demension'
+  | 'restore_energy_block'
+  | 'relic_devil'
   | 'imperial_greatsword'
   | 'hero_cloak'
   // Black Market Secret Documents (readable & actionable)
@@ -333,7 +336,12 @@ export type ItemId =
   // Supernatural Crafted Upgrades
   | 'arcane_staff'
   | 'void_edge'
-  | 'celestial_aegis';
+  | 'celestial_aegis'
+  // Ogre, Mythic Dark & War Items
+  | 'ogre_warhorn'
+  | 'abyssal_elixir'
+  | 'blood_totem'
+  | 'human_flesh';
 
 export interface ItemDef {
   id: ItemId;
@@ -1208,7 +1216,8 @@ export type HeroTitle =
   | 'Military Commander'
   | 'Lord of the Land'
   | 'Champion of Elaria'
-  | 'Raja Elaria';
+  | 'Raja Elaria'
+  | 'Setara 5 Dewa Cahaya';
 
 export type KingdomStage = 'settlement' | 'village' | 'town' | 'city' | 'kingdom';
 
@@ -1364,6 +1373,7 @@ export type PlayerDamageSource =
   | 'goblin'
   | 'elf'
   | 'dragon'
+  | 'ogre'
   | 'animal'
   | 'environment'
   | 'unknown';
@@ -1486,6 +1496,217 @@ export interface CivilizationState {
   miniMonument?: PlayerMiniMonument;
   centurySkipCount?: number;
   lastCenturySummary?: CenturySkipSummary | null;
+  royalGuards?: RoyalGuardSaveRecord[];
+  hasDemension?: boolean;
+  mountainTeleportUnlocked?: boolean;
+  demonGodContractState?: DemonGodContractState;
+  contractKillCount?: number;
+  fiveGodsDuelState?: FiveGodsDuelState;
+  globalFearActive?: boolean;
+  fiveGodsDefeatedDay?: number | null;
+  worldOutcastCurse?: boolean;
+  restoreEnergyBlocks?: RestoreEnergyBlock[];
+  hasRelicDevil?: boolean;
+  ghostDemonId?: string | null;
+  demonEndingState?: DemonEndingState;
+  demonRealmState?: DemonRealmState;
+  isOgreKing?: boolean;
+  ogreCoalition?: boolean;
+  conqueredTerritories?: string[];
+  ogreVillageState?: OgreVillageState;
+  elderDead?: boolean;
+}
+
+export interface RoyalGuardSaveRecord {
+  id: string;
+  x: number;
+  y: number;
+  expiresDay: number;
+  dir: Direction;
+  fromMedal?: boolean;
+}
+
+export type MonarchPersonality = 'baik' | 'netral' | 'jahat';
+
+export interface CoalitionCandidate {
+  id: string;
+  name: string;
+  house: string;
+  personality: MonarchPersonality;
+  manifesto: string;
+  support: number;
+  priceMod: number;
+  coupRiskMod: number;
+}
+
+export interface EmperorCycleState {
+  lastSuccessionDay: number;
+  nextSuccessionDay: number;
+  personality: MonarchPersonality;
+  materialPriceMult: number;
+  coupRisk: number;
+  candidates: CoalitionCandidate[];
+  coupEventActive: boolean;
+  coupEventTitle?: string;
+}
+
+export type DemonGodContractStatus = 'none' | 'encountered' | 'contracted' | 'defeated';
+export type DemonGodBossPhase = 'idle' | 'awaiting_choice' | 'combat' | 'contracted' | 'defeated';
+export type DemonAbductionState =
+  | 'idle'
+  | 'summoning'
+  | 'abducting'
+  | 'arena_arrival'
+  | 'post_cancel_recovery'
+  | 'combat';
+
+export type FiveGodsDuelState =
+  | 'idle'
+  | 'active'
+  | 'won'
+  | 'lost'
+  | 'doom_cutscene'
+  | 'doom_ended';
+
+export type DemonRealmPhase =
+  | 'idle'
+  | 'in_realm'
+  | 'win_portal'
+  | 'consumed_by_smoke'
+  | 'demon_ending';
+
+export interface DemonRealmState {
+  active: boolean;
+  phase: DemonRealmPhase;
+  returnX: number;
+  returnY: number;
+  arenaX: number;
+  arenaY: number;
+  portalReady: boolean;
+  consumeTimer: number;
+}
+
+export interface OgreUnit {
+  id: string;
+  name: string;
+  role: 'king' | 'guard' | 'raider';
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  attackCd: number;
+  alive: boolean;
+  facing: 1 | -1;
+}
+
+export interface OgreVillageState {
+  x: number;
+  y: number;
+  radius: number;
+  hostileToEmpire: boolean;
+  coalitionActive: boolean;
+  kingAlive: boolean;
+  playerIsKing: boolean;
+  captives: number;
+  fleshStock: number;
+  conqueredTerritories: string[];
+  warActive: boolean;
+  warTarget: string | null;
+  warProgress: number;
+  cauldronCutscene: {
+    active: boolean;
+    timer: number;
+    ended: boolean;
+  };
+}
+
+export interface FiveGodDuelUnit {
+  id: number;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  atkCd: number;
+}
+
+export interface DemonGodContractState {
+  status: DemonGodContractStatus;
+  state?: DemonGodBossPhase;
+  contractedDay?: number;
+  defeatedDay?: number;
+  contractCancelledCount?: number;
+  demonAbductionState?: DemonAbductionState;
+  contractKillCount?: number;
+  fiveGodsDuelState?: FiveGodsDuelState;
+  globalFearActive?: boolean;
+  fiveGodsDefeatedDay?: number | null;
+  worldOutcastCurse?: boolean;
+  demonDuelImmortal?: boolean;
+  bossActive: boolean;
+  bossX: number;
+  bossY: number;
+  bossHp: number;
+  bossMaxHp: number;
+  isInvulnerable?: boolean;
+  hasDemonGodContract?: boolean;
+  aggroTimer?: number;
+  fiveGodsBlessingActive: boolean;
+  temporaryImmortal: boolean;
+  lightGodTitleGranted: boolean;
+  choiceOpen: boolean;
+}
+
+export interface RestoreEnergyBlock {
+  id: string;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  lastUsedTime?: number;
+}
+
+export interface GhostDemonEntity {
+  id: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  attacking: boolean;
+  smokeTimer: number;
+  atkCd: number;
+  talked: boolean;
+  clueGiven: boolean;
+  active: boolean;
+  targetLabel?: string;
+}
+
+export type DemonEndingChoice = 'none' | 'yes' | 'no';
+export type EndingSequenceState =
+  | 'idle'
+  | 'gods_descending'
+  | 'ghost_execution'
+  | 'white_flash'
+  | 'aftermath'
+  | 'ending_dialog';
+
+export interface DemonEndingState {
+  choice: DemonEndingChoice;
+  choiceOpen: boolean;
+  playerTurnedStatue: boolean;
+  worldDestroyed: boolean;
+  endingActive: boolean;
+  endingSequenceState?: EndingSequenceState;
+  godsDescentTimer: number;
+  fiveGodsLine?: string;
 }
 
 export interface FiveGodEntity {
@@ -2320,6 +2541,7 @@ export interface PoliticsState {
   activeWars: EmpireWar[];
   peaceTreaties: number;
   successionHistory: string[];
+  coalitionId?: string | null;
 }
 
 export interface ImperialPatrolUnit {
@@ -2343,6 +2565,7 @@ export interface EmpireState {
   capitalDistricts: ImperialDistrict[];
   locations: ImperialLocation[];
   officials: ImperialOfficial[];
+  emperorCycle?: EmperorCycleState;
   justiceScore: number; // 0-100 (Sisi Adil)
   corruptionScore: number; // 0-100 (Sisi Gelap)
   militaryProtection: number; // 0-100
@@ -2672,6 +2895,40 @@ export interface HudSnapshot {
   worldHeight: number;
   showPerfOverlay?: boolean;
   perf?: PerfSnapshot;
+  hasDemension?: boolean;
+  mountainTeleportUnlocked?: boolean;
+  mountainTeleportCooldown?: number;
+  demonGodContractState?: DemonGodContractState;
+  isContractedWithDemonGod?: boolean;
+  hasDemonGodContract?: boolean;
+  contractCancelledCount?: number;
+  demonAbductionState?: DemonAbductionState;
+  contractKillCount?: number;
+  fiveGodsDuelState?: FiveGodsDuelState;
+  demonDuelImmortal?: boolean;
+  demonDuelEnergy?: number;
+  demonDuelMaxEnergy?: number;
+  fiveGodsDuelAliveCount?: number;
+  fiveGodsDuelTotalHp?: number;
+  fiveGodsDuelMaxHp?: number;
+  globalFearActive?: boolean;
+  fiveGodsDefeatedDay?: number | null;
+  worldOutcastCurse?: boolean;
+  doomCountdownDays?: number | null;
+  demonRealmState?: DemonRealmState;
+  ogreVillageState?: OgreVillageState;
+  isOgreKing?: boolean;
+  ogreCoalition?: boolean;
+  conqueredTerritories?: string[];
+  nearOgreVillage?: boolean;
+  royalGuardsActiveCount?: number;
+  restoreEnergyBlockCount?: number;
+  hasRelicDevil?: boolean;
+  ghostDemonActive?: boolean;
+  ghostDemonNearby?: boolean;
+  ghostDemonHp?: number;
+  ghostDemonMaxHp?: number;
+  demonEndingState?: DemonEndingState;
 }
 
 export interface PerfSnapshot {
@@ -2922,6 +3179,27 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   npcPos?: { x: number; y: number };
   initialSpawn?: { x: number; y: number };
   homeVillageSpawn?: { x: number; y: number };
+  royalGuards?: RoyalGuardSaveRecord[];
+  emperorCycle?: EmperorCycleState;
+  coalitionId?: string | null;
+  hasDemension?: boolean;
+  mountainTeleportUnlocked?: boolean;
+  demonGodContractState?: DemonGodContractState;
+  contractKillCount?: number;
+  fiveGodsDuelState?: FiveGodsDuelState;
+  globalFearActive?: boolean;
+  fiveGodsDefeatedDay?: number | null;
+  worldOutcastCurse?: boolean;
+  restoreEnergyBlocks?: RestoreEnergyBlock[];
+  hasRelicDevil?: boolean;
+  ghostDemonId?: string | null;
+  demonEndingState?: DemonEndingState;
+  demonRealmState?: DemonRealmState;
+  isOgreKing?: boolean;
+  ogreCoalition?: boolean;
+  conqueredTerritories?: string[];
+  ogreVillageState?: OgreVillageState;
+  elderDead?: boolean;
 }
 
 // ============================================================

@@ -167,7 +167,13 @@ export function computeRegionalPrice(
   const warCount = empire.politics.activeWars.length + (empire.politics.crisis !== 'none' ? 1 : 0);
   const warMult = clamp(1 + warCount * 0.12, 1, 1.5);
 
-  const combined = entry.basePrice * availabilityMult * distanceMult * demandMult * seasonMult * warMult * scarcityMult;
+  // Emperor 7-day succession personality (evil king spikes raw material prices!) & player coalition modifier
+  const cycleMult = empire.emperorCycle?.materialPriceMult ?? 1.0;
+  const coalitionCand = empire.emperorCycle?.candidates.find((c) => c.id === empire.politics.coalitionId);
+  const coalitionPriceMod = coalitionCand ? coalitionCand.priceMod : 1.0;
+  const rawMaterialMult = clamp(cycleMult * coalitionPriceMod, 0.72, 2.2);
+
+  const combined = entry.basePrice * availabilityMult * distanceMult * demandMult * seasonMult * warMult * scarcityMult * rawMaterialMult;
   return {
     buyPrice: Math.max(6, Math.round(combined * 1.15)),
     sellPrice: Math.max(4, Math.round(combined * 0.92)),

@@ -16,6 +16,7 @@ import { ITEMS } from '../game/constants';
 import { getNextPoliticalRank } from '../game/empire';
 import { IMPERIAL_CAREER_TIERS } from '../game/heroSystems';
 import { REGION_LABELS } from '../game/regionalEconomy';
+import { PERSONALITY_COLORS, PERSONALITY_LABELS } from '../game/worldMechanics';
 import { computeCoupRisk } from '../game/worldRealism';
 import type { ElariaEngine } from '../game/engine';
 import type { HudSnapshot, RoyalGuardOrder, RoyalTaxRate } from '../game/types';
@@ -51,6 +52,7 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
 
   const law = emp.law;
   const pol = emp.politics;
+  const cycle = emp.emperorCycle;
   const selectedLoc = emp.locations.find((l) => l.id === selectedLocId) ?? emp.locations[0];
   const nextRank = getNextPoliticalRank(pol.playerRank);
 
@@ -511,6 +513,96 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
       {/* POLITICS, SUCCESSION & WARS */}
       {sub === 'politics' && (
         <div className="flex flex-col gap-2">
+          {/* Suksesi Kekaisaran Tiap 7 Hari, Kepribadian Raja, Koalisi & Kudeta */}
+          {cycle && (
+            <div className="rounded-lg border border-[#8a5d10]/45 bg-[#fff8e6] p-2.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-[#3a2415]">
+                  <Crown className="h-3.5 w-3.5 text-[#b45309]" />
+                  <span>Suksesi 7 Hari: {pol.monarchName}</span>
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[8.5px] font-bold text-white"
+                    style={{ backgroundColor: PERSONALITY_COLORS[cycle.personality] }}
+                  >
+                    {PERSONALITY_LABELS[cycle.personality]}
+                  </span>
+                </div>
+                <span className="text-[9px] font-semibold text-[#6b4d34]">
+                  Berganti Hari {cycle.nextSuccessionDay} · Bahan Baku x{cycle.materialPriceMult.toFixed(2)}
+                </span>
+              </div>
+
+              <div className="mb-2 flex items-center gap-2">
+                <div className="flex-1">
+                  <div className="mb-0.5 flex justify-between text-[9px]">
+                    <span className={cycle.coupRisk >= 60 ? 'font-bold text-[#9c231c]' : 'text-[#6b4d34]'}>
+                      Risiko Kudeta Rakyat{cycle.personality === 'jahat' ? ' (Raja Koruptor!)' : ''}
+                    </span>
+                    <span className="font-bold tabular-nums">{Math.round(cycle.coupRisk)}%</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#4a311f]/15">
+                    <div
+                      className="h-full transition-all"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, cycle.coupRisk))}%`,
+                        backgroundColor: cycle.coupRisk >= 60 ? '#c4453c' : cycle.coupRisk >= 35 ? '#d97706' : '#3b8a46',
+                      }}
+                    />
+                  </div>
+                </div>
+                {(cycle.personality === 'jahat' || cycle.coupRisk >= 50) && (
+                  <button
+                    type="button"
+                    onClick={() => engine?.triggerEmpireProtestCoup()}
+                    className="shrink-0 rounded bg-[#9c231c] px-2 py-1 text-[9px] font-bold text-white"
+                  >
+                    Dukung Kudeta
+                  </button>
+                )}
+              </div>
+
+              <div className="mb-1 text-[9px] font-bold text-[#5c4028]">
+                Sistem Koalisi — Dukung Calon Raja Berikutnya:
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                {cycle.candidates.map((cand) => {
+                  const joined = pol.coalitionId === cand.id;
+                  return (
+                    <div
+                      key={cand.id}
+                      className={`flex flex-col justify-between rounded border p-1.5 text-[9px] ${
+                        joined ? 'border-[#8a5d10] bg-[#fdeec8]' : 'border-[#4a311f]/20 bg-[#fffdf7]'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1 font-bold">
+                          <span className="truncate">{cand.name}</span>
+                          <span
+                            className="shrink-0 rounded px-1 py-0.5 text-[7.5px] text-white"
+                            style={{ backgroundColor: PERSONALITY_COLORS[cand.personality] }}
+                          >
+                            {cand.personality.toUpperCase()}
+                          </span>
+                        </div>
+                        <div className="text-[8.5px] text-[#6b4d34]">{cand.house} · Dukungan {Math.round(cand.support)}%</div>
+                        <div className="mt-0.5 text-[8.5px] leading-tight text-[#4a311f]">{cand.manifesto}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => engine?.joinImperialCoalition(cand.id)}
+                        className={`mt-1.5 rounded px-1.5 py-0.5 text-[8.5px] font-bold ${
+                          joined ? 'bg-[#2f7d42] text-white' : 'bg-[#4a311f] text-[#ffd97d]'
+                        }`}
+                      >
+                        {joined ? 'Koalisi Aktif' : 'Gabung Koalisi'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Takhta Raja & Kekuasaan Penuh */}
           {(rr.isKing || rr.coupHistory.length > 0) && (
             <div className="rounded-lg border border-[#c9971c]/60 bg-[#fff6d6] p-2.5">

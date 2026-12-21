@@ -16,10 +16,12 @@ import type {
   WorldLandmark,
 } from './types';
 
+let ecoEventSeq = 1;
+
 function pushEcoEvent(eco: EcosystemState, ev: Omit<EcosystemEvent, 'id'>): EcosystemEvent {
   const entry: EcosystemEvent = {
     ...ev,
-    id: `eco_${ev.day}_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+    id: `eco_${ev.day}_${Date.now()}_${ecoEventSeq++}_${Math.floor(Math.random() * 9999)}`,
   };
   eco.events.unshift(entry);
   if (eco.events.length > 36) eco.events.length = 36;

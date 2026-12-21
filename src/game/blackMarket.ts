@@ -67,6 +67,13 @@ export const ILLEGAL_GOODS_CATALOG: {
   { itemId: 'abduction_contract', category: 'forbidden_artifact', basePrice: 210, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
   { itemId: 'slavery_seal', category: 'forbidden_artifact', basePrice: 310, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
   { itemId: 'nightshade_poison', category: 'rare_potion', basePrice: 240, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
+  // Exclusive Black Market Energy Block, Very Rare Devil Relic & Dark/Ogre War Artifacts
+  { itemId: 'restore_energy_block', category: 'forbidden_artifact', basePrice: 260, minQty: 1, maxQty: 2, isIllegal: false, isStolen: false },
+  { itemId: 'relic_devil', category: 'forbidden_artifact', basePrice: 1450, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
+  { itemId: 'ogre_warhorn', category: 'forbidden_artifact', basePrice: 520, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
+  { itemId: 'abyssal_elixir', category: 'rare_potion', basePrice: 420, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
+  { itemId: 'blood_totem', category: 'forbidden_artifact', basePrice: 640, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
+  { itemId: 'human_flesh', category: 'smuggled_goods', basePrice: 95, minQty: 1, maxQty: 3, isIllegal: true, isStolen: false },
 ];
 
 export const ILLEGAL_ITEM_SET = new Set<ItemId>(
@@ -135,7 +142,18 @@ export function generateRotatingStock(
     const darkDef = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === darkPickId);
     if (darkDef && picked.length > 1) picked[picked.length - 2] = darkDef;
   }
-  return picked.map((g, idx) => {
+  // Ensure Black Market stocks Restore Energy Block reliably, while Relic Devil is VERY RARE (~6% chance!)
+  const filteredPool = picked.filter((p) => p.itemId !== 'relic_devil');
+  if (!filteredPool.some((p) => p.itemId === 'restore_energy_block')) {
+    const def = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === 'restore_energy_block');
+    if (def) filteredPool.push(def);
+  }
+  // Rare Relic Devil stock roll (6% chance per site rotation)
+  if (rng() < 0.06) {
+    const relicDef = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === 'relic_devil');
+    if (relicDef) filteredPool.push(relicDef);
+  }
+  return filteredPool.map((g, idx) => {
     const qty = g.minQty + Math.floor(rng() * (g.maxQty - g.minQty + 1));
     const demand = Math.round((0.88 + rng() * 0.36) * 100) / 100;
     return {
@@ -503,11 +521,29 @@ export function normalizeBlackMarketState(
   return {
     sites: raw.sites.map((s, idx) => {
       const fb = fallback.sites[idx] ?? fallback.sites[0];
+      const stock = Array.isArray(s.stock) ? s.stock.map((st) => ({ ...st })) : fb.stock.map((st) => ({ ...st }));
+      if (idx === 0) {
+        if (!stock.some((st) => st.itemId === 'restore_energy_block')) {
+          const def = ILLEGAL_GOODS_CATALOG.find((g) => g.itemId === 'restore_energy_block');
+          if (def) {
+            stock.push({
+              id: `${s.id}_legacy_restore_energy_block`,
+              itemId: def.itemId,
+              category: def.category,
+              quantity: def.minQty,
+              basePrice: def.basePrice,
+              demandMultiplier: 1.0,
+              isIllegal: def.isIllegal,
+              isStolen: def.isStolen,
+            });
+          }
+        }
+      }
       return {
         ...fb,
         ...s,
         merchant: { ...fb.merchant, ...(s.merchant ?? {}) },
-        stock: Array.isArray(s.stock) ? s.stock.map((st) => ({ ...st })) : fb.stock,
+        stock,
       };
     }),
     // Strictly enforce adult-only invariant during migration too

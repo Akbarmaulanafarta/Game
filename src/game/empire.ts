@@ -18,6 +18,12 @@ import {
   type PoliticalRank,
   type WorldData,
 } from './types';
+import {
+  createCoalitionCandidates,
+  createInitialEmperorCycle,
+  normalizeEmperorCycle,
+  PERSONALITY_LABELS,
+} from './worldMechanics';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -432,7 +438,9 @@ export function createInitialEmpireState(
       ],
       peaceTreaties: 0,
       successionHistory: ['Kaisar Alderic III naik takhta setelah menyatukan provinsi tengah.'],
+      coalitionId: null,
     },
+    emperorCycle: createInitialEmperorCycle(1),
     patrols,
     lastDailySimDay: 1,
     warImpactNote: 'Perbatasan utara waspada terhadap penyerbuan Goblin.',
@@ -481,7 +489,9 @@ export function normalizeEmpireState(
       successionHistory: Array.isArray(raw.politics.successionHistory)
         ? raw.politics.successionHistory.slice(0, 12)
         : fb.politics.successionHistory,
+      coalitionId: typeof raw.politics.coalitionId === 'string' ? raw.politics.coalitionId : null,
     },
+    emperorCycle: normalizeEmperorCycle(raw.emperorCycle, raw.lastDailySimDay ?? 1),
     patrols: Array.isArray(raw.patrols) ? raw.patrols.map((p) => ({ ...p })) : fb.patrols,
   };
 }
@@ -667,8 +677,104 @@ export function advanceEmpireDay(
     100
   );
 
-  // Natural death / abdication / succession
-  if (pol.monarchHealth <= 20 || (pol.monarchAge >= 72 && Math.random() < 0.2)) {
+  // 6b. Fixed 7-day Imperial Succession cycle with personality, material pricing & coalition coups
+  const cycle = normalizeEmperorCycle(empire.emperorCycle, day);
+  empire.emperorCycle = cycle;
+  cycle.coupEventActive = false;
+  cycle.coupEventTitle = undefined;
+  let coupTriggered = false;
+
+  const supportedCand = cycle.candidates.find((c) => c.id === pol.coalitionId) ?? null;
+
+  if (day >= 7 && day % 7 === 0 && cycle.lastSuccessionDay !== day) {
+    const oldMonarch = pol.monarchName;
+    // Choose winning candidate (supported coalition gets strong boost)
+    const winner =
+      supportedCand && Math.random() < 0.62
+        ? supportedCand
+        : cycle.candidates[Math.floor(Math.random() * cycle.candidates.length)];
+    const personalityPool = ['baik', 'netral', 'jahat'] as const;
+    const nextPersonality = winner ? winner.personality : personalityPool[Math.floor(Math.random() * 3)];
+
+    pol.monarchName = winner ? winner.name : pol.heirName;
+    pol.monarchAge = 26 + Math.floor(Math.random() * 24);
+    pol.monarchHealth = 95;
+    pol.heirName = `Pangeran ${['Cedric', 'Aurelian', 'Lukas', 'Seraphine', 'Valerian'][Math.floor(Math.random() * 5)]}`;
+
+    cycle.lastSuccessionDay = day;
+    cycle.nextSuccessionDay = day + 7;
+    cycle.personality = nextPersonality;
+    if (nextPersonality === 'baik') {
+      cycle.materialPriceMult = 0.85;
+      cycle.coupRisk = clamp(10 + (supportedCand?.personality === 'baik' ? -6 : 0), 0, 100);
+      empire.corruptionScore = clamp(empire.corruptionScore - 18, 5, 95);
+      empire.justiceScore = clamp(empire.justiceScore + 14, 5, 95);
+      empire.taxRate = clamp(empire.taxRate - 4, 8, 16);
+    } else if (nextPersonality === 'jahat') {
+      cycle.materialPriceMult = 1.85; // Drastic raw material price surge!
+      cycle.coupRisk = clamp(cycle.coupRisk + 42, 35, 98);
+      empire.corruptionScore = clamp(empire.corruptionScore + 26, 20, 95);
+      empire.justiceScore = clamp(empire.justiceScore - 18, 5, 95);
+      empire.taxRate = clamp(empire.taxRate + 10, 22, 36);
+    } else {
+      cycle.materialPriceMult = 1.0;
+      cycle.coupRisk = clamp(22, 5, 100);
+      empire.taxRate = 14;
+    }
+
+    // Regenerate 3 fresh coalition candidates for the upcoming 7-day cycle
+    cycle.candidates = createCoalitionCandidates(day + 7);
+    pol.coalitionId = null;
+
+    const note = `Hari ${day}: ${oldMonarch} digantikan ${pol.monarchName} (${PERSONALITY_LABELS[nextPersonality]}).`;
+    pol.successionHistory.unshift(note);
+    if (pol.successionHistory.length > 12) pol.successionHistory.length = 12;
+    events.push({
+      kind: 'royal_succession',
+      title: `Suksesi 7 Hari: ${pol.monarchName} (${PERSONALITY_LABELS[nextPersonality]})`,
+      detail:
+        nextPersonality === 'jahat'
+          ? `${note} Raja koruptor menaikkan harga bahan baku (x1.85) & memicu gejolak kudeta rakyat!`
+          : nextPersonality === 'baik'
+            ? `${note} Harga bahan baku turun & korupsi berkurang.`
+            : `${note} Pajak & harga pasar tetap seimbang.`,
+    });
+  } else if (cycle.personality === 'jahat') {
+    const mod = supportedCand ? supportedCand.coupRiskMod : 0;
+    cycle.coupRisk = clamp(cycle.coupRisk + 14 + Math.max(0, -Math.round(mod * 0.4)), 0, 100);
+    if (cycle.coupRisk >= 80 || (cycle.coupRisk >= 58 && Math.random() < 0.34)) {
+      coupTriggered = true;
+      const oldKing = pol.monarchName;
+      const replacement =
+        supportedCand && supportedCand.personality !== 'jahat'
+          ? supportedCand
+          : {
+              name: `Pangeran ${['Alderic', 'Aurelian', 'Isolde'][day % 3]}`,
+              personality: 'baik' as const,
+            };
+      pol.monarchName = replacement.name;
+      pol.monarchAge = 30;
+      pol.monarchHealth = 96;
+      cycle.personality = replacement.personality;
+      cycle.materialPriceMult = replacement.personality === 'baik' ? 0.9 : 1.0;
+      cycle.coupRisk = 12;
+      cycle.coupEventActive = true;
+      cycle.coupEventTitle = `Kudeta Rakyat menggulingkan ${oldKing}!`;
+      empire.corruptionScore = clamp(empire.corruptionScore - 24, 10, 95);
+      empire.justiceScore = clamp(empire.justiceScore + 18, 10, 95);
+      empire.taxRate = 12;
+      pol.crisis = 'none';
+      const note = `Hari ${day}: Kudeta rakyat menggulingkan raja koruptor ${oldKing}! ${pol.monarchName} naik takhta.`;
+      pol.successionHistory.unshift(note);
+      if (pol.successionHistory.length > 12) pol.successionHistory.length = 12;
+      events.push({
+        kind: 'rebellion',
+        title: `KUDETA RAKYAT! ${oldKing} Digulingkan!`,
+        detail: `${note} Harga bahan baku kembali normal.`,
+      });
+    }
+  } else if (pol.monarchHealth <= 20) {
+    // Natural succession fallback
     const oldMonarch = pol.monarchName;
     pol.monarchName = pol.heirName;
     pol.monarchAge = 28 + Math.floor(Math.random() * 10);
@@ -676,21 +782,15 @@ export function advanceEmpireDay(
     pol.heirName = `Pangeran ${['Cedric', 'Aurelian', 'Lukas', 'Seraphine'][Math.floor(Math.random() * 4)]}`;
     const note = `Hari ${day}: ${oldMonarch} turun takhta/mangkat. ${pol.monarchName} naik takhta.`;
     pol.successionHistory.unshift(note);
-    if (pol.successionHistory.length > 10) pol.successionHistory.length = 10;
-    if (empire.corruptionScore >= 50) {
-      pol.crisis = 'succession_crisis';
-      events.push({
-        kind: 'royal_succession',
-        title: `Krisis Suksesi: ${pol.monarchName}`,
-        detail: `${note} Keluarga bangsawan saling berebut pengaruh!`,
-      });
-    } else {
-      events.push({
-        kind: 'royal_succession',
-        title: `Penobatan Baru: ${pol.monarchName}`,
-        detail: note,
-      });
-    }
+    if (pol.successionHistory.length > 12) pol.successionHistory.length = 12;
+    events.push({
+      kind: 'royal_succession',
+      title: `Penobatan Baru: ${pol.monarchName}`,
+      detail: note,
+    });
+  }
+  if (coupTriggered) {
+    empire.warImpactNote = 'Kudeta rakyat menggulingkan raja koruptor! Pemerintahan baru mulai menstabilkan pasar.';
   }
 
   // Rebellions / Civil war / War impact on villages

@@ -91,11 +91,13 @@ import {
   type FurnitureKind,
   type GameMode,
   type GameStage,
+  type GhostDemonEntity,
   type GovernancePolicies,
   type HouseInterior,
   type HudSnapshot,
   type InteractionMode,
   type InventorySlot,
+  type RestoreEnergyBlock,
   type ItemId,
   type JournalState,
   type MapMarker,
@@ -142,7 +144,25 @@ import {
   type WeatherType,
   type WorldData,
   type WorldObject,
+  type FiveGodDuelUnit,
+  type DemonRealmState,
+  type OgreUnit,
+  type OgreVillageState,
 } from './types';
+import {
+  OGRE_WAR_TARGETS,
+  createInitialDemonRealmState,
+  createInitialOgreVillageState,
+  drawCauldronCookingCutscene,
+  drawDemonConsumeCutscene,
+  drawDemonRealmBackdrop,
+  drawOgreUnitSprite,
+  drawOgreVillageStructures,
+  drawReturnPortal,
+  normalizeDemonRealmState,
+  normalizeOgreVillageState,
+  spawnOgreUnits,
+} from './ogreAndDemonRealm';
 import {
   KINGDOM_STAGE_ORDER,
   KINGDOM_STAGE_REQUIREMENTS,
@@ -321,6 +341,33 @@ import {
   normalizeFiveGodsState,
   resetFiveGodsAfterCentury,
 } from './fiveGods';
+import {
+  createInitialDemonEndingState,
+  createInitialDemonGodContractState,
+  drawAftermathFires,
+  drawContractLaserBeams,
+  drawDarkSmokeAura,
+  drawDemonGodBossSprite,
+  drawDemonPortalVfx,
+  drawDoomApocalypseOverlay,
+  drawFiveGodsBlessingAura,
+  drawFiveGodsDescentEffects,
+  drawFiveGodsDuelUnits,
+  drawGhostDemonSprite,
+  drawMountainSageSprite,
+  drawPlayerStoneStatue,
+  drawRestoreEnergyBlock,
+  drawShadowDemonSprite,
+  drawWhiteFlashOverlay,
+  drawWhiteMythicCreature,
+  drawWorldDestroyedOverlay,
+  normalizeDemonEndingState,
+  normalizeDemonGodContractState,
+  normalizeEmperorCycle,
+  normalizeRestoreEnergyBlocks,
+  normalizeRoyalGuardsSave,
+  PERSONALITY_LABELS,
+} from './worldMechanics';
 import {
   INVISIBLE_SHIELD_COOLDOWN,
   INVISIBLE_SHIELD_DURATION,
@@ -743,6 +790,7 @@ export class ElariaEngine {
   private coupAnimTimer = 0;
   private coupAnimDuration = 3.2;
   private royalGuardUnits: {
+    id?: string;
     x: number;
     y: number;
     atkCd: number;
@@ -751,10 +799,84 @@ export class ElariaEngine {
     moving?: boolean;
     prevX?: number;
     prevY?: number;
+    expiresDay?: number;
+    fromMedal?: boolean;
   }[] = [];
   private royalGuardTarget: { kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine'; id: string | number } | null = null;
   private royalGuardTargetTimer = 0;
   private royalGuardAlertCooldown = 0;
+  // Rare encounters, Demension shadow demons, Mountain teleport & Demon God boss
+  private whiteMythicCreature = { active: false, x: 0, y: 0, life: 0, maxLife: 45, alpha: 0, animTime: 0, interacted: false };
+  private mountainSage = { active: false, x: 0, y: 0, life: 0, maxLife: 55, animTime: 0, interacted: false };
+  private shadowDemons: { id: number; x: number; y: number; life: number; atkCd: number }[] = [];
+  private nextShadowDemonId = 1;
+  private playerMagicBolts: { x: number; y: number; vx: number; vy: number; life: number; dmg: number; fromContract: boolean; allowAllMobs: boolean }[] = [];
+  private rareEncounterAccum = 0;
+  private mountainTeleportUnlocked = false;
+  private mountainTeleportCooldown = 0;
+  private hasDemension = false;
+  private demonGodContractState = createInitialDemonGodContractState();
+  private demonGodAtkCd = 2.4;
+  private restoreEnergyBlocks: RestoreEnergyBlock[] = [];
+  private nextRestoreBlockId = 1;
+  private hasRelicDevil = false;
+  private ghostDemon: GhostDemonEntity | null = null;
+  private ghostDemonId: string | null = null;
+  private demonEndingState = createInitialDemonEndingState();
+  private demonEndingCutscene: {
+    phase: 'idle' | 'gods_descending' | 'ghost_execution' | 'white_flash' | 'aftermath' | 'ending_dialog';
+    phaseTimer: number;
+    targetX: number;
+    targetY: number;
+    flashAlpha: number;
+    boltAccum: number;
+    aftermathApplied: boolean;
+    fires: { x: number; y: number; scale: number; phase: number }[];
+  } = {
+    phase: 'idle',
+    phaseTimer: 0,
+    targetX: 0,
+    targetY: 0,
+    flashAlpha: 0,
+    boltAccum: 0,
+    aftermathApplied: false,
+    fires: [],
+  };
+  private demonAbductionCutscene: {
+    phase: 'idle' | 'summoning' | 'abducting' | 'arena_arrival';
+    phaseTimer: number;
+    portalX: number;
+    portalY: number;
+    startX: number;
+    startY: number;
+    destX: number;
+    destY: number;
+  } = {
+    phase: 'idle',
+    phaseTimer: 0,
+    portalX: 0,
+    portalY: 0,
+    startX: 0,
+    startY: 0,
+    destX: 0,
+    destY: 0,
+  };
+  private contractLaserBeams: { x1: number; y1: number; x2: number; y2: number; life: number; maxLife: number; color: string }[] = [];
+  private darkSmokePool: { active: boolean; ox: number; oy: number; vx: number; vy: number; r: number; life: number; maxLife: number }[] =
+    Array.from({ length: 20 }, () => ({ active: false, ox: 0, oy: 0, vx: 0, vy: 0, r: 4, life: 0, maxLife: 0.9 }));
+  private darkSmokeSpawnAccum = 0;
+  private fiveGodsDuelUnits: FiveGodDuelUnit[] = [];
+  private demonDuelEnergy = 100;
+  private readonly demonDuelMaxEnergy = 100;
+  private doomCutsceneTimer = 0;
+  private doomFires: { x: number; y: number; scale: number; phase: number }[] = [];
+  private worldNpcMoodAccum = 0;
+  private outcastAtkCooldowns = new Map<string, number>();
+  private demonRealmState: DemonRealmState = createInitialDemonRealmState();
+  private ogreVillageState: OgreVillageState = createInitialOgreVillageState(160, 160);
+  private ogreUnits: OgreUnit[] = [];
+  private elderDead = false;
+  private ogreAiAccum = 0;
   private royalGreetingCooldown = 0;
   private royalGreetingNpcCooldowns = new Map<string, number>();
   private guardAngryKingCooldown = 0;
@@ -1214,6 +1336,31 @@ export class ElariaEngine {
     this.panicPulseAccum = 0;
     this.luminousStag.active = false;
     this.luminousStag.interacted = false;
+    this.whiteMythicCreature.active = false;
+    this.whiteMythicCreature.interacted = false;
+    this.mountainSage.active = false;
+    this.mountainSage.interacted = false;
+    this.shadowDemons = [];
+    this.playerMagicBolts = [];
+    this.rareEncounterAccum = 0;
+    this.mountainTeleportUnlocked = false;
+    this.mountainTeleportCooldown = 0;
+    this.hasDemension = false;
+    this.demonGodContractState = createInitialDemonGodContractState();
+    this.restoreEnergyBlocks = [];
+    this.hasRelicDevil = false;
+    this.ghostDemon = null;
+    this.ghostDemonId = null;
+    this.demonEndingState = createInitialDemonEndingState();
+    this.resetDemonEndingCutscene();
+    this.resetDemonAbductionCutscene();
+    this.resetContractDuelState();
+    this.demonRealmState = createInitialDemonRealmState();
+    this.ogreVillageState = createInitialOgreVillageState(this.world.width, this.world.height);
+    this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
+    this.elderDead = false;
+    this.ogreAiAccum = 0;
+    this.royalGuardUnits = [];
     for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
     this.heroSkillVfx = [];
     this.shieldFlashTimer = 0;
@@ -1392,10 +1539,111 @@ export class ElariaEngine {
       this.lastDamageSource = 'unknown';
       this.lastDamageLabel = '';
       this.coupAnimTimer = 0;
-      this.royalGuardUnits = [];
+      const restoredGuards = normalizeRoyalGuardsSave(data.royalGuards ?? data.civilization?.royalGuards, data.day ?? 1);
+      this.royalGuardUnits = restoredGuards.map((g) => ({
+        id: g.id,
+        x: g.x,
+        y: g.y,
+        atkCd: 0.35,
+        dir: g.dir,
+        anim: 0,
+        expiresDay: g.expiresDay,
+        fromMedal: g.fromMedal,
+      }));
       this.royalGuardTarget = null;
       this.royalGuardTargetTimer = 0;
       this.royalGuardAlertCooldown = 0;
+      this.whiteMythicCreature.active = false;
+      this.whiteMythicCreature.interacted = false;
+      this.mountainSage.active = false;
+      this.mountainSage.interacted = false;
+      this.shadowDemons = [];
+      this.playerMagicBolts = [];
+      this.rareEncounterAccum = 0;
+      this.mountainTeleportUnlocked = Boolean(data.mountainTeleportUnlocked ?? data.civilization?.mountainTeleportUnlocked);
+      this.mountainTeleportCooldown = 0;
+      this.hasDemension = Boolean(data.hasDemension ?? data.civilization?.hasDemension);
+      this.demonGodContractState = normalizeDemonGodContractState(
+        data.demonGodContractState ?? data.civilization?.demonGodContractState
+      );
+      // Merge top-level save fields safely for backward compatibility
+      if (typeof data.contractKillCount === 'number' && Number.isFinite(data.contractKillCount)) {
+        this.demonGodContractState.contractKillCount = Math.max(
+          this.demonGodContractState.contractKillCount ?? 0,
+          Math.floor(data.contractKillCount)
+        );
+      }
+      if (
+        data.fiveGodsDuelState === 'active' ||
+        data.fiveGodsDuelState === 'won' ||
+        data.fiveGodsDuelState === 'lost' ||
+        data.fiveGodsDuelState === 'doom_ended'
+      ) {
+        this.demonGodContractState.fiveGodsDuelState = data.fiveGodsDuelState;
+      } else if (data.fiveGodsDuelState === 'doom_cutscene') {
+        this.demonGodContractState.fiveGodsDuelState = 'doom_ended';
+      }
+      if (typeof data.globalFearActive === 'boolean') {
+        this.demonGodContractState.globalFearActive = data.globalFearActive;
+      }
+      if (typeof data.fiveGodsDefeatedDay === 'number' && Number.isFinite(data.fiveGodsDefeatedDay)) {
+        this.demonGodContractState.fiveGodsDefeatedDay = Math.floor(data.fiveGodsDefeatedDay);
+      }
+      if (typeof data.worldOutcastCurse === 'boolean') {
+        this.demonGodContractState.worldOutcastCurse = data.worldOutcastCurse;
+      }
+      this.resetContractDuelState();
+      if (this.demonGodContractState.fiveGodsDuelState === 'active') {
+        this.spawnFiveGodsDuelUnits();
+      } else if (this.demonGodContractState.fiveGodsDuelState === 'doom_ended') {
+        this.populateDoomFires(this.player.x, this.player.y);
+      }
+      this.restoreEnergyBlocks = normalizeRestoreEnergyBlocks(
+        data.restoreEnergyBlocks ?? data.civilization?.restoreEnergyBlocks
+      );
+      this.hasRelicDevil = Boolean(data.hasRelicDevil ?? data.civilization?.hasRelicDevil);
+      this.ghostDemonId =
+        typeof (data.ghostDemonId ?? data.civilization?.ghostDemonId) === 'string'
+          ? (data.ghostDemonId ?? data.civilization?.ghostDemonId ?? null)
+          : null;
+      this.ghostDemon = null;
+      this.demonEndingState = normalizeDemonEndingState(
+        data.demonEndingState ?? data.civilization?.demonEndingState
+      );
+      this.demonRealmState = normalizeDemonRealmState(
+        data.demonRealmState ?? data.civilization?.demonRealmState
+      );
+      this.ogreVillageState = normalizeOgreVillageState(
+        data.ogreVillageState ?? data.civilization?.ogreVillageState,
+        this.world.width,
+        this.world.height
+      );
+      this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
+      this.elderDead = Boolean(data.elderDead ?? data.civilization?.elderDead);
+      this.ogreAiAccum = 0;
+      this.resetDemonEndingCutscene();
+      this.resetDemonAbductionCutscene();
+      if (this.demonEndingState.endingSequenceState === 'ending_dialog') {
+        this.demonEndingCutscene.phase = 'ending_dialog';
+        this.demonEndingCutscene.aftermathApplied = true;
+        this.populateAftermathFires(this.player.x, this.player.y);
+      }
+      if (this.ghostDemonId && !this.demonEndingState.worldDestroyed) {
+        const safe = this.findSafeTeleportSpot(this.player.x + 86, this.player.y - 32);
+        this.ghostDemon = {
+          id: this.ghostDemonId,
+          x: safe.x,
+          y: safe.y,
+          hp: 520,
+          maxHp: 520,
+          attacking: false,
+          smokeTimer: 0,
+          atkCd: 1.8,
+          talked: false,
+          clueGiven: false,
+          active: true,
+        };
+      }
       this.royalGreetingCooldown = 0;
       this.royalGreetingNpcCooldowns.clear();
       this.guardAngryKingCooldown = 0;
@@ -1833,6 +2081,39 @@ export class ElariaEngine {
             x: Math.round((this.village.centerTx + 0.5) * TILE_SIZE),
             y: Math.round((this.village.centerTy + 0.5) * TILE_SIZE),
           },
+      royalGuards: this.royalGuardUnits
+        .filter((rg) => !rg.fromMedal || this.day < (rg.expiresDay ?? this.day + 1))
+        .slice(0, 6)
+        .map((rg, idx) => ({
+          id: rg.id ?? `rg_${idx}_${this.day}`,
+          x: Math.round(rg.x),
+          y: Math.round(rg.y),
+          expiresDay: rg.expiresDay ?? this.day + 1,
+          dir: rg.dir,
+          fromMedal: Boolean(rg.fromMedal),
+        })),
+      emperorCycle: this.ecosystem.empire?.emperorCycle
+        ? normalizeEmperorCycle(this.ecosystem.empire.emperorCycle, this.day)
+        : undefined,
+      coalitionId: this.ecosystem.empire?.politics?.coalitionId ?? null,
+      hasDemension: this.hasDemension,
+      mountainTeleportUnlocked: this.mountainTeleportUnlocked,
+      demonGodContractState: normalizeDemonGodContractState(this.demonGodContractState),
+      contractKillCount: this.demonGodContractState.contractKillCount ?? 0,
+      fiveGodsDuelState: this.demonGodContractState.fiveGodsDuelState ?? 'idle',
+      globalFearActive: Boolean(this.demonGodContractState.globalFearActive),
+      fiveGodsDefeatedDay: this.demonGodContractState.fiveGodsDefeatedDay ?? null,
+      worldOutcastCurse: Boolean(this.demonGodContractState.worldOutcastCurse),
+      restoreEnergyBlocks: normalizeRestoreEnergyBlocks(this.restoreEnergyBlocks),
+      hasRelicDevil: this.hasRelicDevil,
+      ghostDemonId: this.ghostDemon && this.ghostDemon.active ? this.ghostDemon.id : this.ghostDemonId,
+      demonEndingState: normalizeDemonEndingState(this.demonEndingState),
+      demonRealmState: normalizeDemonRealmState(this.demonRealmState),
+      isOgreKing: Boolean(this.ogreVillageState.playerIsKing),
+      ogreCoalition: Boolean(this.ogreVillageState.coalitionActive),
+      conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
+      ogreVillageState: normalizeOgreVillageState(this.ogreVillageState, this.world.width, this.world.height),
+      elderDead: Boolean(this.elderDead),
     };
   }
 
@@ -2268,6 +2549,10 @@ export class ElariaEngine {
 
   public requestSellSlot(index: number, qty?: number): void {
     if (this.tradeProcessing) return;
+    if (this.demonGodContractState.globalFearActive) {
+      this.showToast('Pedagang ketakutan oleh auramu dan menutup transaksi!');
+      return;
+    }
     const slot = this.inventory[index];
     if (!slot || slot.count <= 0) return;
     const def = ITEMS[slot.item];
@@ -2304,6 +2589,10 @@ export class ElariaEngine {
 
   public requestBuyShopItem(itemId: ItemId, qty = 1): void {
     if (this.tradeProcessing) return;
+    if (this.demonGodContractState.globalFearActive) {
+      this.showToast('Pedagang ketakutan oleh auramu dan menolak berdagang!');
+      return;
+    }
     const def = ITEMS[itemId];
     if (!def) return;
     const price = def.buyPrice ?? def.sellPrice * 2;
@@ -3022,26 +3311,149 @@ export class ElariaEngine {
       // Strictly single-use: consume 1 Royal Medal of Honor
       this.removeItemAt(index, 1);
       rr.royalGuardOrder = 'escort';
+      const fallbackOffsets: [number, number][] = [
+        [-30, 18],
+        [30, 18],
+        [-36, 0],
+        [36, 0],
+        [0, 32],
+        [0, -32],
+      ];
+      const expiresDay = this.day + 1;
       let summoned = 0;
       for (let i = 0; i < 2; i++) {
         if (this.royalGuardUnits.length >= 6) break;
+        const [ox, oy] = fallbackOffsets[(this.royalGuardUnits.length + i) % fallbackOffsets.length];
+        const safePos = this.findSafeTeleportSpot(this.player.x + ox, this.player.y + oy);
         this.royalGuardUnits.push({
-          x: this.player.x + (i % 2 === 0 ? -28 : 28),
-          y: this.player.y + 18,
+          id: `rg_medal_${Date.now()}_${i}_${Math.floor(Math.random() * 999)}`,
+          x: safePos.x,
+          y: safePos.y,
           atkCd: 0.35,
           dir: 'down',
           anim: 0,
+          expiresDay,
+          fromMedal: true,
         });
         summoned++;
       }
       rr.royalGuardsActive = this.royalGuardUnits.length;
       this.civilization.royalRule = rr;
+      this.syncRoyalGuardsRegistry();
       sound.playAchievement();
       this.spawnParticles(this.player.x, this.player.y - 12, '#fde047', 20, 82);
-      this.spawnFloatingText(this.player.x, this.player.y - 40, `+${summoned} PENGAWAL`, '#fef08a');
-      this.showToast(`Medali terpakai (habis)! ${summoned} Pengawal Kerajaan hadir melindungimu.`);
+      this.spawnFloatingText(this.player.x, this.player.y - 40, `+${summoned} PENGAWAL (1 HARI)`, '#fef08a');
+      this.showToast(`Medali terpakai! ${summoned} Pengawal Kerajaan mengawalmu hingga Hari ${expiresDay}.`);
       this.hudSlowCacheDirty = true;
       void this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'demension') {
+      if (this.activeInteriorId) {
+        this.showToast('Gunakan Demension di luar ruangan untuk memanggil Iblis Bayangan!');
+        return false;
+      }
+      this.removeItemAt(index, 1);
+      this.hasDemension = true;
+      this.summonDemensionShadowDemons();
+      sound.playThunder();
+      this.shakeTimer = Math.max(this.shakeTimer, 0.55);
+      this.shakeStrength = Math.max(this.shakeStrength, 5);
+      this.spawnParticles(this.player.x, this.player.y - 12, '#a855f7', 28, 105);
+      this.spawnFloatingText(this.player.x, this.player.y - 44, 'DEMENSION: IBLIS BAYANGAN!', '#e9d5ff');
+      this.hudSlowCacheDirty = true;
+      void this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'restore_energy_block') {
+      if (this.activeInteriorId) {
+        this.showToast('Pasang balok Restore Energy di luar ruangan!');
+        return false;
+      }
+      if (!this.placeRestoreEnergyBlock()) return false;
+      this.removeItemAt(index, 1);
+      this.hudSlowCacheDirty = true;
+      void this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'relic_devil') {
+      if (this.activeInteriorId) {
+        this.showToast('Gunakan Relic Devil di luar ruangan!');
+        return false;
+      }
+      if (this.demonEndingState.endingActive) {
+        this.showToast('Dunia sedang hancur. Pilih pemulihan terlebih dahulu.');
+        return false;
+      }
+      this.removeItemAt(index, 1);
+      this.hasRelicDevil = true;
+      this.civilization.hasRelicDevil = true;
+      this.summonGhostDemon();
+      this.hudSlowCacheDirty = true;
+      void this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'ogre_warhorn') {
+      this.removeItemAt(index, 1);
+      this.attackBuffTimer = Math.max(this.attackBuffTimer, 45);
+      this.speedBuffTimer = Math.max(this.speedBuffTimer, 30);
+      this.player.stamina = this.player.maxStamina;
+      this.shakeTimer = Math.max(this.shakeTimer, 0.35);
+      this.shakeStrength = Math.max(this.shakeStrength, 4.5);
+      sound.playThunder();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#f97316', 20, 88);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'AUMAN OGRE!', '#fdba74');
+      this.showToast('Terompet Perang Ogre dibunyikan! ATK +45% (45d) & lari cepat (30d).');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'abyssal_elixir') {
+      this.removeItemAt(index, 1);
+      this.player.hp = this.player.maxHp;
+      this.player.mana = this.player.maxMana;
+      this.player.stamina = this.player.maxStamina;
+      this.player.hunger = this.player.maxHunger;
+      this.player.thirst = this.player.maxThirst;
+      this.demonDuelEnergy = this.demonDuelMaxEnergy;
+      sound.playAchievement();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#c084fc', 24, 95);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'PEMULIHAN ABYSSAL!', '#e9d5ff');
+      this.showToast('Eliksir Jurang memulihkan penuh seluruh HP, Mana, Energi & Kebutuhan!');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'blood_totem') {
+      this.removeItemAt(index, 1);
+      this.attackBuffTimer = Math.max(this.attackBuffTimer, 60);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 55);
+      this.checkIllegalItemUseNearGuards(def.name, 2);
+      sound.playBreak();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#dc2626', 24, 92);
+      this.spawnFloatingText(this.player.x, this.player.y - 38, 'KEKUATAN DARAH!', '#fca5a5');
+      this.showToast('Totem Darah diaktifkan! HP pulih & kekuatan serangan membara 60 detik.');
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'human_flesh') {
+      this.removeItemAt(index, 1);
+      this.checkIllegalItemUseNearGuards(def.name, 3);
+      this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 40);
+      this.player.hp = Math.max(10, this.player.hp - 12);
+      this.village.reputation = Math.max(-100, this.village.reputation - 8);
+      sound.playEat();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#991b1b', 14, 58);
+      this.showToast('Kamu memakan Daging Manusia (+40 Lapar, -12 HP, Reputasi turun).');
       this.emitHud();
       return true;
     }
@@ -3178,6 +3590,13 @@ export class ElariaEngine {
       case 'ancient_relic': return 'Perisai';
       case 'travelers_compass': return 'Home';
       case 'royal_medal': return 'Panggil';
+      case 'demension': return 'Iblis';
+      case 'restore_energy_block': return 'Pasang';
+      case 'relic_devil': return 'Panggil';
+      case 'ogre_warhorn': return 'Tiup';
+      case 'abyssal_elixir': return 'Minum';
+      case 'blood_totem': return 'Aktif';
+      case 'human_flesh': return 'Makan';
       case 'smuggled_spice': return 'Spice';
       case 'smuggled_silk': return 'Silk';
       case 'shadow_fang':
@@ -3976,6 +4395,10 @@ export class ElariaEngine {
     const wPop = this.ecosystem.livingWorld?.worldPopulation;
     const npc = wPop?.npcs.find((n) => n.id === worldNpcId && n.alive);
     if (!npc) return;
+    if (this.demonGodContractState.globalFearActive) {
+      this.showToast(`${npc.name} lari ketakutan melihat aura Dewa Iblismu!`);
+      return;
+    }
     ensureNpcShopAndMemory(npc, this.day);
     npc.facingLeft = this.player.x < npc.x;
     this.activeWorldNpcId = npc.id;
@@ -5896,6 +6319,40 @@ export class ElariaEngine {
     // Never double-trigger while a transition fade is already in progress
     if (this.sleepCallback) return;
 
+    // Dunia Iblis defeat strictly overrides normal death routing -> black smoke demon transformation ending
+    if (this.demonRealmState.active) {
+      this.demonRealmState.phase = 'consumed_by_smoke';
+      this.demonRealmState.consumeTimer = 0;
+      this.demonRealmState.portalReady = false;
+      this.player.hp = 1;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.shakeTimer = 1.6;
+      this.shakeStrength = 7;
+      sound.playThunder();
+      sound.playBreak();
+      this.emitHud();
+      return;
+    }
+
+    // Ogre defeat strictly overrides normal death routing -> giant iron cauldron cooking cutscene
+    if (killerType === 'ogre') {
+      this.ogreVillageState.cauldronCutscene = { active: true, timer: 0, ended: false };
+      this.player.hp = 1;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      sound.playBreak();
+      this.showBanner('boss', 'TERTANGKAP OGRE!', 'Suku Ogre menyeretmu ke kawah besi raksasa...');
+      this.emitHud();
+      return;
+    }
+
+    // 5 Gods Duel defeat strictly overrides normal death routing / prison / Sky Realm
+    if (this.demonGodContractState.fiveGodsDuelState === 'active') {
+      this.finishFiveGodsDuelDefeat();
+      return;
+    }
+
     // If already inside Sky Realm, knock back to cloud checkpoint without looping
     if (this.civilization.skyRealm?.active) {
       const sr = this.civilization.skyRealm;
@@ -6006,6 +6463,7 @@ export class ElariaEngine {
       this.showToast(`Musim berganti menjadi ${this.season}! ${getSeasonalModifiers(this.season).ambientLabel}`);
     }
     this.regrowDailyResources();
+    this.checkFiveGodsDoomDay();
     // Check 5 Secret Gods 1-day condemnation countdown
     const fgState = normalizeFiveGodsState(this.civilization.fiveGods);
     this.civilization.fiveGods = fgState;
@@ -6644,6 +7102,13 @@ export class ElariaEngine {
     if (empRes.prisonReleased) {
       this.releasePlayerFromPrison('Masa hukumanmu di Penjara Kekaisaran telah selesai.');
     }
+    if (emp.emperorCycle?.coupEventActive) {
+      this.coupAnimTimer = this.coupAnimDuration;
+      this.shakeTimer = Math.max(this.shakeTimer, 0.9);
+      this.shakeStrength = Math.max(this.shakeStrength, 6);
+      sound.playThunder();
+      this.showBanner('raid', emp.emperorCycle.coupEventTitle ?? 'KUDETA RAKYAT!', 'Raja koruptor digulingkan melalui protes & bentrok rakyat!');
+    }
     this.advanceRoyalRuleDay();
     // Complete scheduled Divine rebirth exactly 6 days after defeat (remains hidden in Stage 0)
     const rebirthMsg = tryCompleteDivineRebirth(this.civilization, this.day);
@@ -7153,6 +7618,17 @@ export class ElariaEngine {
   public triggerAttack(): boolean {
     sound.unlock();
     if (this.mode !== 'PLAYING' || this.sleepFade > 0) return false;
+    if (
+      this.demonEndingState.endingActive ||
+      this.isDemonAbductionActive() ||
+      this.demonRealmState.phase === 'consumed_by_smoke' ||
+      this.demonRealmState.phase === 'demon_ending' ||
+      this.ogreVillageState.cauldronCutscene.active ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_ended'
+    ) {
+      return false;
+    }
     if (this.attackCooldown > 0) return false;
 
     // If ambushed while sitting or fishing, stand up / cancel line cleanly and swing immediately
@@ -7182,6 +7658,14 @@ export class ElariaEngine {
   public triggerInteract(): void {
     sound.unlock();
     if (this.mode !== 'PLAYING' || this.player.interactCooldown > 0 || this.sleepFade > 0) return;
+    if (
+      this.demonEndingState.endingActive ||
+      this.isDemonAbductionActive() ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_ended'
+    ) {
+      return;
+    }
 
     // 1) If sitting on a bench, USE always stands up cleanly
     if (this.player.sitting) {
@@ -7250,6 +7734,45 @@ export class ElariaEngine {
         Math.hypot(this.luminousStag.x - this.player.x, this.luminousStag.y - this.player.y) <= 64
       ) {
         this.interactWithLuminousStag();
+        return;
+      }
+      if (
+        this.whiteMythicCreature.active &&
+        !this.whiteMythicCreature.interacted &&
+        Math.hypot(this.whiteMythicCreature.x - this.player.x, this.whiteMythicCreature.y - this.player.y) <= 68
+      ) {
+        this.interactWithWhiteMythicCreature();
+        return;
+      }
+      if (
+        this.mountainSage.active &&
+        !this.mountainSage.interacted &&
+        Math.hypot(this.mountainSage.x - this.player.x, this.mountainSage.y - this.player.y) <= 70
+      ) {
+        this.interactWithMountainSage();
+        return;
+      }
+      if (this.demonEndingState.endingActive) {
+        return;
+      }
+      if (this.ghostDemon && this.ghostDemon.active && Math.hypot(this.ghostDemon.x - this.player.x, this.ghostDemon.y - this.player.y) <= 105) {
+        this.interactWithGhostDemon();
+        return;
+      }
+      const nearEnergyBlock = this.restoreEnergyBlocks.find(
+        (b) => b.hp > 0 && Math.hypot(b.x - this.player.x, b.y - this.player.y) <= 68
+      );
+      if (nearEnergyBlock) {
+        this.activateRestoreEnergyBlock(nearEnergyBlock.id);
+        return;
+      }
+      if (
+        this.demonGodContractState.bossActive &&
+        Math.hypot(this.demonGodContractState.bossX - this.player.x, this.demonGodContractState.bossY - this.player.y) <= 95 &&
+        this.demonGodContractState.status === 'encountered'
+      ) {
+        this.demonGodContractState.choiceOpen = true;
+        this.emitHud();
         return;
       }
       // Fallback: if player holds a usable Black Market / tactical / consumable item, USE triggers it directly!
@@ -7351,6 +7874,10 @@ export class ElariaEngine {
     if (target.actionType === 'villager' && target.villagerId) {
       const v = this.village.villagers.find((x) => x.id === target.villagerId);
       if (v) {
+        if (this.demonGodContractState.globalFearActive) {
+          this.showToast(`${v.name} lari ketakutan dan menolak berbicara atau berdagang!`);
+          return;
+        }
         sound.playClick();
         if (this.isPlayerKing() && !v.enslavedByPlayer) {
           if (v.profession === 'guard' && (v.angryTimer ?? 0) > 0) {
@@ -7407,6 +7934,11 @@ export class ElariaEngine {
     }
 
     if (target.actionType === 'npc') {
+      if (this.elderDead) return;
+      if (this.demonGodContractState.globalFearActive) {
+        this.showToast(`${this.npc.name} ketakutan oleh auramu dan menutup tokonya!`);
+        return;
+      }
       sound.playClick();
       this.activeVillagerId = null;
       const phase = getDayPhase(this.minute);
@@ -8000,6 +8532,93 @@ export class ElariaEngine {
             sound.playAchievement();
             this.showBanner('boss', 'The Stalker Banished!', 'Its shadow shatters into a glowing Shadow Relic.');
           }
+        }
+      }
+    }
+
+    // Attack 5 Gods Duel Units
+    if (this.demonGodContractState.fiveGodsDuelState === 'active' && !this.activeInteriorId) {
+      let closestGod: FiveGodDuelUnit | null = null;
+      let closestDist = 110;
+      for (let gi = 0; gi < this.fiveGodsDuelUnits.length; gi++) {
+        const g = this.fiveGodsDuelUnits[gi];
+        if (!g.alive) continue;
+        const d = Math.hypot(g.x - this.player.x, g.y - this.player.y);
+        if (d < closestDist) {
+          closestDist = d;
+          closestGod = g;
+        }
+      }
+      if (closestGod) {
+        hit = true;
+        hitHostile = true;
+        this.damageFiveGodDuelUnit(closestGod, Math.max(70, baseDmg * 2));
+      }
+    }
+
+    // Attack Dewa Iblis Manusia (Triangle w/ 1 Eye boss — blocked while awaiting_choice / invulnerable)
+    if (
+      this.demonGodContractState.bossActive &&
+      !this.activeInteriorId &&
+      this.demonGodContractState.state === 'combat' &&
+      !this.demonGodContractState.isInvulnerable &&
+      !this.demonGodContractState.choiceOpen
+    ) {
+      const dg = this.demonGodContractState;
+      const distDg = Math.hypot(dg.bossX - this.player.x, dg.bossY - this.player.y);
+      if (distDg <= 92) {
+        hit = true;
+        hitHostile = true;
+        const dmg = dg.fiveGodsBlessingActive ? Math.max(95, baseDmg * 3) : Math.max(8, Math.round(baseDmg * 0.45));
+        this.damageDemonGodBoss(dmg);
+      }
+    }
+
+    // Attack Ogre Village Units
+    if (!this.activeInteriorId && !this.demonRealmState.active && !this.ogreVillageState.coalitionActive && !this.ogreVillageState.playerIsKing) {
+      for (let oi = 0; oi < this.ogreUnits.length; oi++) {
+        const og = this.ogreUnits[oi];
+        if (!og.alive) continue;
+        if (Math.hypot(og.x - this.player.x, og.y - this.player.y) <= (og.role === 'king' ? 76 : 64)) {
+          hit = true;
+          hitHostile = true;
+          this.damageOgreUnit(og, Math.max(14, baseDmg));
+          break;
+        }
+      }
+    }
+
+    // Attack Ghost Iblis
+    if (this.ghostDemon && this.ghostDemon.active && !this.activeInteriorId) {
+      const gd = this.ghostDemon;
+      if (Math.hypot(gd.x - this.player.x, gd.y - this.player.y) <= 78) {
+        hit = true;
+        hitHostile = true;
+        gd.hp = Math.max(0, gd.hp - Math.max(12, baseDmg));
+        gd.smokeTimer = 0.85;
+        this.spawnFloatingText(gd.x, gd.y - 38, `-${Math.max(12, baseDmg)}`, '#fca5a5');
+        this.spawnParticles(gd.x, gd.y - 16, '#18181b', 10, 62);
+        if (gd.hp <= 0) {
+          this.spawnParticles(gd.x, gd.y - 16, '#ef4444', 24, 96);
+          this.ghostDemon.active = false;
+          this.ghostDemon = null;
+          this.ghostDemonId = null;
+          this.civilization.ghostDemonId = null;
+          sound.playAchievement();
+          this.showBanner('boss', 'GHOST IBLIS MUSNAH!', 'Bayangan terkutuk telah dilenyapkan.');
+          this.emitHud();
+        }
+      }
+    }
+
+    // Attack Restore Energy block (allows player to damage/destroy it)
+    if (!hitHostile && !this.activeInteriorId) {
+      for (let bi = this.restoreEnergyBlocks.length - 1; bi >= 0; bi--) {
+        const blk = this.restoreEnergyBlocks[bi];
+        if (Math.hypot(blk.x - reachX, blk.y - reachY) <= 32 || Math.hypot(blk.x - this.player.x, blk.y - this.player.y) <= 34) {
+          hit = true;
+          this.damageRestoreEnergyBlock(blk.id, Math.max(18, baseDmg));
+          break;
         }
       }
     }
@@ -8899,8 +9518,8 @@ export class ElariaEngine {
     };
 
     // Elder Rowan
-    const npcDist = Math.hypot(this.npc.x - px, this.npc.y - py);
-    if (npcDist <= 48) {
+    const npcDist = this.elderDead ? Infinity : Math.hypot(this.npc.x - px, this.npc.y - py);
+    if (!this.elderDead && npcDist <= 48) {
       pushCandidate(
         this.makeTarget({
           objectId: null,
@@ -9472,8 +10091,12 @@ export class ElariaEngine {
       this.labelLayoutRefreshFrame = true;
     }
     if (this.compassCooldown > 0) this.compassCooldown = Math.max(0, this.compassCooldown - dt);
+    if (this.mountainTeleportCooldown > 0) this.mountainTeleportCooldown = Math.max(0, this.mountainTeleportCooldown - dt);
     if (this.mode === 'PLAYING' && !this.activeInteriorId && this.royalGuardUnits.length > 0) {
       this.updateRoyalGuards(dt);
+    }
+    if (this.mode === 'PLAYING' && !this.activeInteriorId) {
+      this.updateNewWorldMechanics(dt);
     }
     if (this.mode === 'PLAYING' && !this.activeInteriorId) {
       this.updateSlaveBodyguards(dt);
@@ -9604,6 +10227,7 @@ export class ElariaEngine {
           this.showToast(`Musim berganti menjadi ${this.season}!`);
         }
         this.regrowDailyResources();
+        this.checkFiveGodsDoomDay();
         this.showToast(`${this.season}, Day ${this.day}`);
       }
       const curHour = Math.floor(((this.minute % 1440) + 1440) % 1440 / 60);
@@ -9840,13 +10464,24 @@ export class ElariaEngine {
       }
     }
 
-    // Movement & dodge roll
-    let ix = this.touchVec.x;
-    let iy = this.touchVec.y;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    // Movement & dodge roll (frozen when player is turned into a stone statue by the 5 Gods)
+    const cutsceneInputLocked =
+      this.demonEndingState.playerTurnedStatue ||
+      this.demonEndingState.endingActive ||
+      this.isDemonAbductionActive() ||
+      this.demonRealmState.phase === 'consumed_by_smoke' ||
+      this.demonRealmState.phase === 'demon_ending' ||
+      this.ogreVillageState.cauldronCutscene.active ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_ended';
+    let ix = cutsceneInputLocked ? 0 : this.touchVec.x;
+    let iy = cutsceneInputLocked ? 0 : this.touchVec.y;
+    if (!cutsceneInputLocked) {
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    }
     const len = Math.hypot(ix, iy);
     if (len > 1) {
       ix /= len;
@@ -10379,6 +11014,7 @@ export class ElariaEngine {
   }
 
   private updateNpc(dt: number): void {
+    if (this.elderDead) return;
     const isNight = this.getNightDarkness() > 0.35;
     if (isNight) {
       // Head near the campfire at night
@@ -11483,11 +12119,18 @@ export class ElariaEngine {
     const furnaceFrame = ((Math.floor(this.worldAnimTime * 4) % 2) + 2) % 2;
     const isNight = isNightHour(this.minute);
 
-    // Pre-baked cached chunk terrain (4–6 blits instead of ~400!)
-    this.chunks.drawVisibleTerrain(ctx, camX, camY, viewWWorld, viewHWorld, waterFrame, this.lowFx);
+    // Pre-baked cached chunk terrain (skipped inside Dunia Iblis dark crimson dimension)
+    if (this.demonRealmState.active) {
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      drawDemonRealmBackdrop(ctx, this.viewWidth, this.viewHeight, this.worldAnimTime);
+      ctx.restore();
+    } else {
+      this.chunks.drawVisibleTerrain(ctx, camX, camY, viewWWorld, viewHWorld, waterFrame, this.lowFx);
+    }
 
     // Imperial ground-level accents (royal carpets, plaza trim, harbor water shimmer)
-    const empGround = this.ecosystem.empire;
+    const empGround = this.demonRealmState.active ? null : this.ecosystem.empire;
     if (empGround) {
       for (let li = 0; li < empGround.locations.length; li++) {
         const loc = empGround.locations[li];
@@ -11724,7 +12367,9 @@ export class ElariaEngine {
     }
 
     // Elder Rowan
-    this.pushRenderEntry(this.npc.y + 4, 'npc', this.npc);
+    if (!this.elderDead && !this.demonRealmState.active) {
+      this.pushRenderEntry(this.npc.y + 4, 'npc', this.npc);
+    }
 
     // Monsters & Boss
     for (const m of this.monsters) {
@@ -12010,22 +12655,26 @@ export class ElariaEngine {
           const blink = this.player.invulnTimer > 0 && Math.floor(this.player.invulnTimer * 18) % 2 === 0;
           if (blink) ctx.globalAlpha = Math.min(ctx.globalAlpha, 0.65);
           const swingProg = this.player.swingTimer > 0 ? this.player.swingTimer / this.player.swingDuration : 0;
-          drawPlayerSprite(
-            ctx,
-            pDrawX,
-            pDrawY + (this.player.inBoat ? 2 : 6),
-            this.player.dir,
-            this.player.animTime,
-            this.player.moving && !this.player.inBoat,
-            this.player.appearance,
-            swingProg,
-            this.player.swingKind,
-            1,
-            this.player.sitting || this.player.inBoat,
-            this.player.isSwimming,
-            this.player.isDiving,
-            false
-          );
+          if (this.demonEndingState.playerTurnedStatue) {
+            drawPlayerStoneStatue(ctx, pDrawX, pDrawY + 4, this.worldAnimTime);
+          } else {
+            drawPlayerSprite(
+              ctx,
+              pDrawX,
+              pDrawY + (this.player.inBoat ? 2 : 6),
+              this.player.dir,
+              this.player.animTime,
+              this.player.moving && !this.player.inBoat,
+              this.player.appearance,
+              swingProg,
+              this.player.swingKind,
+              1,
+              this.player.sitting || this.player.inBoat,
+              this.player.isSwimming,
+              this.player.isDiving,
+              false
+            );
+          }
           ctx.globalAlpha = 1;
           drawInvisibleShieldOnPlayer(
             ctx,
@@ -12321,6 +12970,162 @@ export class ElariaEngine {
         this.worldAnimTime,
         nearStag
       );
+    }
+    if (this.whiteMythicCreature.active) {
+      const nearWm =
+        Math.hypot(this.whiteMythicCreature.x - this.player.x, this.whiteMythicCreature.y - this.player.y) <= 76;
+      drawWhiteMythicCreature(
+        ctx,
+        snapRelX(this.whiteMythicCreature.x),
+        snapRelY(this.whiteMythicCreature.y),
+        this.worldAnimTime,
+        this.whiteMythicCreature.alpha,
+        nearWm
+      );
+    }
+    if (this.mountainSage.active) {
+      const nearSage =
+        Math.hypot(this.mountainSage.x - this.player.x, this.mountainSage.y - this.player.y) <= 78;
+      drawMountainSageSprite(
+        ctx,
+        snapRelX(this.mountainSage.x),
+        snapRelY(this.mountainSage.y),
+        this.worldAnimTime,
+        nearSage
+      );
+    }
+    for (let sdi = 0; sdi < this.shadowDemons.length; sdi++) {
+      const sd = this.shadowDemons[sdi];
+      drawShadowDemonSprite(ctx, snapRelX(sd.x), snapRelY(sd.y), this.worldAnimTime);
+    }
+    const ac = this.demonAbductionCutscene;
+    if (ac.phase !== 'idle') {
+      const dur = ac.phase === 'summoning' ? 1.4 : ac.phase === 'abducting' ? 1.3 : 1.2;
+      drawDemonPortalVfx(
+        ctx,
+        snapRelX(ac.portalX),
+        snapRelY(ac.portalY),
+        snapRelX(this.player.x),
+        snapRelY(this.player.y),
+        ac.phase,
+        ac.phaseTimer / dur,
+        this.worldAnimTime
+      );
+    }
+    if (!this.demonRealmState.active) {
+      const ov = this.ogreVillageState;
+      if (
+        ov.x >= camX - 240 &&
+        ov.x <= camX + viewWWorld + 240 &&
+        ov.y >= camY - 220 &&
+        ov.y <= camY + viewHWorld + 220
+      ) {
+        drawOgreVillageStructures(ctx, ov, snapRelX, snapRelY, this.worldAnimTime);
+      }
+      for (let oi = 0; oi < this.ogreUnits.length; oi++) {
+        const og = this.ogreUnits[oi];
+        if (!og.alive) continue;
+        if (og.x < camX - 64 || og.x > camX + viewWWorld + 64 || og.y < camY - 64 || og.y > camY + viewHWorld + 64) continue;
+        drawOgreUnitSprite(ctx, og, snapRelX(og.x), snapRelY(og.y), this.worldAnimTime);
+      }
+    }
+    if (this.demonRealmState.active && this.demonRealmState.portalReady) {
+      drawReturnPortal(
+        ctx,
+        snapRelX(this.demonRealmState.arenaX),
+        snapRelY(this.demonRealmState.arenaY - 64),
+        this.worldAnimTime
+      );
+    }
+    if (this.demonGodContractState.bossActive) {
+      drawDemonGodBossSprite(
+        ctx,
+        snapRelX(this.demonGodContractState.bossX),
+        snapRelY(this.demonGodContractState.bossY),
+        this.demonGodContractState.bossHp,
+        this.demonGodContractState.bossMaxHp,
+        this.worldAnimTime
+      );
+    }
+    if (this.demonGodContractState.fiveGodsBlessingActive && this.demonGodContractState.bossActive) {
+      drawFiveGodsBlessingAura(ctx, snapRelX(this.player.x), snapRelY(this.player.y), this.worldAnimTime);
+    }
+    for (let rbi = 0; rbi < this.restoreEnergyBlocks.length; rbi++) {
+      const blk = this.restoreEnergyBlocks[rbi];
+      if (blk.hp <= 0) continue;
+      const nearBlk = Math.hypot(blk.x - this.player.x, blk.y - this.player.y) <= 68;
+      drawRestoreEnergyBlock(ctx, blk, snapRelX(blk.x), snapRelY(blk.y), this.worldAnimTime, nearBlk);
+    }
+    if (this.demonEndingCutscene.fires.length > 0) {
+      drawAftermathFires(
+        ctx,
+        this.demonEndingCutscene.fires,
+        snapRelX,
+        snapRelY,
+        this.worldAnimTime
+      );
+    }
+    if (this.ghostDemon && this.ghostDemon.active) {
+      const nearGd =
+        !this.demonEndingState.endingActive &&
+        Math.hypot(this.ghostDemon.x - this.player.x, this.ghostDemon.y - this.player.y) <= 105;
+      drawGhostDemonSprite(
+        ctx,
+        this.ghostDemon,
+        snapRelX(this.ghostDemon.x),
+        snapRelY(this.ghostDemon.y),
+        this.worldAnimTime,
+        nearGd
+      );
+    }
+    if (
+      this.demonEndingCutscene.phase === 'gods_descending' ||
+      this.demonEndingCutscene.phase === 'ghost_execution'
+    ) {
+      const dur = this.demonEndingCutscene.phase === 'gods_descending' ? 1.8 : 1.25;
+      drawFiveGodsDescentEffects(
+        ctx,
+        snapRelX(this.demonEndingCutscene.targetX),
+        snapRelY(this.demonEndingCutscene.targetY),
+        this.demonEndingCutscene.phase,
+        this.demonEndingCutscene.phaseTimer / dur,
+        this.worldAnimTime
+      );
+    }
+    if (this.demonGodContractState.fiveGodsDuelState === 'active') {
+      drawDarkSmokeAura(
+        ctx,
+        this.darkSmokePool,
+        snapRelX(this.player.x),
+        snapRelY(this.player.y),
+        this.worldAnimTime
+      );
+      drawFiveGodsDuelUnits(
+        ctx,
+        this.fiveGodsDuelUnits,
+        snapRelX,
+        snapRelY,
+        this.worldAnimTime
+      );
+    }
+    if (this.doomFires.length > 0) {
+      drawAftermathFires(ctx, this.doomFires, snapRelX, snapRelY, this.worldAnimTime);
+    }
+    if (this.contractLaserBeams.length > 0) {
+      drawContractLaserBeams(ctx, this.contractLaserBeams, snapRelX, snapRelY);
+    }
+    for (let bi = 0; bi < this.playerMagicBolts.length; bi++) {
+      const b = this.playerMagicBolts[bi];
+      ctx.save();
+      ctx.fillStyle = b.fromContract ? '#ef4444' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(snapRelX(b.x), snapRelY(b.y), b.fromContract ? 4.5 : 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(snapRelX(b.x), snapRelY(b.y), 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     for (let si = 0; si < this.glowingSprites.length; si++) {
       const sp = this.glowingSprites[si];
@@ -12717,6 +13522,42 @@ export class ElariaEngine {
         const sz = i % 3 === 0 ? 3 : 2;
         ctx.fillRect(sx, sy, sz, sz);
       }
+    }
+    if (this.demonEndingState.worldDestroyed) {
+      drawWorldDestroyedOverlay(ctx, w, h, this.worldAnimTime);
+    }
+    if (
+      this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_ended'
+    ) {
+      const dp =
+        this.demonGodContractState.fiveGodsDuelState === 'doom_ended'
+          ? 1
+          : Math.min(1, this.doomCutsceneTimer / 4.5);
+      drawDoomApocalypseOverlay(ctx, w, h, dp, this.worldAnimTime);
+    }
+    if (this.demonEndingCutscene.flashAlpha > 0.005) {
+      drawWhiteFlashOverlay(ctx, w, h, this.demonEndingCutscene.flashAlpha);
+    }
+    if (this.demonRealmState.phase === 'consumed_by_smoke') {
+      drawDemonConsumeCutscene(
+        ctx,
+        w,
+        h,
+        w * 0.5,
+        h * 0.52,
+        Math.min(1, this.demonRealmState.consumeTimer / 3.2),
+        this.worldAnimTime
+      );
+    }
+    if (this.ogreVillageState.cauldronCutscene.active) {
+      drawCauldronCookingCutscene(
+        ctx,
+        w,
+        h,
+        Math.min(1, this.ogreVillageState.cauldronCutscene.timer / 3.6),
+        this.worldAnimTime
+      );
     }
   }
 
@@ -15935,6 +16776,30 @@ export class ElariaEngine {
     }
   ): number {
     if (rawDmg <= 0) return 0;
+    // Temporary immortality during 5 Gods Duel (drains Demon Energy instead of killing player!)
+    if (
+      this.demonGodContractState.demonDuelImmortal &&
+      this.demonGodContractState.fiveGodsDuelState === 'active'
+    ) {
+      const energyLoss = Math.max(4, Math.round(rawDmg * 0.45));
+      this.demonDuelEnergy = Math.max(0, this.demonDuelEnergy - energyLoss);
+      if (!opts?.silent) {
+        this.spawnFloatingText(this.player.x, this.player.y - 40, `ABADI (-${energyLoss} EN)`, '#c084fc');
+        this.spawnParticles(this.player.x, this.player.y - 12, '#18181b', 5, 42);
+      }
+      if (this.demonDuelEnergy <= 0) {
+        this.finishFiveGodsDuelDefeat();
+      }
+      return 0;
+    }
+    // Temporary immortality ONLY while fighting Dewa Iblis Manusia with 5 Gods blessing
+    if (this.demonGodContractState.temporaryImmortal && this.demonGodContractState.bossActive) {
+      if (!opts?.silent) {
+        this.spawnFloatingText(this.player.x, this.player.y - 38, 'ABADI (5 DEWA)!', '#fde047');
+        this.spawnParticles(this.player.x, this.player.y - 12, '#fef08a', 6, 52);
+      }
+      return 0;
+    }
     this.lastDamageSource = opts?.source ?? 'unknown';
     this.lastDamageLabel = opts?.label ?? '';
     this.civilization.lastDamageSource = this.lastDamageSource;
@@ -17149,12 +18014,12 @@ export class ElariaEngine {
       this.slaveBodyguardTarget = attacker;
       this.slaveBodyguardTargetTimer = 16;
     }
-    if (!this.isPlayerKing() || this.royalGuardUnits.length === 0) return;
+    if (this.royalGuardUnits.length === 0) return;
     this.royalGuardTarget = attacker;
     this.royalGuardTargetTimer = 16;
     if (this.royalGuardAlertCooldown <= 0) {
       this.royalGuardAlertCooldown = 4.5;
-      this.showToast('Pengawal Kerajaan segera mengejar penyerang Raja!');
+      this.showToast('Pengawal Kerajaan segera mengejar penyerangmu!');
     }
   }
 
@@ -17308,12 +18173,34 @@ export class ElariaEngine {
 
   private updateRoyalGuards(dt: number): void {
     const rr = this.civilization.royalRule;
-    if (!rr || !rr.isKing) {
-      this.royalGuardUnits = [];
+    const isKing = Boolean(rr?.isKing);
+    // Filter out expired medal-summoned guards (1 in-game day duration) and non-medal guards if no longer King
+    let despawnedAny = false;
+    for (let i = this.royalGuardUnits.length - 1; i >= 0; i--) {
+      const rg = this.royalGuardUnits[i];
+      const expired = rg.fromMedal && this.day >= (rg.expiresDay ?? this.day + 1);
+      const unauthorized = !rg.fromMedal && !isKing;
+      if (expired || unauthorized) {
+        this.spawnParticles(rg.x, rg.y - 10, '#fde047', 10, 48);
+        this.royalGuardUnits.splice(i, 1);
+        despawnedAny = true;
+      }
+    }
+    if (despawnedAny) {
+      if (rr) rr.royalGuardsActive = this.royalGuardUnits.length;
+      this.syncRoyalGuardsRegistry();
+      if (this.royalGuardUnits.length === 0) {
+        this.royalGuardTarget = null;
+        this.royalGuardTargetTimer = 0;
+        this.showToast('Masa tugas Pengawal Kerajaan (1 hari) telah selesai.');
+      }
+      this.hudSlowCacheDirty = true;
+    }
+    if (this.royalGuardUnits.length === 0) {
       this.royalGuardTarget = null;
       return;
     }
-    const order = rr.royalGuardOrder;
+    const order = rr?.royalGuardOrder ?? 'escort';
     const LEASH_RANGE = 420;
     const DETECT_RANGE = order === 'attack' ? 320 : 210;
 
@@ -18173,6 +19060,7 @@ export class ElariaEngine {
   }
 
   private updateFiveGodsCondemnation(dt: number): void {
+    if (this.demonEndingState.endingActive) return;
     const fg = this.civilization.fiveGods;
     if (!fg || !fg.condemnationActive) return;
 
@@ -18346,6 +19234,10 @@ export class ElariaEngine {
               v.ageDays = (v.ageDays ?? 0) + 4;
             }
           }
+        }
+        // 5) Null-safe 7-day Empire succession sync during batch skip
+        if (this.day % 7 === 0 && this.ecosystem?.empire) {
+          advanceEmpireDay(this.ecosystem.empire, this.day, this.village.reputation ?? 0);
         }
       }
 
@@ -19565,6 +20457,52 @@ export class ElariaEngine {
       tileY: Math.floor(this.player.y / TILE_SIZE),
       worldWidth: this.world.width,
       worldHeight: this.world.height,
+      hasDemension: this.hasDemension,
+      mountainTeleportUnlocked: this.mountainTeleportUnlocked,
+      mountainTeleportCooldown: Math.max(0, Math.ceil(this.mountainTeleportCooldown)),
+      demonGodContractState: { ...this.demonGodContractState },
+      isContractedWithDemonGod: this.isContractedWithDemonGod(),
+      hasDemonGodContract: this.isContractedWithDemonGod(),
+      contractCancelledCount: this.demonGodContractState.contractCancelledCount ?? 0,
+      demonAbductionState: this.demonGodContractState.demonAbductionState ?? 'idle',
+      contractKillCount: this.demonGodContractState.contractKillCount ?? 0,
+      fiveGodsDuelState: this.demonGodContractState.fiveGodsDuelState ?? 'idle',
+      demonDuelImmortal: Boolean(this.demonGodContractState.demonDuelImmortal),
+      demonDuelEnergy: Math.round(this.demonDuelEnergy),
+      demonDuelMaxEnergy: this.demonDuelMaxEnergy,
+      fiveGodsDuelAliveCount: this.fiveGodsDuelUnits.filter((u) => u.alive).length,
+      fiveGodsDuelTotalHp: this.fiveGodsDuelUnits.reduce((acc, u) => acc + (u.alive ? Math.max(0, Math.round(u.hp)) : 0), 0),
+      fiveGodsDuelMaxHp: this.fiveGodsDuelUnits.reduce((acc, u) => acc + u.maxHp, 0) || 1000,
+      globalFearActive: Boolean(this.demonGodContractState.globalFearActive),
+      fiveGodsDefeatedDay: this.demonGodContractState.fiveGodsDefeatedDay ?? null,
+      worldOutcastCurse: Boolean(this.demonGodContractState.worldOutcastCurse),
+      doomCountdownDays:
+        this.demonGodContractState.fiveGodsDuelState === 'won' &&
+        typeof this.demonGodContractState.fiveGodsDefeatedDay === 'number'
+          ? Math.max(0, this.demonGodContractState.fiveGodsDefeatedDay + 5 - this.day)
+          : null,
+      royalGuardsActiveCount: this.royalGuardUnits.length,
+      restoreEnergyBlockCount: this.restoreEnergyBlocks.length,
+      hasRelicDevil: this.hasRelicDevil,
+      ghostDemonActive: Boolean(this.ghostDemon && this.ghostDemon.active),
+      ghostDemonNearby: Boolean(
+        this.ghostDemon &&
+          this.ghostDemon.active &&
+          Math.hypot(this.ghostDemon.x - this.player.x, this.ghostDemon.y - this.player.y) <= 115
+      ),
+      ghostDemonHp: this.ghostDemon ? Math.round(this.ghostDemon.hp) : 0,
+      ghostDemonMaxHp: this.ghostDemon ? this.ghostDemon.maxHp : 0,
+      demonEndingState: { ...this.demonEndingState },
+      demonRealmState: { ...this.demonRealmState },
+      ogreVillageState: {
+        ...this.ogreVillageState,
+        conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
+        cauldronCutscene: { ...this.ogreVillageState.cauldronCutscene },
+      },
+      isOgreKing: Boolean(this.ogreVillageState.playerIsKing),
+      ogreCoalition: Boolean(this.ogreVillageState.coalitionActive),
+      conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
+      nearOgreVillage: Math.hypot(this.player.x - this.ogreVillageState.x, this.player.y - this.ogreVillageState.y) <= this.ogreVillageState.radius,
       showPerfOverlay: this.showPerfOverlay,
       perf: this.showPerfOverlay
         ? (() => {
@@ -19608,5 +20546,2725 @@ export class ElariaEngine {
           })()
         : undefined,
     });
+  }
+
+  // ============================================================
+  // New World Mechanics: Royal Guards Sync, 7-Day Coalitions,
+  // White Mythic Creature (0.01%) & Demension, Mountain Sage (0.001%)
+  // & Free Teleport, and Demon God Boss (Contract vs 5 Gods Battle)
+  // ============================================================
+
+  public isContractedWithDemonGod(): boolean {
+    return this.demonGodContractState.status === 'contracted' || Boolean(this.demonGodContractState.hasDemonGodContract);
+  }
+
+  private syncRoyalGuardsRegistry(): void {
+    this.civilization.royalGuards = this.royalGuardUnits
+      .filter((rg) => !rg.fromMedal || this.day < (rg.expiresDay ?? this.day + 1))
+      .slice(0, 6)
+      .map((rg, idx) => ({
+        id: rg.id ?? `rg_${idx}_${this.day}`,
+        x: Math.round(rg.x),
+        y: Math.round(rg.y),
+        expiresDay: rg.expiresDay ?? this.day + 1,
+        dir: rg.dir,
+        fromMedal: Boolean(rg.fromMedal),
+      }));
+  }
+
+  public joinImperialCoalition(candidateId: string): void {
+    const emp = this.ensureEmpire();
+    const cycle = normalizeEmperorCycle(emp.emperorCycle, this.day);
+    emp.emperorCycle = cycle;
+    const cand = cycle.candidates.find((c) => c.id === candidateId);
+    if (!cand) return;
+    emp.politics.coalitionId = cand.id;
+    cand.support = Math.min(100, cand.support + 12);
+    emp.politics.nobleSupport = Math.min(100, emp.politics.nobleSupport + 8);
+    emp.empireRelation = Math.max(-100, Math.min(100, emp.empireRelation + (cand.personality === 'baik' ? 8 : cand.personality === 'jahat' ? -6 : 4)));
+    cycle.coupRisk = Math.max(0, Math.min(100, cycle.coupRisk + Math.round(cand.coupRiskMod * 0.5)));
+    sound.playClick();
+    this.showToast(`Bergabung dengan Koalisi ${cand.name} (${PERSONALITY_LABELS[cand.personality]}).`);
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public triggerEmpireProtestCoup(): void {
+    const emp = this.ensureEmpire();
+    const cycle = normalizeEmperorCycle(emp.emperorCycle, this.day);
+    emp.emperorCycle = cycle;
+    if (cycle.personality !== 'jahat' && cycle.coupRisk < 50) {
+      this.showToast('Rakyat masih cukup tenang untuk melakukan kudeta saat ini.');
+      return;
+    }
+    const oldKing = emp.politics.monarchName;
+    const supported = cycle.candidates.find((c) => c.id === emp.politics.coalitionId && c.personality !== 'jahat');
+    emp.politics.monarchName = supported ? supported.name : `Pangeran Alderic ${this.day}`;
+    emp.politics.monarchAge = 29;
+    emp.politics.monarchHealth = 96;
+    cycle.personality = supported ? supported.personality : 'baik';
+    cycle.materialPriceMult = cycle.personality === 'baik' ? 0.88 : 1.0;
+    cycle.coupRisk = 12;
+    cycle.coupEventActive = true;
+    cycle.coupEventTitle = `Kudeta Rakyat menggulingkan ${oldKing}!`;
+    emp.corruptionScore = Math.max(10, emp.corruptionScore - 22);
+    emp.justiceScore = Math.min(100, emp.justiceScore + 18);
+    emp.taxRate = 12;
+    emp.politics.successionHistory.unshift(`Hari ${this.day}: Protes & bentrok rakyat menggulingkan ${oldKing}!`);
+    if (emp.politics.successionHistory.length > 12) emp.politics.successionHistory.length = 12;
+
+    this.coupAnimTimer = this.coupAnimDuration;
+    this.shakeTimer = Math.max(this.shakeTimer, 0.9);
+    this.shakeStrength = Math.max(this.shakeStrength, 6);
+    sound.playThunder();
+    this.spawnParticles(this.player.x, this.player.y - 16, '#ef4444', 24, 96);
+    this.showBanner('raid', `KUDETA: ${oldKing} DIGULINGKAN!`, `${emp.politics.monarchName} naik takhta — harga bahan baku kembali normal!`);
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private summonDemensionShadowDemons(): void {
+    const MAX_DEMONS = 4;
+    for (let i = 0; i < MAX_DEMONS; i++) {
+      if (this.shadowDemons.length >= MAX_DEMONS) this.shadowDemons.shift();
+      const ang = (i / MAX_DEMONS) * Math.PI * 2;
+      const safe = this.findSafeTeleportSpot(this.player.x + Math.cos(ang) * 46, this.player.y + Math.sin(ang) * 46);
+      this.shadowDemons.push({
+        id: this.nextShadowDemonId++,
+        x: safe.x,
+        y: safe.y,
+        life: 35,
+        atkCd: 0.4,
+      });
+    }
+    const emp = this.ensureEmpire();
+    const targetLoc = emp.locations.find((l) => l.id !== emp.capitalId) ?? emp.locations[0];
+    if (targetLoc) {
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'empire_edict',
+        title: `Demension: Iblis Bayangan Menghancurkan ${targetLoc.name}!`,
+        detail: 'Pasukan Iblis Bayangan dari relik Demension memporak-porandakan pos invasi musuh.',
+        source: 'Demension',
+        tx: targetLoc.mapTx,
+        ty: targetLoc.mapTy,
+      });
+      this.showBanner('boss', 'IBLIS BAYANGAN BANGKIT!', `Relik Demension menghantam ${targetLoc.name} & memburu musuh sekitarmu!`);
+    } else {
+      this.showToast('4 Iblis Bayangan bangkit memburu ancaman selama 35 detik!');
+    }
+  }
+
+  private interactWithWhiteMythicCreature(): void {
+    if (this.whiteMythicCreature.interacted) return;
+    this.whiteMythicCreature.interacted = true;
+    this.hasDemension = true;
+    this.civilization.hasDemension = true;
+    const added = this.addItem('demension', 1, true);
+    if (!added) this.spawnDrop('demension', 1, this.player.x, this.player.y);
+    sound.playAchievement();
+    this.spawnParticles(this.whiteMythicCreature.x, this.whiteMythicCreature.y - 16, '#f0f9ff', 28, 90);
+    this.showBanner('rare', 'MAKHLUK MITOS PUTIH!', 'Kamu menerima relik langka "Demension" (pemanggil Iblis Bayangan)!');
+    this.whiteMythicCreature.active = false;
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private interactWithMountainSage(): void {
+    if (this.mountainSage.interacted) return;
+    this.mountainSage.interacted = true;
+    this.mountainTeleportUnlocked = true;
+    this.civilization.mountainTeleportUnlocked = true;
+    sound.playAchievement();
+    this.spawnParticles(this.mountainSage.x, this.mountainSage.y - 18, '#7dd3fc', 30, 96);
+    this.showBanner('rare', 'KAKEK GERBANG IBLIS!', 'Ilmu Teleportasi Bebas ke seluruh Elaria telah terbuka permanen!');
+    this.mountainSage.active = false;
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public teleportToWorldTile(tx: number, ty: number): boolean {
+    if (!this.mountainTeleportUnlocked) {
+      this.showToast('Temui Kakek Penjaga Gerbang Iblis di gunung untuk membuka Teleportasi Bebas.');
+      return false;
+    }
+    if (this.mountainTeleportCooldown > 0) {
+      this.showToast(`Cooldown Teleportasi: ${Math.ceil(this.mountainTeleportCooldown)} dtk.`);
+      return false;
+    }
+    const clampedTx = Math.max(4, Math.min(this.world.width - 5, Math.round(tx)));
+    const clampedTy = Math.max(4, Math.min(this.world.height - 5, Math.round(ty)));
+    const safe = this.findSafeTeleportSpot((clampedTx + 0.5) * TILE_SIZE, (clampedTy + 0.5) * TILE_SIZE);
+    this.spawnParticles(this.player.x, this.player.y - 10, '#38bdf8', 18, 80);
+    this.activeInteriorId = null;
+    this.outdoorPos = null;
+    this.player.x = safe.x;
+    this.player.y = safe.y;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    this.mountainTeleportCooldown = 2.5;
+    this.spawnParticles(safe.x, safe.y - 10, '#7dd3fc', 22, 85);
+    sound.playAchievement();
+    this.showToast(`Berhasil teleport ke (${Math.floor(safe.x / TILE_SIZE)}, ${Math.floor(safe.y / TILE_SIZE)})!`);
+    this.emitHud();
+    return true;
+  }
+
+  public summonDemonGodBoss(): void {
+    const dg = this.demonGodContractState;
+    if (dg.status === 'contracted' || dg.hasDemonGodContract) {
+      this.showToast('Kamu sudah terikat Kontrak dengan Dewa Iblis Manusia.');
+      return;
+    }
+    if (dg.status === 'defeated') {
+      this.showToast('Dewa Iblis Manusia telah kamu kalahkan! Gelarmu setara 5 Dewa Cahaya.');
+      return;
+    }
+    if (this.activeInteriorId) {
+      this.showToast('Keluar ke dunia terbuka untuk memanggil Dewa Iblis Manusia!');
+      return;
+    }
+    // Spawn directly into awaiting_choice: invulnerable, zero attacks, AI locked!
+    const ang = Math.random() * Math.PI * 2;
+    dg.bossActive = true;
+    dg.status = 'encountered';
+    dg.state = 'awaiting_choice';
+    dg.isInvulnerable = true;
+    dg.aggroTimer = 0;
+    this.demonGodAtkCd = 2.6;
+    dg.bossX = Math.max(8 * TILE_SIZE, Math.min((this.world.width - 8) * TILE_SIZE, this.player.x + Math.cos(ang) * 110));
+    dg.bossY = Math.max(8 * TILE_SIZE, Math.min((this.world.height - 8) * TILE_SIZE, this.player.y + Math.sin(ang) * 90));
+    dg.bossHp = dg.bossMaxHp;
+    dg.fiveGodsBlessingActive = false;
+    dg.temporaryImmortal = false;
+    dg.choiceOpen = true;
+    this.civilization.demonGodContractState = { ...dg };
+    sound.playThunder();
+    this.shakeTimer = Math.max(this.shakeTimer, 0.7);
+    this.shakeStrength = Math.max(this.shakeStrength, 5);
+    this.spawnParticles(dg.bossX, dg.bossY - 24, '#ef4444', 28, 110);
+    this.showBanner('boss', 'DEWA IBLIS MANUSIA MUNCUL!', 'Tentukan pilihan: Jalin Kontrak atau Lawan!');
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public chooseDemonGodPath(path: 'contract' | 'fight'): void {
+    const dg = this.demonGodContractState;
+    dg.choiceOpen = false;
+    if (path === 'contract') {
+      dg.status = 'contracted';
+      dg.state = 'contracted';
+      dg.hasDemonGodContract = true;
+      dg.isInvulnerable = false;
+      dg.aggroTimer = 0;
+      this.demonGodAtkCd = 2.6;
+      dg.contractedDay = this.day;
+      dg.bossActive = false;
+      dg.fiveGodsBlessingActive = false;
+      dg.temporaryImmortal = false;
+      // Grant massive wealth, maxed magic & unlock shooting ANY mob including Villagers!
+      this.player.coins += 50000;
+      this.player.maxMana = Math.max(this.player.maxMana, 250);
+      this.player.mana = this.player.maxMana;
+      this.magic.level = Math.max(this.magic.level + 3, 5);
+      this.magic.unlockedGhosts = ['soldier', 'archer', 'knight', 'mage'];
+      this.civilization.demonGodContractState = { ...dg };
+      sound.playAchievement();
+      this.spawnParticles(this.player.x, this.player.y - 16, '#ef4444', 32, 100);
+      this.showBanner('boss', 'KONTRAK DEWA IBLIS AKTIF!', '+50.000g, Magic Maksimal & Tembakan Bebas (termasuk Villager) terbuka!');
+    } else {
+      dg.status = 'encountered';
+      dg.state = 'combat';
+      dg.isInvulnerable = false;
+      dg.bossActive = true;
+      dg.fiveGodsBlessingActive = true;
+      dg.temporaryImmortal = true;
+      // Reset aggroTimer & attackCooldown cleanly so boss NEVER strikes on frame 1 of combat
+      dg.aggroTimer = 1.6;
+      this.demonGodAtkCd = 2.6;
+      this.player.hp = this.player.maxHp;
+      this.player.mana = this.player.maxMana;
+      this.civilization.demonGodContractState = { ...dg };
+      sound.playThunder();
+      this.spawnParticles(this.player.x, this.player.y - 14, '#fde047', 30, 95);
+      this.showBanner('boss', 'BERKAH 5 DEWA & KEABADIAN AKTIF!', 'Kamu abadi sementara! Kalahkan Dewa Iblis Manusia sekarang!');
+    }
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private damageDemonGodBoss(dmg: number): void {
+    const dg = this.demonGodContractState;
+    if (!dg.bossActive || dg.state !== 'combat' || dg.isInvulnerable || dg.choiceOpen) return;
+    dg.bossHp = Math.max(0, dg.bossHp - dmg);
+    this.spawnFloatingText(dg.bossX, dg.bossY - 62, `-${dmg}`, dg.fiveGodsBlessingActive ? '#fde047' : '#fca5a5');
+    this.spawnParticles(dg.bossX, dg.bossY - 24, dg.fiveGodsBlessingActive ? '#fef08a' : '#ef4444', 12, 72);
+    sound.playBreak();
+    if (dg.bossHp <= 0) {
+      dg.bossActive = false;
+      dg.status = 'defeated';
+      dg.state = 'defeated';
+      dg.isInvulnerable = false;
+      dg.aggroTimer = 0;
+      dg.defeatedDay = this.day;
+      // IMMEDIATELY revoke temporary blessing & immortality once boss falls!
+      dg.fiveGodsBlessingActive = false;
+      dg.temporaryImmortal = false;
+      dg.demonAbductionState = 'idle';
+      dg.lightGodTitleGranted = true;
+      this.civilization.heroTitle = 'Setara 5 Dewa Cahaya';
+      this.civilization.contributionScore = (this.civilization.contributionScore ?? 0) + 250;
+      this.addItem('royal_medal', 2, false);
+      this.journal.bossesDefeated += 1;
+      this.journal.totalSlain += 1;
+      this.civilization.demonGodContractState = { ...dg };
+      sound.playAchievement();
+      this.spawnParticles(dg.bossX, dg.bossY - 24, '#fef08a', 40, 120);
+      if (this.demonRealmState.active) {
+        this.demonRealmState.phase = 'win_portal';
+        this.demonRealmState.portalReady = true;
+        this.showBanner('boss', 'DEWA IBLIS MUSNAH!', 'Portal Keluar bersinar telah terbuka! Tekan tombol kembali untuk pulang.');
+      } else {
+        this.showBanner('boss', 'DEWA IBLIS MANUSIA MUSNAH!', 'Berkah & keabadian dicabut. Gelar baru: Setara 5 Dewa Cahaya (+2 Medali)!',);
+      }
+      this.hudSlowCacheDirty = true;
+      void this.saveGame();
+      this.emitHud();
+    }
+  }
+
+  private isDemonAbductionActive(): boolean {
+    return this.demonAbductionCutscene.phase !== 'idle';
+  }
+
+  private resetDemonAbductionCutscene(): void {
+    this.demonAbductionCutscene = {
+      phase: 'idle',
+      phaseTimer: 0,
+      portalX: 0,
+      portalY: 0,
+      startX: 0,
+      startY: 0,
+      destX: 0,
+      destY: 0,
+    };
+  }
+
+  private revokeContractPowerBuffs(): void {
+    const dg = this.demonGodContractState;
+    dg.status = 'encountered';
+    dg.hasDemonGodContract = false;
+    dg.fiveGodsBlessingActive = false;
+    dg.temporaryImmortal = false;
+    dg.choiceOpen = false;
+    // Clear active projectiles, shadow summons, and stale target locks
+    this.playerMagicBolts = [];
+    this.shadowDemons = [];
+    this.royalGuardTarget = null;
+    this.royalGuardTargetTimer = 0;
+    this.slaveBodyguardTarget = null;
+    this.slaveBodyguardTargetTimer = 0;
+    // Strip contract-granted magic boost safely without wiping player's normal progress
+    if (this.player.maxMana > 120) this.player.maxMana = 120;
+    this.player.mana = Math.min(this.player.mana, this.player.maxMana);
+    if (this.magic.level > 2) this.magic.level = Math.max(2, this.magic.level - 2);
+  }
+
+  public cancelDemonGodContract(): boolean {
+    if (!this.isContractedWithDemonGod()) return false;
+    if (this.demonEndingState.endingActive || this.isDemonAbductionActive()) return false;
+    const dg = this.demonGodContractState;
+    dg.contractCancelledCount = (dg.contractCancelledCount ?? 0) + 1;
+
+    // 1) Immediately revoke all contract power buffs, flags & dynamic HUD buttons
+    this.revokeContractPowerBuffs();
+
+    // 2) Exit interior safely so the abduction portal / arena sequence runs cleanly outdoors
+    if (this.activeInteriorId) {
+      this.activeInteriorId = null;
+    }
+    const startX = this.player.x;
+    const startY = this.player.y;
+    const portalX = Math.max(8 * TILE_SIZE, Math.min((this.world.width - 8) * TILE_SIZE, startX + 74));
+    const portalY = Math.max(8 * TILE_SIZE, Math.min((this.world.height - 8) * TILE_SIZE, startY - 12));
+    const rawDestX = Math.max(10 * TILE_SIZE, Math.min((this.world.width - 10) * TILE_SIZE, startX + 160));
+    const rawDestY = Math.max(10 * TILE_SIZE, Math.min((this.world.height - 10) * TILE_SIZE, startY + 80));
+    const dest = this.findSafeTeleportSpot(rawDestX, rawDestY);
+
+    dg.bossActive = true;
+    dg.state = 'idle';
+    dg.isInvulnerable = true;
+    dg.aggroTimer = 0;
+    dg.bossHp = dg.bossMaxHp;
+    dg.bossX = portalX;
+    dg.bossY = portalY - 10;
+    dg.demonAbductionState = 'summoning';
+    this.civilization.demonGodContractState = { ...dg };
+
+    this.demonAbductionCutscene = {
+      phase: 'summoning',
+      phaseTimer: 0,
+      portalX,
+      portalY,
+      startX,
+      startY,
+      destX: dest.x,
+      destY: dest.y,
+    };
+
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.shakeTimer = 1.4;
+    this.shakeStrength = 6;
+    sound.playThunder();
+    this.spawnParticles(portalX, portalY - 14, '#ef4444', 28, 110);
+    this.spawnParticles(portalX, portalY - 14, '#18181b', 20, 80);
+    this.showBanner(
+      'boss',
+      'KONTRAK DIBATALKAN!',
+      'Kekuatan dicabut! Dewa Iblis Manusia membuka portal untuk menarikmu...'
+    );
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  private completeDemonAbductionSequence(): void {
+    const dg = this.demonGodContractState;
+    const returnX = this.demonAbductionCutscene.startX || this.player.x;
+    const returnY = this.demonAbductionCutscene.startY || this.player.y;
+    // Dedicated separate dark-crimson Dunia Iblis coordinates
+    const arenaX = Math.max(12 * TILE_SIZE, (this.world.width - 14) * TILE_SIZE);
+    const arenaY = Math.max(12 * TILE_SIZE, (this.world.height - 14) * TILE_SIZE);
+
+    this.demonRealmState = {
+      active: true,
+      phase: 'in_realm',
+      returnX,
+      returnY,
+      arenaX,
+      arenaY,
+      portalReady: false,
+      consumeTimer: 0,
+    };
+
+    this.activeInteriorId = null;
+    this.player.x = arenaX;
+    this.player.y = arenaY + 46;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.hp = Math.max(this.player.hp, Math.round(this.player.maxHp * 0.6));
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+
+    dg.bossActive = true;
+    dg.state = 'combat';
+    dg.isInvulnerable = false;
+    dg.choiceOpen = false;
+    dg.bossHp = dg.bossMaxHp;
+    dg.bossX = arenaX;
+    dg.bossY = arenaY - 56;
+    dg.aggroTimer = 2.0;
+    dg.demonAbductionState = 'post_cancel_recovery';
+    this.demonGodAtkCd = 2.4;
+    this.civilization.demonGodContractState = { ...dg };
+    this.resetDemonAbductionCutscene();
+
+    sound.playThunder();
+    this.spawnParticles(arenaX, arenaY, '#ef4444', 28, 105);
+    this.showBanner(
+      'boss',
+      'SELAMAT DATANG DI DUNIA IBLIS!',
+      'Kalahkan Dewa Iblis Manusia untuk membuka portal kembali ke dunia asal!'
+    );
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public skipDemonAbductionCutscene(): void {
+    if (!this.isDemonAbductionActive()) return;
+    this.completeDemonAbductionSequence();
+  }
+
+  private updateDemonAbductionCutscene(dt: number): void {
+    const ac = this.demonAbductionCutscene;
+    if (ac.phase === 'idle') return;
+    const clampedDt = Math.min(0.1, Math.max(0, dt));
+    ac.phaseTimer += clampedDt;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    const dg = this.demonGodContractState;
+
+    if (ac.phase === 'summoning') {
+      const p = Math.min(1, ac.phaseTimer / 1.4);
+      dg.bossX = ac.portalX;
+      dg.bossY = ac.portalY - 48 + p * 36;
+      this.shakeTimer = Math.max(this.shakeTimer, 0.25);
+      this.shakeStrength = Math.max(this.shakeStrength, 4.5 + p * 3.0);
+      if (Math.random() < clampedDt * 12) {
+        this.spawnParticles(ac.portalX + (Math.random() - 0.5) * 26, ac.portalY - 12, '#ef4444', 2, 42);
+      }
+      if (ac.phaseTimer >= 1.4) {
+        ac.phase = 'abducting';
+        ac.phaseTimer = 0;
+        ac.startX = this.player.x;
+        ac.startY = this.player.y;
+        dg.demonAbductionState = 'abducting';
+        this.civilization.demonGodContractState = { ...dg };
+        sound.playBreak();
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (ac.phase === 'abducting') {
+      const p = Math.min(1, ac.phaseTimer / 1.3);
+      const ease = p * p * (3 - 2 * p);
+      this.player.x = ac.startX + (ac.portalX - ac.startX) * ease;
+      this.player.y = ac.startY + (ac.portalY - ac.startY) * ease;
+      this.syncPlayerPrevPos();
+      this.shakeTimer = Math.max(this.shakeTimer, 0.28);
+      this.shakeStrength = Math.max(this.shakeStrength, 8.8);
+      if (Math.random() < clampedDt * 16) {
+        this.spawnParticles(this.player.x, this.player.y - 10, '#18181b', 2, 48);
+      }
+      if (ac.phaseTimer >= 1.3) {
+        ac.phase = 'arena_arrival';
+        ac.phaseTimer = 0;
+        ac.portalX = ac.destX;
+        ac.portalY = ac.destY;
+        this.player.x = ac.destX;
+        this.player.y = ac.destY;
+        this.syncPlayerPrevPos();
+        this.centerCameraImmediate();
+        dg.bossX = ac.destX + 92;
+        dg.bossY = ac.destY - 14;
+        dg.demonAbductionState = 'arena_arrival';
+        this.civilization.demonGodContractState = { ...dg };
+        sound.playThunder();
+        this.spawnParticles(ac.destX, ac.destY - 14, '#ef4444', 28, 105);
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (ac.phase === 'arena_arrival') {
+      this.shakeTimer = Math.max(this.shakeTimer, 0.2);
+      this.shakeStrength = Math.max(this.shakeStrength, 4.0);
+      if (ac.phaseTimer >= 1.2) {
+        this.completeDemonAbductionSequence();
+      }
+    }
+  }
+
+  public shootMagicBolt(allowAllMobsTarget = false): boolean {
+    if (this.mode !== 'PLAYING' || this.activeInteriorId) return false;
+    if (
+      this.demonEndingState.endingActive ||
+      this.isDemonAbductionActive() ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' ||
+      this.demonGodContractState.fiveGodsDuelState === 'doom_ended'
+    ) {
+      return false;
+    }
+    const contracted = this.isContractedWithDemonGod();
+    // Strict lock: NEVER allow targeting/shooting non-hostile mobs or Villagers before contract is signed!
+    if (allowAllMobsTarget && !contracted) {
+      this.showToast('Terkunci! Kamu dilarang menembak mob/Villager sebelum membuat Kontrak Dewa Iblis Manusia.');
+      return false;
+    }
+    const cost = contracted ? 4 : 8;
+    if (this.player.mana < cost) {
+      this.showToast('Mana tidak cukup untuk menembakkan bola sihir.');
+      return false;
+    }
+    this.player.mana = Math.max(0, this.player.mana - cost);
+
+    // INSTANT-KILL CONTRACT LASER BEAM when contracted & firing contract shot
+    if (contracted && allowAllMobsTarget) {
+      return this.fireInstantContractLaser();
+    }
+
+    const { dx, dy } = this.dirOffset();
+    let vx = dx * 290;
+    let vy = dy * 290;
+    if (vx === 0 && vy === 0) vy = 290;
+
+    // Aim assist across hostile targets (or duel Gods during 5 Gods Duel!)
+    let bestX: number | null = null;
+    let bestY: number | null = null;
+    let bestD = 260;
+    const consider = (tx: number, ty: number) => {
+      const d = Math.hypot(tx - this.player.x, ty - this.player.y);
+      if (d < bestD && d > 1) {
+        bestD = d;
+        bestX = tx;
+        bestY = ty;
+      }
+    };
+
+    if (this.demonGodContractState.fiveGodsDuelState === 'active') {
+      for (let i = 0; i < this.fiveGodsDuelUnits.length; i++) {
+        const g = this.fiveGodsDuelUnits[i];
+        if (g.alive) consider(g.x, g.y);
+      }
+    }
+    if (
+      this.demonGodContractState.bossActive &&
+      this.demonGodContractState.state === 'combat' &&
+      !this.demonGodContractState.isInvulnerable &&
+      !this.demonGodContractState.choiceOpen
+    ) {
+      consider(this.demonGodContractState.bossX, this.demonGodContractState.bossY - 12);
+    }
+    if (this.ghostDemon && this.ghostDemon.active) {
+      consider(this.ghostDemon.x, this.ghostDemon.y - 10);
+    }
+    if (this.civilization.divineEntity?.manifested) {
+      consider(this.civilization.divineEntity.bossX, this.civilization.divineEntity.bossY - 24);
+    }
+    for (let i = 0; i < this.ecosystem.dragons.length; i++) {
+      const dr = this.ecosystem.dragons[i];
+      if (dr.state !== 'dead') consider((dr.tx + 0.5) * TILE_SIZE, (dr.ty + 0.5) * TILE_SIZE);
+    }
+    for (let i = 0; i < this.monsters.length; i++) {
+      consider(this.monsters[i].x, this.monsters[i].y);
+    }
+    if (this.stalker && this.stalker.active) {
+      consider(this.stalker.x, this.stalker.y);
+    }
+    for (let i = 0; i < this.activeGoblins.length; i++) {
+      consider(this.activeGoblins[i].x, this.activeGoblins[i].y);
+    }
+    for (let i = 0; i < this.activeElves.length; i++) {
+      if (this.activeElves[i].isRaider) consider(this.activeElves[i].x, this.activeElves[i].y);
+    }
+
+    if (bestX !== null && bestY !== null) {
+      const ddx = bestX - this.player.x;
+      const ddy = bestY - this.player.y;
+      const len = Math.max(1, Math.hypot(ddx, ddy));
+      vx = (ddx / len) * 320;
+      vy = (ddy / len) * 320;
+    }
+    const baseDmg = this.demonGodContractState.fiveGodsBlessingActive ? 120 : contracted ? 58 : 24;
+    if (this.playerMagicBolts.length < 18) {
+      this.playerMagicBolts.push({
+        x: this.player.x,
+        y: this.player.y - 10,
+        vx,
+        vy,
+        life: 1.55,
+        dmg: baseDmg,
+        fromContract: contracted,
+        allowAllMobs: false,
+      });
+    }
+    sound.playSwing();
+    this.emitHud();
+    return true;
+  }
+
+  private resetContractDuelState(): void {
+    this.contractLaserBeams = [];
+    this.fiveGodsDuelUnits = [];
+    this.demonDuelEnergy = this.demonDuelMaxEnergy;
+    this.doomCutsceneTimer = 0;
+    this.doomFires = [];
+    this.worldNpcMoodAccum = 0;
+    this.outcastAtkCooldowns.clear();
+    for (let i = 0; i < this.darkSmokePool.length; i++) {
+      this.darkSmokePool[i].active = false;
+    }
+  }
+
+  private spawnContractLaserBeam(x2: number, y2: number, color = '#ef4444'): void {
+    if (this.contractLaserBeams.length >= 12) this.contractLaserBeams.shift();
+    this.contractLaserBeams.push({
+      x1: this.player.x,
+      y1: this.player.y - 12,
+      x2,
+      y2,
+      life: 0.28,
+      maxLife: 0.28,
+      color,
+    });
+  }
+
+  private syncContractStateToSave(): void {
+    const dg = this.demonGodContractState;
+    this.civilization.demonGodContractState = { ...dg };
+    this.civilization.contractKillCount = dg.contractKillCount ?? 0;
+    this.civilization.fiveGodsDuelState = dg.fiveGodsDuelState ?? 'idle';
+    this.civilization.globalFearActive = Boolean(dg.globalFearActive);
+    this.civilization.fiveGodsDefeatedDay = dg.fiveGodsDefeatedDay ?? null;
+    this.civilization.worldOutcastCurse = Boolean(dg.worldOutcastCurse);
+  }
+
+  private spawnFiveGodsDuelUnits(): void {
+    const meta: { name: string; color: string }[] = [
+      { name: 'Solaris', color: '#fde047' },
+      { name: 'Tempest', color: '#38bdf8' },
+      { name: 'Aether', color: '#c084fc' },
+      { name: 'Terra', color: '#4ade80' },
+      { name: 'Aurelia', color: '#fb7185' },
+    ];
+    this.fiveGodsDuelUnits = meta.map((m, i) => {
+      const ang = (i / 5) * Math.PI * 2;
+      return {
+        id: i + 1,
+        name: m.name,
+        color: m.color,
+        x: this.player.x + Math.cos(ang) * 110,
+        y: this.player.y + Math.sin(ang) * 86 - 14,
+        angle: ang,
+        hp: 200,
+        maxHp: 200,
+        alive: true,
+        atkCd: 1.5 + i * 0.45,
+      };
+    });
+  }
+
+  private triggerFiveGodsDuel(): void {
+    const dg = this.demonGodContractState;
+    if (dg.fiveGodsDuelState && dg.fiveGodsDuelState !== 'idle') return;
+    dg.fiveGodsDuelState = 'active';
+    dg.demonDuelImmortal = true;
+    this.demonDuelEnergy = this.demonDuelMaxEnergy;
+    this.spawnFiveGodsDuelUnits();
+    this.syncContractStateToSave();
+    sound.playThunder();
+    this.shakeTimer = 1.6;
+    this.shakeStrength = 8;
+    this.spawnParticles(this.player.x, this.player.y - 14, '#18181b', 24, 95);
+    this.spawnParticles(this.player.x, this.player.y - 14, '#fde047', 24, 110);
+    this.showBanner(
+      'boss',
+      '5 DEWA CAHAYA TURUN MENGADILI!',
+      '20 korban kontrak tercapai! Berkah Asap Gelap & Abadi Sementara aktif!'
+    );
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private registerContractNpcKill(): void {
+    const dg = this.demonGodContractState;
+    dg.contractKillCount = (dg.contractKillCount ?? 0) + 1;
+    this.syncContractStateToSave();
+    if (dg.contractKillCount >= 20 && (!dg.fiveGodsDuelState || dg.fiveGodsDuelState === 'idle')) {
+      this.triggerFiveGodsDuel();
+    }
+  }
+
+  private damageFiveGodDuelUnit(unit: FiveGodDuelUnit, dmg: number): void {
+    if (!unit.alive) return;
+    unit.hp = Math.max(0, unit.hp - dmg);
+    this.spawnFloatingText(unit.x, unit.y - 26, `-${dmg}`, '#f87171');
+    this.spawnParticles(unit.x, unit.y - 8, unit.color, 10, 80);
+    sound.playBreak();
+    if (unit.hp <= 0) {
+      unit.alive = false;
+      this.spawnParticles(unit.x, unit.y - 8, '#fef08a', 26, 120);
+      this.spawnFloatingText(unit.x, unit.y - 34, `${unit.name} GUGUR!`, '#fde047');
+    }
+    if (this.fiveGodsDuelUnits.every((g) => !g.alive)) {
+      this.finishFiveGodsDuelVictory();
+    }
+  }
+
+  private finishFiveGodsDuelVictory(): void {
+    const dg = this.demonGodContractState;
+    dg.fiveGodsDuelState = 'won';
+    dg.demonDuelImmortal = false;
+    dg.globalFearActive = true;
+    dg.fiveGodsDefeatedDay = this.day;
+    this.fiveGodsDuelUnits = [];
+    for (let i = 0; i < this.darkSmokePool.length; i++) this.darkSmokePool[i].active = false;
+    this.syncContractStateToSave();
+    sound.playAchievement();
+    this.spawnParticles(this.player.x, this.player.y - 16, '#ef4444', 36, 120);
+    this.showBanner(
+      'boss',
+      '5 DEWA CAHAYA KALAH!',
+      'Aura ketakutan global aktif! Kiamat dunia akan dimulai tepat 5 hari lagi...'
+    );
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private finishFiveGodsDuelDefeat(): void {
+    const dg = this.demonGodContractState;
+    if (dg.fiveGodsDuelState === 'lost') return;
+    dg.fiveGodsDuelState = 'lost';
+    dg.demonDuelImmortal = false;
+    dg.worldOutcastCurse = true;
+    this.fiveGodsDuelUnits = [];
+    this.demonDuelEnergy = this.demonDuelMaxEnergy;
+    for (let i = 0; i < this.darkSmokePool.length; i++) this.darkSmokePool[i].active = false;
+    // Override normal death routing: respawn/recover safely & unleash global NPC hostility!
+    this.player.hp = Math.max(this.player.hp, Math.round(this.player.maxHp * 0.65));
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.clearDivineRealmFlags();
+    this.syncContractStateToSave();
+    sound.playThunder();
+    this.spawnParticles(this.player.x, this.player.y - 12, '#dc2626', 28, 95);
+    this.showBanner(
+      'boss',
+      'KALAH DARI 5 DEWA!',
+      '5 Dewa menghilang. Kutukan Terbuang aktif — seluruh NPC berbalik memusuhimu!'
+    );
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private populateDoomFires(cx: number, cy: number): void {
+    const MAX_DOOM_FIRES = 16;
+    const fires: { x: number; y: number; scale: number; phase: number }[] = [];
+    for (let i = 0; i < MAX_DOOM_FIRES; i++) {
+      const ang = i * 2.39996;
+      const dist = 36 + (i % 5) * 34;
+      fires.push({
+        x: cx + Math.cos(ang) * dist,
+        y: cy + Math.sin(ang) * dist * 0.78,
+        scale: 0.85 + (i % 4) * 0.16,
+        phase: i * 0.95,
+      });
+    }
+    this.doomFires = fires;
+  }
+
+  private checkFiveGodsDoomDay(): void {
+    const dg = this.demonGodContractState;
+    if (
+      dg.fiveGodsDuelState === 'won' &&
+      typeof dg.fiveGodsDefeatedDay === 'number' &&
+      this.day >= dg.fiveGodsDefeatedDay + 5
+    ) {
+      this.startWorldDoomCutscene();
+    }
+  }
+
+  private startWorldDoomCutscene(): void {
+    const dg = this.demonGodContractState;
+    if (dg.fiveGodsDuelState === 'doom_cutscene' || dg.fiveGodsDuelState === 'doom_ended') return;
+    dg.fiveGodsDuelState = 'doom_cutscene';
+    this.doomCutsceneTimer = 0;
+    this.populateDoomFires(this.player.x, this.player.y);
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.shakeTimer = 4.5;
+    this.shakeStrength = 10;
+    sound.playThunder();
+    this.syncContractStateToSave();
+    this.showBanner('boss', 'KIAMAT ELARIA DIMULAI!', '5 hari telah berlalu sejak jatuhnya 5 Dewa Cahaya...');
+    this.emitHud();
+  }
+
+  public skipWorldDoomCutscene(): void {
+    const dg = this.demonGodContractState;
+    if (dg.fiveGodsDuelState !== 'doom_cutscene') return;
+    dg.fiveGodsDuelState = 'doom_ended';
+    this.doomCutsceneTimer = 4.5;
+    this.syncContractStateToSave();
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private fireInstantContractLaser(): boolean {
+    const RANGE = 340;
+    type LaserHit = {
+      dist: number;
+      x: number;
+      y: number;
+      execute: () => void;
+    };
+    let best: LaserHit | null = null;
+    const consider = (tx: number, ty: number, execute: () => void) => {
+      const d = Math.hypot(tx - this.player.x, ty - this.player.y);
+      if (d <= RANGE && (!best || d < best.dist)) {
+        best = { dist: d, x: tx, y: ty, execute };
+      }
+    };
+
+    // 1) 5 Gods Duel units (damageable by contract laser!)
+    if (this.demonGodContractState.fiveGodsDuelState === 'active') {
+      for (let i = 0; i < this.fiveGodsDuelUnits.length; i++) {
+        const g = this.fiveGodsDuelUnits[i];
+        if (!g.alive) continue;
+        consider(g.x, g.y, () => this.damageFiveGodDuelUnit(g, 115));
+      }
+    }
+
+    const bypassMerchantProtection = true;
+
+    // 2a) Elder Rowan / Starter Merchant (bypassMerchantProtection = true)
+    if (bypassMerchantProtection && !this.elderDead && !this.demonRealmState.active) {
+      consider(this.npc.x, this.npc.y - 10, () => {
+        if (this.elderDead) return;
+        this.elderDead = true;
+        this.npcDialogue = null;
+        this.pendingTrade = null;
+        this.spawnParticles(this.npc.x, this.npc.y - 10, '#ef4444', 24, 92);
+        this.spawnFloatingText(this.npc.x, this.npc.y - 32, 'PEDAGANG MUSNAH!', '#ef4444');
+        this.hudSlowCacheDirty = true;
+        this.registerContractNpcKill();
+      });
+    }
+
+    // 2b) ALL World Population NPCs (Merchant/Pedagang, Leader, Guard, Warrior, Slaver, Assassin, Scout, Citizen)
+    const worldNpcs = this.ecosystem.livingWorld?.worldPopulation?.npcs;
+    if (bypassMerchantProtection && worldNpcs && !this.demonRealmState.active) {
+      for (let i = 0; i < worldNpcs.length; i++) {
+        const wn = worldNpcs[i];
+        if (!wn.alive) continue;
+        consider(wn.x, wn.y - 10, () => {
+          if (!wn.alive) return;
+          wn.alive = false;
+          wn.hp = 0;
+          if (this.activeWorldNpcId === wn.id) {
+            this.activeWorldNpcId = null;
+            this.pendingTrade = null;
+          }
+          const lbl = wn.role === 'merchant' ? 'PEDAGANG MUSNAH!' : 'LASER INSTAN!';
+          this.spawnParticles(wn.x, wn.y - 10, '#ef4444', 18, 86);
+          this.spawnFloatingText(wn.x, wn.y - 30, lbl, '#ef4444');
+          this.hudSlowCacheDirty = true;
+          this.registerContractNpcKill();
+        });
+      }
+    }
+
+    // 2c) Ogre Village Units (including Raja Ogre)
+    if (!this.demonRealmState.active) {
+      for (let i = 0; i < this.ogreUnits.length; i++) {
+        const og = this.ogreUnits[i];
+        if (!og.alive) continue;
+        consider(og.x, og.y - 14, () => {
+          this.damageOgreUnit(og, 99999);
+        });
+      }
+    }
+
+    // 2) ALL NPCs: Villager, Penjaga, Bangsawan, Pahlawan, Budak (INSTANT KILL!)
+    for (let i = 0; i < this.village.villagers.length; i++) {
+      const v = this.village.villagers[i];
+      consider(v.x, v.y - 10, () => {
+        const idx = this.village.villagers.indexOf(v);
+        if (idx === -1) return;
+        const label = v.enslavedByPlayer
+          ? 'BUDAK MUSNAH!'
+          : v.profession === 'guard'
+            ? 'PENJAGA MUSNAH!'
+            : 'LASER INSTAN!';
+        this.spawnParticles(v.x, v.y - 10, '#ef4444', 18, 85);
+        this.spawnFloatingText(v.x, v.y - 30, label, '#ef4444');
+        this.recordNpcDeath(v, 'Musnah seketika oleh Laser Kontrak Dewa Iblis');
+        this.abductedVillagerIds.delete(v.id);
+        this.royalGreetingNpcCooldowns.delete(v.id);
+        if (this.activeVillagerId === v.id) {
+          this.activeVillagerId = null;
+          this.pendingTrade = null;
+          this.npcDialogue = null;
+        }
+        if (this.activeWorldNpcId === v.id) this.activeWorldNpcId = null;
+        this.village.villagers.splice(idx, 1);
+        this.village.reputation = Math.max(-100, this.village.reputation - 15);
+        this.hudSlowCacheDirty = true;
+        this.registerContractNpcKill();
+      });
+    }
+
+    // 3) Royal Guards (Penjaga Kerajaan — instant kill)
+    for (let i = 0; i < this.royalGuardUnits.length; i++) {
+      const rg = this.royalGuardUnits[i];
+      consider(rg.x, rg.y - 10, () => {
+        const idx = this.royalGuardUnits.indexOf(rg);
+        if (idx === -1) return;
+        this.spawnParticles(rg.x, rg.y - 10, '#ef4444', 16, 85);
+        this.spawnFloatingText(rg.x, rg.y - 30, 'PENJAGA MUSNAH!', '#ef4444');
+        this.royalGuardUnits.splice(idx, 1);
+        this.royalGuardTarget = null;
+        this.royalGuardTargetTimer = 0;
+        this.hudSlowCacheDirty = true;
+        this.registerContractNpcKill();
+      });
+    }
+
+    // 4) Monsters, Stalker, Goblins, Elves, Animals, Ghosts, Shadow Demons, Dragons, Bosses
+    for (let i = 0; i < this.monsters.length; i++) {
+      const m = this.monsters[i];
+      consider(m.x, m.y - 10, () => {
+        const idx = this.monsters.indexOf(m);
+        if (idx === -1) return;
+        this.spawnParticles(m.x, m.y - 10, '#ef4444', 14, 80);
+        this.spawnFloatingText(m.x, m.y - 28, 'INSTANT KILL!', '#f87171');
+        this.monsters.splice(idx, 1);
+        this.journal.totalSlain += 1;
+      });
+    }
+    if (this.stalker && this.stalker.active) {
+      consider(this.stalker.x, this.stalker.y - 10, () => {
+        if (!this.stalker) return;
+        this.spawnParticles(this.stalker.x, this.stalker.y - 10, '#ef4444', 18, 85);
+        this.spawnFloatingText(this.stalker.x, this.stalker.y - 30, 'INSTANT KILL!', '#f87171');
+        this.stalker.active = false;
+        this.stalker = null;
+        this.journal.totalSlain += 1;
+      });
+    }
+    for (let i = 0; i < this.activeGoblins.length; i++) {
+      const g = this.activeGoblins[i];
+      consider(g.x, g.y - 10, () => {
+        const idx = this.activeGoblins.indexOf(g);
+        if (idx === -1) return;
+        this.spawnParticles(g.x, g.y - 10, '#ef4444', 14, 75);
+        this.spawnFloatingText(g.x, g.y - 28, 'INSTANT KILL!', '#f87171');
+        this.activeGoblins.splice(idx, 1);
+        this.journal.totalSlain += 1;
+      });
+    }
+    for (let i = 0; i < this.activeElves.length; i++) {
+      const e = this.activeElves[i];
+      consider(e.x, e.y - 10, () => {
+        const idx = this.activeElves.indexOf(e);
+        if (idx === -1) return;
+        this.spawnParticles(e.x, e.y - 10, '#ef4444', 14, 75);
+        this.spawnFloatingText(e.x, e.y - 28, 'ELF MUSNAH!', '#f87171');
+        this.activeElves.splice(idx, 1);
+        this.journal.totalSlain += 1;
+        this.registerContractNpcKill();
+      });
+    }
+    for (let i = 0; i < this.animals.length; i++) {
+      const an = this.animals[i];
+      consider(an.x, an.y - 8, () => {
+        const idx = this.animals.indexOf(an);
+        if (idx === -1) return;
+        this.spawnParticles(an.x, an.y - 8, '#ef4444', 10, 65);
+        this.animals.splice(idx, 1);
+      });
+    }
+    for (let i = 0; i < this.activeGhosts.length; i++) {
+      const gh = this.activeGhosts[i];
+      consider(gh.x, gh.y - 10, () => {
+        const idx = this.activeGhosts.indexOf(gh);
+        if (idx === -1) return;
+        this.spawnParticles(gh.x, gh.y - 10, '#c084fc', 14, 75);
+        this.activeGhosts.splice(idx, 1);
+      });
+    }
+    for (let i = 0; i < this.shadowDemons.length; i++) {
+      const sd = this.shadowDemons[i];
+      consider(sd.x, sd.y - 10, () => {
+        const idx = this.shadowDemons.indexOf(sd);
+        if (idx === -1) return;
+        this.spawnParticles(sd.x, sd.y - 10, '#a855f7', 12, 70);
+        this.shadowDemons.splice(idx, 1);
+      });
+    }
+    for (let i = 0; i < this.ecosystem.dragons.length; i++) {
+      const dr = this.ecosystem.dragons[i];
+      if (dr.state === 'dead') continue;
+      const dx = (dr.tx + 0.5) * TILE_SIZE;
+      const dy = (dr.ty + 0.5) * TILE_SIZE;
+      consider(dx, dy, () => {
+        dr.hp = 0;
+        dr.state = 'dead';
+        dr.respawnDay = this.day + 14;
+        if (this.ecosystem.activeDragonDisasterId === dr.id) this.ecosystem.activeDragonDisasterId = null;
+        this.spawnDrop('dragon_scale', 3, dx, dy);
+        this.spawnDrop('dragon_bone', 2, dx, dy);
+        this.spawnDrop('royal_medal', 1, dx, dy);
+        this.spawnParticles(dx, dy, '#ef4444', 28, 110);
+        this.spawnFloatingText(dx, dy - 38, 'NAGA MUSNAH!', '#f87171');
+      });
+    }
+    if (this.civilization.divineEntity?.manifested) {
+      const de = this.civilization.divineEntity;
+      consider(de.bossX, de.bossY - 24, () => {
+        de.bossHp = Math.max(0, de.bossHp - 420);
+        this.spawnFloatingText(de.bossX, de.bossY - 82, '-420 (LASER)', '#ef4444');
+        if (de.bossHp <= 0) this.handleDivineDefeated();
+      });
+    }
+    if (this.ghostDemon && this.ghostDemon.active) {
+      consider(this.ghostDemon.x, this.ghostDemon.y - 14, () => {
+        if (!this.ghostDemon) return;
+        this.spawnParticles(this.ghostDemon.x, this.ghostDemon.y - 14, '#ef4444', 28, 110);
+        this.ghostDemon.active = false;
+        this.ghostDemon = null;
+        this.ghostDemonId = null;
+        this.civilization.ghostDemonId = null;
+        this.showBanner('boss', 'GHOST IBLIS MUSNAH!', 'Dilenyapkan seketika oleh Laser Kontrak!');
+      });
+    }
+    if (this.whiteMythicCreature.active) {
+      consider(this.whiteMythicCreature.x, this.whiteMythicCreature.y - 10, () => {
+        this.spawnParticles(this.whiteMythicCreature.x, this.whiteMythicCreature.y - 12, '#ffffff', 16, 75);
+        this.whiteMythicCreature.active = false;
+      });
+    }
+    if (this.luminousStag.active) {
+      consider(this.luminousStag.x, this.luminousStag.y - 10, () => {
+        this.spawnParticles(this.luminousStag.x, this.luminousStag.y - 12, '#7dd3fc', 16, 75);
+        this.luminousStag.active = false;
+      });
+    }
+    if (this.mountainSage.active) {
+      consider(this.mountainSage.x, this.mountainSage.y - 10, () => {
+        this.spawnParticles(this.mountainSage.x, this.mountainSage.y - 12, '#fca5a5', 16, 75);
+        this.mountainSage.active = false;
+      });
+    }
+
+    if (best !== null) {
+      const hitTarget = best as LaserHit;
+      this.spawnContractLaserBeam(hitTarget.x, hitTarget.y, '#dc2626');
+      hitTarget.execute();
+    } else {
+      const { dx, dy } = this.dirOffset();
+      const nx = dx === 0 && dy === 0 ? 0 : dx;
+      const ny = dx === 0 && dy === 0 ? 1 : dy;
+      this.spawnContractLaserBeam(this.player.x + nx * 240, this.player.y - 12 + ny * 240, '#b91c1c');
+    }
+    sound.playBreak();
+    this.shakeTimer = Math.max(this.shakeTimer, 0.14);
+    this.shakeStrength = Math.max(this.shakeStrength, 3.5);
+    this.emitHud();
+    return true;
+  }
+
+  private updateFiveGodsDuelAndMoods(dt: number): void {
+    // 1) Fade contract laser beams
+    for (let i = this.contractLaserBeams.length - 1; i >= 0; i--) {
+      const b = this.contractLaserBeams[i];
+      b.life -= dt;
+      if (b.life <= 0) this.contractLaserBeams.splice(i, 1);
+    }
+
+    const dg = this.demonGodContractState;
+
+    // 2) Doom cutscene (+5 days after beating 5 Gods)
+    if (dg.fiveGodsDuelState === 'doom_cutscene') {
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.doomCutsceneTimer += Math.min(0.1, dt);
+      this.shakeTimer = Math.max(this.shakeTimer, 0.25);
+      this.shakeStrength = Math.max(this.shakeStrength, 7 + Math.min(5, this.doomCutsceneTimer));
+      if (this.doomFires.length > 0 && Math.random() < dt * 7) {
+        const f = this.doomFires[Math.floor(Math.random() * this.doomFires.length)];
+        this.spawnParticles(f.x, f.y - 8, '#fb923c', 1, 32);
+      }
+      if (this.doomCutsceneTimer >= 4.5) {
+        dg.fiveGodsDuelState = 'doom_ended';
+        this.syncContractStateToSave();
+        void this.saveGame();
+        this.emitHud();
+      }
+      return;
+    }
+
+    // 3) Active 5 Gods Duel (pooled dark smoke aura + orbiting Gods attacking Demon Energy)
+    if (dg.fiveGodsDuelState === 'active') {
+      this.darkSmokeSpawnAccum += dt;
+      if (this.darkSmokeSpawnAccum >= 0.06) {
+        this.darkSmokeSpawnAccum = 0;
+        for (let i = 0; i < this.darkSmokePool.length; i++) {
+          const p = this.darkSmokePool[i];
+          if (!p.active) {
+            const ang = Math.random() * Math.PI * 2;
+            p.active = true;
+            p.ox = Math.cos(ang) * (8 + Math.random() * 14);
+            p.oy = -8 + Math.sin(ang) * 10;
+            p.vx = (Math.random() - 0.5) * 18;
+            p.vy = -18 - Math.random() * 16;
+            p.r = 4 + Math.random() * 5;
+            p.maxLife = 0.75 + Math.random() * 0.4;
+            p.life = p.maxLife;
+            break;
+          }
+        }
+      }
+      for (let i = 0; i < this.darkSmokePool.length; i++) {
+        const p = this.darkSmokePool[i];
+        if (!p.active) continue;
+        p.life -= dt;
+        p.ox += p.vx * dt;
+        p.oy += p.vy * dt;
+        p.r += dt * 3;
+        if (p.life <= 0) p.active = false;
+      }
+
+      for (let i = 0; i < this.fiveGodsDuelUnits.length; i++) {
+        const g = this.fiveGodsDuelUnits[i];
+        if (!g.alive) continue;
+        g.angle += dt * 0.62;
+        g.x = this.player.x + Math.cos(g.angle) * 108;
+        g.y = this.player.y + Math.sin(g.angle) * 82 - 14;
+        g.atkCd -= dt;
+        if (g.atkCd <= 0) {
+          g.atkCd = 2.6 + Math.random() * 0.9;
+          this.fiveGodLightningBolts.push({
+            x: this.player.x,
+            y: this.player.y,
+            life: 0.28,
+            maxLife: 0.28,
+            color: g.color,
+          });
+          sound.playThunder();
+          this.applyDamageToPlayer(14, {
+            label: g.name,
+            color: g.color,
+            source: 'unknown',
+            bypassShield: true,
+          });
+        }
+      }
+    }
+
+    // 4) Throttled Global Fear AI (won) & World Outcast Curse AI (lost) — capped per tick for mobile smoothness
+    if ((dg.globalFearActive || dg.worldOutcastCurse) && !this.activeInteriorId) {
+      this.worldNpcMoodAccum += dt;
+      if (this.worldNpcMoodAccum >= 0.14) {
+        const stepDt = this.worldNpcMoodAccum;
+        this.worldNpcMoodAccum = 0;
+        const px = this.player.x;
+        const py = this.player.y;
+        const BUDGET = 14;
+        let count = 0;
+
+        if (dg.globalFearActive) {
+          // Close any open merchant/trade interaction while global fear is active
+          if (this.pendingTrade) this.pendingTrade = null;
+          if (this.activeVillagerId) {
+            this.activeVillagerId = null;
+            this.npcDialogue = null;
+          }
+          if (this.activeWorldNpcId) this.activeWorldNpcId = null;
+          // Elder Rowan flees in terror
+          if (!this.elderDead) {
+            const edx = this.npc.x - px;
+            const edy = this.npc.y - py;
+            const ed = Math.hypot(edx, edy);
+            if (ed > 1 && ed <= 260) {
+              this.npc.x += (edx / ed) * 86 * stepDt;
+              this.npc.y += (edy / ed) * 86 * stepDt;
+              this.npc.targetX = this.npc.x;
+              this.npc.targetY = this.npc.y;
+              this.npc.dir = Math.abs(edx) > Math.abs(edy) ? (edx < 0 ? 'left' : 'right') : edy < 0 ? 'up' : 'down';
+            }
+          }
+          // World Population NPCs (including Merchants / Pedagang!) flee
+          const worldNpcs = this.ecosystem.livingWorld?.worldPopulation?.npcs;
+          if (worldNpcs) {
+            for (let i = 0; i < worldNpcs.length && count < BUDGET; i++) {
+              const wn = worldNpcs[i];
+              if (!wn.alive) continue;
+              const dx = wn.x - px;
+              const dy = wn.y - py;
+              const d = Math.hypot(dx, dy);
+              if (d > 1 && d <= 260) {
+                wn.x += (dx / d) * 88 * stepDt;
+                wn.y += (dy / d) * 88 * stepDt;
+                wn.facingLeft = dx < 0;
+                count++;
+              }
+            }
+          }
+          // Ogres flee too when player holds global fear
+          for (let i = 0; i < this.ogreUnits.length && count < BUDGET + 2; i++) {
+            const og = this.ogreUnits[i];
+            if (!og.alive) continue;
+            const dx = og.x - px;
+            const dy = og.y - py;
+            const d = Math.hypot(dx, dy);
+            if (d > 1 && d <= 240) {
+              og.x += (dx / d) * 68 * stepDt;
+              og.y += (dy / d) * 68 * stepDt;
+              og.facing = dx < 0 ? -1 : 1;
+              count++;
+            }
+          }
+          for (let i = 0; i < this.village.villagers.length && count < BUDGET + 4; i++) {
+            const v = this.village.villagers[i];
+            const dx = v.x - px;
+            const dy = v.y - py;
+            const d = Math.hypot(dx, dy);
+            if (d > 1 && d <= 260) {
+              v.x += (dx / d) * 86 * stepDt;
+              v.y += (dy / d) * 86 * stepDt;
+              v.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+              count++;
+            }
+          }
+          for (let i = 0; i < this.animals.length && count < BUDGET + 6; i++) {
+            const an = this.animals[i];
+            const dx = an.x - px;
+            const dy = an.y - py;
+            const d = Math.hypot(dx, dy);
+            if (d > 1 && d <= 240) {
+              an.x += (dx / d) * 78 * stepDt;
+              an.y += (dy / d) * 78 * stepDt;
+              an.fleeTimer = 0.8;
+              count++;
+            }
+          }
+          for (let i = 0; i < this.monsters.length && count < BUDGET + 10; i++) {
+            const m = this.monsters[i];
+            const dx = m.x - px;
+            const dy = m.y - py;
+            const d = Math.hypot(dx, dy);
+            if (d > 1 && d <= 220) {
+              m.x += (dx / d) * 70 * stepDt;
+              m.y += (dy / d) * 70 * stepDt;
+              count++;
+            }
+          }
+        } else if (dg.worldOutcastCurse) {
+          for (let i = 0; i < this.village.villagers.length && count < BUDGET; i++) {
+            const v = this.village.villagers[i];
+            const dx = px - v.x;
+            const dy = py - v.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 0 && d <= 240) {
+              v.angryTimer = Math.max(v.angryTimer ?? 0, 2);
+              if (d > 26) {
+                v.x += (dx / d) * (v.profession === 'guard' ? 92 : 70) * stepDt;
+                v.y += (dy / d) * (v.profession === 'guard' ? 92 : 70) * stepDt;
+                v.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+              } else {
+                const cd = (this.outcastAtkCooldowns.get(v.id) ?? 0) - stepDt;
+                if (cd <= 0) {
+                  this.outcastAtkCooldowns.set(v.id, 1.35);
+                  const dmg = v.profession === 'guard' ? 16 : 9;
+                  this.applyDamageToPlayer(dmg, {
+                    label: v.name,
+                    color: '#ef4444',
+                    source: 'unknown',
+                  });
+                  if (this.player.hp <= 0) this.handleFaint('unknown');
+                } else {
+                  this.outcastAtkCooldowns.set(v.id, cd);
+                }
+              }
+              count++;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private updateNewWorldMechanics(dt: number): void {
+    this.updateFiveGodsDuelAndMoods(dt);
+    // Dunia Iblis consumed-by-smoke cutscene timer
+    if (this.demonRealmState.phase === 'consumed_by_smoke') {
+      this.demonRealmState.consumeTimer += Math.min(0.1, dt);
+      if (this.demonRealmState.consumeTimer >= 3.2) {
+        this.demonRealmState.phase = 'demon_ending';
+        void this.saveGame();
+        this.emitHud();
+      }
+      return;
+    }
+    // Ogre Cauldron cooking cutscene timer
+    if (this.ogreVillageState.cauldronCutscene.active && !this.ogreVillageState.cauldronCutscene.ended) {
+      this.ogreVillageState.cauldronCutscene.timer += Math.min(0.1, dt);
+      if (this.ogreVillageState.cauldronCutscene.timer >= 3.6) {
+        this.ogreVillageState.cauldronCutscene.ended = true;
+        void this.saveGame();
+        this.emitHud();
+      }
+      return;
+    }
+    if (this.demonRealmState.phase === 'demon_ending' || this.ogreVillageState.cauldronCutscene.ended) {
+      return;
+    }
+    this.updateOgreVillageAi(dt);
+    if (this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' || this.demonGodContractState.fiveGodsDuelState === 'doom_ended') {
+      return;
+    }
+    if (this.isDemonAbductionActive()) {
+      this.updateDemonAbductionCutscene(dt);
+      return;
+    }
+    // 1) Rare encounter roll (White Mythic Creature 0.01% anywhere wild, Mountain Sage 0.001% in mountain)
+    this.rareEncounterAccum += dt;
+    if (this.rareEncounterAccum >= 1.5) {
+      this.rareEncounterAccum = 0;
+      const pTx = Math.floor(this.player.x / TILE_SIZE);
+      const pTy = Math.floor(this.player.y / TILE_SIZE);
+      const curBiome = biomeAt(this.world, pTx, pTy);
+      if (!this.whiteMythicCreature.active && !this.hasDemension && !this.isInSafeZone(this.player.x, this.player.y)) {
+        // Exact 0.01% spawn probability
+        if (Math.random() < 0.0001) {
+          const safe = this.findSafeTeleportSpot(this.player.x + (Math.random() - 0.5) * 160, this.player.y + (Math.random() - 0.5) * 160);
+          this.whiteMythicCreature = { active: true, x: safe.x, y: safe.y, life: 0, maxLife: 45, alpha: 1, animTime: 0, interacted: false };
+          this.showToast('Cahaya putih murni! Makhluk Mitos Putih (0,01%) muncul di dekatmu!');
+        }
+      }
+      if (!this.mountainSage.active && !this.mountainTeleportUnlocked && curBiome === 'mountain') {
+        // Exact 0.001% mountain spawn probability
+        if (Math.random() < 0.00001) {
+          const safe = this.findSafeTeleportSpot(this.player.x + 68, this.player.y - 36);
+          this.mountainSage = { active: true, x: safe.x, y: safe.y, life: 0, maxLife: 55, animTime: 0, interacted: false };
+          this.showToast('Sosok misterius menjaga Gerbang Iblis di gunung! Dekati & tekan E.');
+        }
+      }
+    }
+
+    if (this.whiteMythicCreature.active) {
+      this.whiteMythicCreature.life += dt;
+      this.whiteMythicCreature.animTime += dt;
+      if (this.whiteMythicCreature.life >= this.whiteMythicCreature.maxLife) {
+        this.whiteMythicCreature.active = false;
+      }
+    }
+    if (this.mountainSage.active) {
+      this.mountainSage.life += dt;
+      this.mountainSage.animTime += dt;
+      if (this.mountainSage.life >= this.mountainSage.maxLife) {
+        this.mountainSage.active = false;
+      }
+    }
+
+    // 2) Shadow Demons summoned by Demension (bounded lifetime & target cleanup)
+    for (let i = this.shadowDemons.length - 1; i >= 0; i--) {
+      const sd = this.shadowDemons[i];
+      sd.life -= dt;
+      sd.atkCd = Math.max(0, sd.atkCd - dt);
+      if (sd.life <= 0) {
+        this.spawnParticles(sd.x, sd.y - 10, '#a855f7', 8, 45);
+        this.shadowDemons.splice(i, 1);
+        continue;
+      }
+      let targetX = this.player.x + Math.cos(this.worldAnimTime + sd.id) * 44;
+      let targetY = this.player.y + Math.sin(this.worldAnimTime + sd.id) * 34;
+      let hitEnemy: { kind: 'monster' | 'goblin' | 'elf'; idx: number; x: number; y: number } | null = null;
+      let bestD = 240;
+      for (let mi = 0; mi < this.monsters.length; mi++) {
+        const m = this.monsters[mi];
+        const d = Math.hypot(m.x - sd.x, m.y - sd.y);
+        if (d < bestD) { bestD = d; hitEnemy = { kind: 'monster', idx: mi, x: m.x, y: m.y }; }
+      }
+      if (!hitEnemy) {
+        for (let gi = 0; gi < this.activeGoblins.length; gi++) {
+          const g = this.activeGoblins[gi];
+          const d = Math.hypot(g.x - sd.x, g.y - sd.y);
+          if (d < bestD) { bestD = d; hitEnemy = { kind: 'goblin', idx: gi, x: g.x, y: g.y }; }
+        }
+      }
+      if (!hitEnemy) {
+        for (let ei = 0; ei < this.activeElves.length; ei++) {
+          const e = this.activeElves[ei];
+          if (!e.isRaider) continue;
+          const d = Math.hypot(e.x - sd.x, e.y - sd.y);
+          if (d < bestD) { bestD = d; hitEnemy = { kind: 'elf', idx: ei, x: e.x, y: e.y }; }
+        }
+      }
+      if (hitEnemy) {
+        targetX = hitEnemy.x;
+        targetY = hitEnemy.y;
+        if (bestD <= 34 && sd.atkCd <= 0) {
+          sd.atkCd = 0.72;
+          if (hitEnemy.kind === 'monster') {
+            const m = this.monsters[hitEnemy.idx];
+            if (m) {
+              m.hp -= 38;
+              this.spawnFloatingText(m.x, m.y - 24, '-38', '#d8b4fe');
+              if (m.hp <= 0) this.monsters.splice(hitEnemy.idx, 1);
+            }
+          } else if (hitEnemy.kind === 'goblin') {
+            const g = this.activeGoblins[hitEnemy.idx];
+            if (g) {
+              g.hp -= 38;
+              this.spawnFloatingText(g.x, g.y - 24, '-38', '#d8b4fe');
+              if (g.hp <= 0) this.activeGoblins.splice(hitEnemy.idx, 1);
+            }
+          } else {
+            const e = this.activeElves[hitEnemy.idx];
+            if (e) {
+              e.hp -= 38;
+              this.spawnFloatingText(e.x, e.y - 24, '-38', '#d8b4fe');
+              if (e.hp <= 0) this.activeElves.splice(hitEnemy.idx, 1);
+            }
+          }
+        }
+      }
+      const dx = targetX - sd.x;
+      const dy = targetY - sd.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 12) {
+        sd.x += (dx / dist) * 135 * dt;
+        sd.y += (dy / dist) * 135 * dt;
+      }
+    }
+
+    // 3) Dewa Iblis Manusia boss AI (STRICTLY paused while awaiting_choice / invulnerable / choiceOpen!)
+    const dg = this.demonGodContractState;
+    if (dg.bossActive && dg.state === 'combat' && !dg.choiceOpen && !dg.isInvulnerable) {
+      const ang = this.worldAnimTime * 0.85;
+      const desiredX = this.player.x + Math.cos(ang) * 98;
+      const desiredY = this.player.y + Math.sin(ang) * 76 - 10;
+      dg.bossX += (desiredX - dg.bossX) * Math.min(1, dt * 1.8);
+      dg.bossY += (desiredY - dg.bossY) * Math.min(1, dt * 1.8);
+      if ((dg.aggroTimer ?? 0) > 0) {
+        dg.aggroTimer = Math.max(0, (dg.aggroTimer ?? 0) - dt);
+      } else {
+        this.demonGodAtkCd -= dt;
+        if (this.demonGodAtkCd <= 0) {
+          this.demonGodAtkCd = 2.6;
+          this.spawnParticles(this.player.x, this.player.y - 10, '#ef4444', 12, 70);
+          this.applyDamageToPlayer(32, {
+            label: 'Dewa Iblis Manusia',
+            color: '#ef4444',
+            source: 'unknown',
+          });
+          if (this.player.hp <= 0) {
+            this.handleFaint('unknown');
+          }
+        }
+      }
+    }
+
+    // 4) Player Magic Bolts (strictly locks non-hostile/all-mob hits BEFORE contract is signed!)
+    const contracted = this.isContractedWithDemonGod();
+    for (let i = this.playerMagicBolts.length - 1; i >= 0; i--) {
+      const b = this.playerMagicBolts[i];
+      // Purge stale contract bolts immediately if contract was revoked mid-flight
+      if (b.fromContract && !contracted) {
+        this.playerMagicBolts.splice(i, 1);
+        continue;
+      }
+      b.life -= dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.life <= 0) {
+        this.playerMagicBolts.splice(i, 1);
+        continue;
+      }
+      let hit = false;
+      const canHitAll = Boolean(contracted && b.fromContract && b.allowAllMobs);
+      if (
+        dg.bossActive &&
+        dg.state === 'combat' &&
+        !dg.isInvulnerable &&
+        !dg.choiceOpen &&
+        Math.hypot(dg.bossX - b.x, dg.bossY - 24 - b.y) <= 44
+      ) {
+        hit = true;
+        this.damageDemonGodBoss(b.dmg);
+      }
+      if (!hit && this.ghostDemon && this.ghostDemon.active && Math.hypot(this.ghostDemon.x - b.x, this.ghostDemon.y - 14 - b.y) <= 34) {
+        hit = true;
+        this.ghostDemon.hp = Math.max(0, this.ghostDemon.hp - b.dmg);
+        this.ghostDemon.smokeTimer = 0.85;
+        this.spawnFloatingText(this.ghostDemon.x, this.ghostDemon.y - 36, `-${b.dmg}`, '#fca5a5');
+        if (this.ghostDemon.hp <= 0) {
+          this.spawnParticles(this.ghostDemon.x, this.ghostDemon.y - 16, '#ef4444', 24, 96);
+          this.ghostDemon.active = false;
+          this.ghostDemon = null;
+          this.ghostDemonId = null;
+          this.civilization.ghostDemonId = null;
+          this.showBanner('boss', 'GHOST IBLIS MUSNAH!', 'Entitas asap telah dilenyapkan dengan sihir!');
+        }
+      }
+      if (!hit && this.civilization.divineEntity?.manifested) {
+        const de = this.civilization.divineEntity;
+        if (Math.hypot(de.bossX - b.x, de.bossY - 28 - b.y) <= 46) {
+          hit = true;
+          de.bossHp = Math.max(0, de.bossHp - b.dmg);
+          this.spawnFloatingText(de.bossX, de.bossY - 82, `-${b.dmg}`, '#f87171');
+          if (de.bossHp <= 0) this.handleDivineDefeated();
+        }
+      }
+      if (!hit) {
+        for (let di = 0; di < this.ecosystem.dragons.length; di++) {
+          const dr = this.ecosystem.dragons[di];
+          if (dr.state === 'dead') continue;
+          const dWx = (dr.tx + 0.5) * TILE_SIZE;
+          const dWy = (dr.ty + 0.5) * TILE_SIZE;
+          if (Math.hypot(dWx - b.x, dWy - b.y) <= 34) {
+            hit = true;
+            dr.hp -= b.dmg;
+            this.spawnFloatingText(dWx, dWy - 38, `-${b.dmg}`, b.fromContract ? '#f87171' : '#7dd3fc');
+            if (dr.hp <= 0) {
+              dr.hp = 0;
+              dr.state = 'dead';
+              dr.respawnDay = this.day + 14;
+              if (this.ecosystem.activeDragonDisasterId === dr.id) this.ecosystem.activeDragonDisasterId = null;
+              this.spawnDrop('dragon_scale', 3, dWx, dWy);
+              this.spawnDrop('dragon_bone', 2, dWx, dWy);
+              this.spawnDrop('royal_medal', 1, dWx, dWy);
+            }
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
+          const m = this.monsters[mi];
+          if (Math.hypot(m.x - b.x, m.y - 10 - b.y) <= 22) {
+            hit = true;
+            m.hp -= b.dmg;
+            m.hurtTimer = 0.16;
+            this.spawnFloatingText(m.x, m.y - 26, `-${b.dmg}`, b.fromContract ? '#f87171' : '#7dd3fc');
+            if (m.hp <= 0) {
+              this.monsters.splice(mi, 1);
+              this.journal.totalSlain += 1;
+            }
+            break;
+          }
+        }
+      }
+      if (!hit && this.stalker && this.stalker.active && Math.hypot(this.stalker.x - b.x, this.stalker.y - 10 - b.y) <= 24) {
+        hit = true;
+        this.stalker.hp -= b.dmg;
+        this.stalker.hurtTimer = 0.18;
+        this.spawnFloatingText(this.stalker.x, this.stalker.y - 28, `-${b.dmg}`, b.fromContract ? '#f87171' : '#7dd3fc');
+        if (this.stalker.hp <= 0) {
+          this.stalker.active = false;
+          this.stalker = null;
+          this.journal.totalSlain += 1;
+        }
+      }
+      if (!hit) {
+        for (let gi = this.activeGoblins.length - 1; gi >= 0; gi--) {
+          const g = this.activeGoblins[gi];
+          if (Math.hypot(g.x - b.x, g.y - 10 - b.y) <= 22) {
+            hit = true;
+            g.hp -= b.dmg;
+            g.hurtTimer = 0.16;
+            this.spawnFloatingText(g.x, g.y - 26, `-${b.dmg}`, b.fromContract ? '#f87171' : '#7dd3fc');
+            if (g.hp <= 0) {
+              this.activeGoblins.splice(gi, 1);
+              this.journal.totalSlain += 1;
+            }
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (let ei = this.activeElves.length - 1; ei >= 0; ei--) {
+          const e = this.activeElves[ei];
+          if (!e.isRaider && !canHitAll) continue;
+          if (Math.hypot(e.x - b.x, e.y - 10 - b.y) <= 22) {
+            hit = true;
+            e.hp -= b.dmg;
+            e.hurtTimer = 0.16;
+            this.spawnFloatingText(e.x, e.y - 26, `-${b.dmg}`, b.fromContract ? '#f87171' : '#7dd3fc');
+            if (e.hp <= 0) {
+              this.activeElves.splice(ei, 1);
+              this.journal.totalSlain += 1;
+            }
+            break;
+          }
+        }
+      }
+      // Expanded ALL-MOB collisions ONLY active when hasDemonGodContract === true
+      if (!hit && canHitAll) {
+        // Villagers, Penjaga Desa, and Budak (enslavedByPlayer)
+        for (let vi = this.village.villagers.length - 1; vi >= 0; vi--) {
+          const v = this.village.villagers[vi];
+          if (Math.hypot(v.x - b.x, v.y - 10 - b.y) <= 22) {
+            hit = true;
+            this.spawnParticles(v.x, v.y - 10, '#ef4444', 10, 55);
+            const tag = v.enslavedByPlayer ? 'BUDAK' : v.profession === 'guard' ? 'PENJAGA' : 'KONTRAK';
+            this.spawnFloatingText(v.x, v.y - 28, `-${b.dmg} (${tag})`, '#ef4444');
+            this.recordNpcDeath(v, 'Ditembak dengan sihir Kontrak Dewa Iblis');
+            this.abductedVillagerIds.delete(v.id);
+            this.royalGreetingNpcCooldowns.delete(v.id);
+            if (this.activeWorldNpcId === v.id) this.activeWorldNpcId = null;
+            this.village.villagers.splice(vi, 1);
+            this.village.reputation = Math.max(-100, this.village.reputation - 15);
+            this.hudSlowCacheDirty = true;
+            break;
+          }
+        }
+      }
+      if (!hit && canHitAll) {
+        // Royal Guards (Penjaga Kerajaan)
+        for (let rgi = this.royalGuardUnits.length - 1; rgi >= 0; rgi--) {
+          const rg = this.royalGuardUnits[rgi];
+          if (Math.hypot(rg.x - b.x, rg.y - 10 - b.y) <= 22) {
+            hit = true;
+            this.spawnParticles(rg.x, rg.y - 10, '#ef4444', 14, 70);
+            this.spawnFloatingText(rg.x, rg.y - 28, `-${b.dmg} (PENJAGA)`, '#ef4444');
+            this.royalGuardUnits.splice(rgi, 1);
+            this.hudSlowCacheDirty = true;
+            break;
+          }
+        }
+      }
+      if (!hit && canHitAll) {
+        // Ghost Army
+        for (let gsi = this.activeGhosts.length - 1; gsi >= 0; gsi--) {
+          const gh = this.activeGhosts[gsi];
+          if (Math.hypot(gh.x - b.x, gh.y - 10 - b.y) <= 22) {
+            hit = true;
+            gh.hp -= b.dmg;
+            this.spawnFloatingText(gh.x, gh.y - 28, `-${b.dmg} (GHOST)`, '#c084fc');
+            if (gh.hp <= 0) this.activeGhosts.splice(gsi, 1);
+            break;
+          }
+        }
+      }
+      if (!hit && canHitAll) {
+        // Shadow Demons
+        for (let sdi = this.shadowDemons.length - 1; sdi >= 0; sdi--) {
+          const sd = this.shadowDemons[sdi];
+          if (Math.hypot(sd.x - b.x, sd.y - 10 - b.y) <= 22) {
+            hit = true;
+            this.spawnParticles(sd.x, sd.y - 10, '#a855f7', 12, 65);
+            this.spawnFloatingText(sd.x, sd.y - 26, 'DISPEL', '#d8b4fe');
+            this.shadowDemons.splice(sdi, 1);
+            break;
+          }
+        }
+      }
+      if (!hit && canHitAll) {
+        // Animals / Wildlife
+        for (let ai = this.animals.length - 1; ai >= 0; ai--) {
+          const an = this.animals[ai];
+          if (Math.hypot(an.x - b.x, an.y - 8 - b.y) <= 22) {
+            hit = true;
+            an.hp -= b.dmg;
+            an.hurtTimer = 0.16;
+            this.spawnFloatingText(an.x, an.y - 24, `-${b.dmg}`, '#ef4444');
+            if (an.hp <= 0) this.animals.splice(ai, 1);
+            break;
+          }
+        }
+      }
+      if (!hit && canHitAll) {
+        if (this.whiteMythicCreature.active && Math.hypot(this.whiteMythicCreature.x - b.x, this.whiteMythicCreature.y - 10 - b.y) <= 26) {
+          hit = true;
+          this.spawnParticles(this.whiteMythicCreature.x, this.whiteMythicCreature.y - 12, '#ffffff', 16, 75);
+          this.whiteMythicCreature.active = false;
+        } else if (this.luminousStag.active && Math.hypot(this.luminousStag.x - b.x, this.luminousStag.y - 10 - b.y) <= 26) {
+          hit = true;
+          this.spawnParticles(this.luminousStag.x, this.luminousStag.y - 12, '#7dd3fc', 16, 75);
+          this.luminousStag.active = false;
+        } else if (this.mountainSage.active && Math.hypot(this.mountainSage.x - b.x, this.mountainSage.y - 10 - b.y) <= 26) {
+          hit = true;
+          this.spawnParticles(this.mountainSage.x, this.mountainSage.y - 12, '#fca5a5', 16, 75);
+          this.mountainSage.active = false;
+        }
+      }
+      if (hit) this.playerMagicBolts.splice(i, 1);
+    }
+
+    // 5) Ghost Iblis AI (invisible default w/ glowing red eyes; thick smoke when attacking)
+    if (this.demonEndingState.endingActive) {
+      this.updateDemonEndingCutscene(dt);
+      return;
+    }
+    const gd = this.ghostDemon;
+    if (gd && gd.active && !this.demonEndingState.choiceOpen) {
+      gd.smokeTimer = Math.max(0, gd.smokeTimer - dt);
+      gd.atkCd = Math.max(0, gd.atkCd - dt);
+      gd.attacking = gd.smokeTimer > 0;
+
+      // Pick nearest target among player, villagers/guards, and Restore Energy blocks
+      let tx = this.player.x;
+      let ty = this.player.y;
+      let kind: 'player' | 'villager' | 'block' = 'player';
+      let targetIdx = -1;
+      let bestDist = Math.hypot(this.player.x - gd.x, this.player.y - gd.y);
+
+      for (let vi = 0; vi < this.village.villagers.length; vi++) {
+        const v = this.village.villagers[vi];
+        const d = Math.hypot(v.x - gd.x, v.y - gd.y);
+        if (d < bestDist && d < 220) {
+          bestDist = d;
+          tx = v.x;
+          ty = v.y;
+          kind = 'villager';
+          targetIdx = vi;
+        }
+      }
+      for (let bi = 0; bi < this.restoreEnergyBlocks.length; bi++) {
+        const blk = this.restoreEnergyBlocks[bi];
+        const d = Math.hypot(blk.x - gd.x, blk.y - gd.y);
+        if (d < bestDist && d < 180) {
+          bestDist = d;
+          tx = blk.x;
+          ty = blk.y;
+          kind = 'block';
+          targetIdx = bi;
+        }
+      }
+
+      const ddx = tx - gd.x;
+      const ddy = ty - gd.y;
+      const lenD = Math.hypot(ddx, ddy);
+      if (lenD > 26) {
+        const spd = gd.attacking ? 98 : 58;
+        gd.x += (ddx / lenD) * spd * dt;
+        gd.y += (ddy / lenD) * spd * dt;
+      }
+      if (gd.attacking && Math.random() < dt * 14) {
+        this.spawnParticles(gd.x + (Math.random() - 0.5) * 18, gd.y - 12 + (Math.random() - 0.5) * 12, '#18181b', 2, 24);
+      }
+
+      if (lenD <= 38 && gd.atkCd <= 0) {
+        gd.atkCd = 2.15;
+        gd.smokeTimer = 0.95;
+        gd.attacking = true;
+        this.spawnParticles(gd.x, gd.y - 14, '#18181b', 16, 68);
+        this.spawnParticles(tx, ty - 10, '#ef4444', 10, 56);
+        sound.playBreak();
+
+        if (kind === 'player') {
+          this.applyDamageToPlayer(24, {
+            label: 'Ghost Iblis',
+            color: '#ef4444',
+            source: 'unknown',
+          });
+          if (this.player.hp <= 0) this.handleFaint('unknown');
+        } else if (kind === 'villager' && targetIdx >= 0) {
+          const v = this.village.villagers[targetIdx];
+          if (v) {
+            v.hp -= 38;
+            this.spawnFloatingText(v.x, v.y - 26, '-38', '#ef4444');
+            if (v.hp <= 0) {
+              this.recordNpcDeath(v, 'Dihancurkan oleh Ghost Iblis');
+              this.abductedVillagerIds.delete(v.id);
+              this.royalGreetingNpcCooldowns.delete(v.id);
+              this.village.villagers.splice(targetIdx, 1);
+              this.hudSlowCacheDirty = true;
+            }
+          }
+        } else if (kind === 'block' && targetIdx >= 0) {
+          const blk = this.restoreEnergyBlocks[targetIdx];
+          if (blk) this.damageRestoreEnergyBlock(blk.id, 34);
+        }
+      }
+    }
+  }
+
+  // ============================================================
+  // Restore Energy Block & Relic Devil / Ghost Iblis / Fate Ending
+  // ============================================================
+
+  public placeRestoreEnergyBlock(): boolean {
+    if (this.restoreEnergyBlocks.length >= 24) {
+      this.showToast('Batas maksimal 24 balok Restore Energy tercapai.');
+      return false;
+    }
+    const { dx, dy } = this.dirOffset();
+    const rawX = this.player.x + (dx || 0) * 34;
+    const rawY = this.player.y + (dy || 1) * 34;
+    const safe = this.findSafeTeleportSpot(rawX, rawY);
+    const blk: RestoreEnergyBlock = {
+      id: `reb_${this.day}_${this.nextRestoreBlockId++}_${Math.floor(Math.random() * 999)}`,
+      tx: Math.floor(safe.x / TILE_SIZE),
+      ty: Math.floor(safe.y / TILE_SIZE),
+      x: safe.x,
+      y: safe.y,
+      hp: 120,
+      maxHp: 120,
+    };
+    this.restoreEnergyBlocks.push(blk);
+    this.civilization.restoreEnergyBlocks = [...this.restoreEnergyBlocks];
+    sound.playBuildHammer();
+    this.spawnParticles(blk.x, blk.y - 6, '#5eead4', 16, 65);
+    this.spawnFloatingText(blk.x, blk.y - 28, 'RESTORE ENERGY DIPASANG', '#99f6e4');
+    this.showToast('Balok Restore Energy dipasang! Tekan E di dekatnya untuk isi energi penuh.');
+    return true;
+  }
+
+  public activateRestoreEnergyBlock(blockId: string): boolean {
+    const blk = this.restoreEnergyBlocks.find((b) => b.id === blockId);
+    if (!blk || blk.hp <= 0) return false;
+    this.player.stamina = this.player.maxStamina;
+    this.player.mana = this.player.maxMana;
+    blk.lastUsedTime = this.worldAnimTime;
+    sound.playAchievement();
+    this.spawnParticles(this.player.x, this.player.y - 10, '#5eead4', 20, 75);
+    this.spawnParticles(blk.x, blk.y - 8, '#fef08a', 14, 60);
+    this.spawnFloatingText(this.player.x, this.player.y - 38, 'ENERGI PENUH!', '#5eead4');
+    this.showToast('Balok Restore Energy mengisi penuh seluruh energimu (Stamina & Mana)!');
+    this.emitHud();
+    return true;
+  }
+
+  public damageRestoreEnergyBlock(blockId: string, dmg: number): void {
+    const idx = this.restoreEnergyBlocks.findIndex((b) => b.id === blockId);
+    if (idx < 0) return;
+    const blk = this.restoreEnergyBlocks[idx];
+    blk.hp = Math.max(0, blk.hp - Math.max(1, Math.round(dmg)));
+    this.spawnFloatingText(blk.x, blk.y - 28, `-${Math.round(dmg)}`, '#fca5a5');
+    this.spawnParticles(blk.x, blk.y - 6, '#2dd4bf', 9, 55);
+    sound.playHit();
+    if (blk.hp <= 0) {
+      this.spawnParticles(blk.x, blk.y - 6, '#5eead4', 26, 95);
+      this.spawnParticles(blk.x, blk.y - 6, '#fef08a', 12, 75);
+      sound.playBreak();
+      this.shakeTimer = Math.max(this.shakeTimer, 0.25);
+      this.shakeStrength = Math.max(this.shakeStrength, 3.8);
+      this.restoreEnergyBlocks.splice(idx, 1);
+      this.civilization.restoreEnergyBlocks = [...this.restoreEnergyBlocks];
+      this.showToast('Balok Restore Energy hancur berkeping-keping!');
+      void this.saveGame();
+      this.emitHud();
+    } else {
+      this.civilization.restoreEnergyBlocks = [...this.restoreEnergyBlocks];
+    }
+  }
+
+  private performSafeVanishWave(cx: number, cy: number): { heroVanished: boolean; villagersVanished: number; mobsVanished: number } {
+    const VANISH_RADIUS = 250;
+    const MAX_VANISH_VILLAGERS = 6;
+    const MAX_VANISH_MOBS = 10;
+    const MAX_VANISH_POP = 8;
+
+    let heroVanished = false;
+    let villagersVanished = 0;
+    let mobsVanished = 0;
+
+    // 1) Vanish active NPC Hero if present (safe registry cleanup)
+    if (this.civilization.npcHero?.active) {
+      const h = this.civilization.npcHero.active;
+      this.spawnParticles(h.x, h.y - 12, '#09090b', 22, 85);
+      this.civilization.npcHero.active = null;
+      heroVanished = true;
+    }
+
+    // 2) Safely vanish nearby Villagers (capped batch + full registry cleanup)
+    if (Array.isArray(this.village.villagers)) {
+      const removedIds = new Set<string>();
+      for (let i = this.village.villagers.length - 1; i >= 0 && villagersVanished < MAX_VANISH_VILLAGERS; i--) {
+        const v = this.village.villagers[i];
+        if (!v) continue;
+        if (Math.hypot(v.x - cx, v.y - cy) <= VANISH_RADIUS) {
+          this.spawnParticles(v.x, v.y - 10, '#18181b', 12, 55);
+          removedIds.add(v.id);
+          this.abductedVillagerIds.delete(v.id);
+          this.royalGreetingNpcCooldowns.delete(v.id);
+          this.village.villagers.splice(i, 1);
+          villagersVanished++;
+        }
+      }
+      if (removedIds.size > 0) {
+        if (Array.isArray(this.family.spouseIds)) {
+          this.family.spouseIds = this.family.spouseIds.filter((id) => !removedIds.has(id));
+        }
+        if (this.family.spouseId && removedIds.has(this.family.spouseId)) {
+          this.family.spouseId = this.family.spouseIds?.[0] ?? null;
+        }
+        if (this.activeWorldNpcId && removedIds.has(this.activeWorldNpcId)) {
+          this.activeWorldNpcId = null;
+        }
+      }
+    }
+
+    // 3) Safely vanish nearby monsters / goblins / raiders (capped)
+    for (let i = this.monsters.length - 1; i >= 0 && mobsVanished < MAX_VANISH_MOBS; i--) {
+      const m = this.monsters[i];
+      if (m && Math.hypot(m.x - cx, m.y - cy) <= VANISH_RADIUS) {
+        this.spawnParticles(m.x, m.y - 10, '#18181b', 10, 50);
+        this.monsters.splice(i, 1);
+        mobsVanished++;
+      }
+    }
+    for (let i = this.activeGoblins.length - 1; i >= 0 && mobsVanished < MAX_VANISH_MOBS; i--) {
+      const g = this.activeGoblins[i];
+      if (g && Math.hypot(g.x - cx, g.y - cy) <= VANISH_RADIUS) {
+        this.spawnParticles(g.x, g.y - 10, '#18181b', 10, 50);
+        this.activeGoblins.splice(i, 1);
+        mobsVanished++;
+      }
+    }
+    for (let i = this.activeElves.length - 1; i >= 0 && mobsVanished < MAX_VANISH_MOBS; i--) {
+      const e = this.activeElves[i];
+      if (e && !e.isAlliedAid && Math.hypot(e.x - cx, e.y - cy) <= VANISH_RADIUS) {
+        this.spawnParticles(e.x, e.y - 10, '#18181b', 10, 50);
+        this.activeElves.splice(i, 1);
+        mobsVanished++;
+      }
+    }
+
+    // 4) Clean up nearby worldPopulation NPCs safely (capped batch)
+    const popNpcs = this.ecosystem.livingWorld?.worldPopulation?.npcs;
+    if (Array.isArray(popNpcs)) {
+      let popRemoved = 0;
+      for (let i = popNpcs.length - 1; i >= 0 && popRemoved < MAX_VANISH_POP; i--) {
+        const n = popNpcs[i];
+        if (!n) continue;
+        if (Math.hypot(n.x - cx, n.y - cy) <= VANISH_RADIUS) {
+          popNpcs.splice(i, 1);
+          popRemoved++;
+        }
+      }
+    }
+
+    this.hudSlowCacheDirty = true;
+    return { heroVanished, villagersVanished, mobsVanished };
+  }
+
+  public summonGhostDemon(): void {
+    const safe = this.findSafeTeleportSpot(this.player.x + 76, this.player.y - 24);
+    const id = `ghost_devil_${this.day}_${Date.now()}`;
+    this.ghostDemonId = id;
+    this.ghostDemon = {
+      id,
+      x: safe.x,
+      y: safe.y,
+      hp: 520,
+      maxHp: 520,
+      attacking: false,
+      smokeTimer: 1.4,
+      atkCd: 1.8,
+      talked: false,
+      clueGiven: false,
+      active: true,
+    };
+    this.civilization.ghostDemonId = id;
+    this.demonEndingState.choice = 'none';
+    this.demonEndingState.choiceOpen = false;
+    this.civilization.demonEndingState = { ...this.demonEndingState };
+
+    const vanish = this.performSafeVanishWave(this.player.x, this.player.y);
+    sound.playThunder();
+    this.shakeTimer = Math.max(this.shakeTimer, 0.9);
+    this.shakeStrength = Math.max(this.shakeStrength, 7.5);
+    this.spawnParticles(safe.x, safe.y - 16, '#09090b', 34, 110);
+    this.spawnParticles(safe.x, safe.y - 16, '#ef4444', 18, 92);
+    this.showBanner(
+      'boss',
+      'GHOST IBLIS MUNCUL!',
+      `Aura penghapusan melenyapkan ${vanish.heroVanished ? 'Pahlawan, ' : ''}${vanish.villagersVanished} warga & ${vanish.mobsVanished} mob! Dekati & tekan E.`
+    );
+    this.emitHud();
+  }
+
+  public interactWithGhostDemon(): void {
+    if (!this.ghostDemon || !this.ghostDemon.active || this.demonEndingState.endingActive) return;
+    this.ghostDemon.talked = true;
+    this.demonEndingState.choiceOpen = true;
+    this.civilization.demonEndingState = { ...this.demonEndingState };
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public chooseDemonEndingPath(choice: 'yes' | 'no'): void {
+    this.demonEndingState.choiceOpen = false;
+    this.demonEndingState.choice = choice;
+
+    if (choice === 'yes') {
+      // Awaken/summon Dewa Iblis Manusia (triangle w/ 1 eye) in awaiting_choice (invulnerable, NO attack!)
+      const dg = this.demonGodContractState;
+      const clueX = Math.max(10 * TILE_SIZE, Math.min((this.world.width - 10) * TILE_SIZE, this.player.x + 150));
+      const clueY = Math.max(10 * TILE_SIZE, Math.min((this.world.height - 10) * TILE_SIZE, this.player.y - 110));
+      dg.bossActive = true;
+      dg.status = 'encountered';
+      dg.state = 'awaiting_choice';
+      dg.isInvulnerable = true;
+      dg.aggroTimer = 0;
+      this.demonGodAtkCd = 2.6;
+      dg.bossX = clueX;
+      dg.bossY = clueY;
+      dg.bossHp = dg.bossMaxHp;
+      dg.fiveGodsBlessingActive = false;
+      dg.temporaryImmortal = false;
+      dg.choiceOpen = true;
+      this.civilization.demonGodContractState = { ...dg };
+      if (this.ghostDemon) this.ghostDemon.clueGiven = true;
+      const clueTx = Math.floor(clueX / TILE_SIZE);
+      const clueTy = Math.floor(clueY / TILE_SIZE);
+      this.pinWorldLocation(clueTx, clueTy, 'Dewa Iblis Manusia', '#ef4444');
+      sound.playThunder();
+      this.shakeTimer = Math.max(this.shakeTimer, 0.75);
+      this.shakeStrength = Math.max(this.shakeStrength, 6);
+      this.spawnParticles(clueX, clueY - 24, '#ef4444', 32, 115);
+      this.showBanner(
+        'boss',
+        'DEWA IBLIS MANUSIA BANGKIT!',
+        `Lokasi terpin (${clueTx}, ${clueTy})! Tentukan pilihan: Jalin Kontrak atau Lawan.`
+      );
+      this.civilization.demonEndingState = { ...this.demonEndingState };
+      void this.saveGame();
+      this.emitHud();
+      return;
+    }
+
+    // Choice === 'no': Start non-blocking, cancellable 5-phase cinematic cutscene
+    const targetX = this.ghostDemon?.x ?? this.player.x + 56;
+    const targetY = this.ghostDemon?.y ?? this.player.y - 12;
+
+    this.demonEndingState.playerTurnedStatue = false;
+    this.demonEndingState.worldDestroyed = false;
+    this.demonEndingState.endingActive = true;
+    this.demonEndingState.endingSequenceState = 'gods_descending';
+    this.demonEndingState.godsDescentTimer = 6.15;
+    this.demonEndingState.fiveGodsLine = 'kami sudah mencari mu dan kamu adalah masalahnya';
+    this.civilization.demonEndingState = { ...this.demonEndingState };
+
+    this.demonEndingCutscene = {
+      phase: 'gods_descending',
+      phaseTimer: 0,
+      targetX,
+      targetY,
+      flashAlpha: 0,
+      boltAccum: 0,
+      aftermathApplied: false,
+      fires: [],
+    };
+
+    // Stop wild attacks / stray projectiles that could overwrite the cutscene
+    this.playerMagicBolts = [];
+    this.shadowDemons = [];
+    this.royalGuardTarget = null;
+    this.royalGuardTargetTimer = 0;
+    this.slaveBodyguardTarget = null;
+    this.slaveBodyguardTargetTimer = 0;
+    if (this.ghostDemon) {
+      this.ghostDemon.atkCd = 99;
+      this.ghostDemon.smokeTimer = 3.2;
+      this.ghostDemon.attacking = true;
+    }
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.shakeTimer = 1.8;
+    this.shakeStrength = 5.0;
+    sound.playThunder();
+    this.showBanner('boss', 'LANGIT TERBELAH!', '5 Dewa Cahaya mulai turun menghakimi...');
+    this.emitHud();
+  }
+
+  private resetDemonEndingCutscene(): void {
+    this.demonEndingCutscene = {
+      phase: 'idle',
+      phaseTimer: 0,
+      targetX: 0,
+      targetY: 0,
+      flashAlpha: 0,
+      boltAccum: 0,
+      aftermathApplied: false,
+      fires: [],
+    };
+  }
+
+  private populateAftermathFires(
+    cx: number,
+    cy: number,
+    seedSpots: { x: number; y: number }[] = []
+  ): void {
+    const MAX_AFTERMATH_FIRES = 16;
+    const fires: { x: number; y: number; scale: number; phase: number }[] = [];
+    for (let i = 0; i < seedSpots.length && fires.length < MAX_AFTERMATH_FIRES; i++) {
+      const s = seedSpots[i];
+      fires.push({ x: s.x, y: s.y, scale: 0.9 + (i % 3) * 0.16, phase: i * 1.13 });
+    }
+    let ringIdx = 0;
+    while (fires.length < MAX_AFTERMATH_FIRES && ringIdx < 24) {
+      const angle = ringIdx * 2.39996 + (ringIdx % 2) * 0.25;
+      const dist = 42 + (ringIdx % 5) * 32;
+      fires.push({
+        x: cx + Math.cos(angle) * dist,
+        y: cy + Math.sin(angle) * dist * 0.8,
+        scale: 0.78 + (ringIdx % 4) * 0.14,
+        phase: ringIdx * 0.91,
+      });
+      ringIdx++;
+    }
+    this.demonEndingCutscene.fires = fires;
+  }
+
+  private shatterGhostDemonForCutscene(): void {
+    if (this.ghostDemon) {
+      const gx = this.ghostDemon.x;
+      const gy = this.ghostDemon.y;
+      this.spawnParticles(gx, gy - 16, '#18181b', 22, 110);
+      this.spawnParticles(gx, gy - 16, '#fef08a', 28, 130);
+      this.ghostDemon.active = false;
+      this.ghostDemon = null;
+    }
+    this.ghostDemonId = null;
+    this.civilization.ghostDemonId = null;
+  }
+
+  private applyDemonEndingAftermath(): void {
+    if (this.demonEndingCutscene.aftermathApplied) return;
+    this.demonEndingCutscene.aftermathApplied = true;
+
+    this.demonEndingState.playerTurnedStatue = true;
+    this.demonEndingState.worldDestroyed = true;
+
+    const px = this.player.x;
+    const py = this.player.y;
+    const fireSpots: { x: number; y: number }[] = [];
+
+    // 1) Destroy nearby Restore Energy blocks within 260px
+    for (let i = this.restoreEnergyBlocks.length - 1; i >= 0; i--) {
+      const blk = this.restoreEnergyBlocks[i];
+      if (Math.hypot(blk.x - px, blk.y - py) <= 260) {
+        fireSpots.push({ x: blk.x, y: blk.y });
+        this.spawnParticles(blk.x, blk.y - 8, '#f97316', 10, 85);
+        this.restoreEnergyBlocks.splice(i, 1);
+      }
+    }
+
+    // 2) Destroy up to 8 destructible outdoor objects within 190px (keep houses/chests/shrines safe)
+    const destructibleTypes = new Set<string>([
+      'oak_tree',
+      'pine_tree',
+      'berry_bush',
+      'fiber_tuft',
+      'wildflower',
+      'mushroom',
+      'rock',
+      'log',
+      'campfire',
+      'large_bonfire',
+      'torch',
+      'wooden_fence',
+      'wooden_wall',
+      'defensive_spikes',
+      'bench',
+      'lamp',
+      'signpost',
+    ]);
+    let destroyedCount = 0;
+    const toDestroy: WorldObject[] = [];
+    for (let i = 0; i < this.world.objects.length && toDestroy.length < 8; i++) {
+      const obj = this.world.objects[i];
+      if (!destructibleTypes.has(obj.type)) continue;
+      const ox = (obj.tx + 0.5) * TILE_SIZE;
+      const oy = (obj.ty + 0.5) * TILE_SIZE;
+      if (Math.hypot(ox - px, oy - py) <= 190) {
+        toDestroy.push(obj);
+      }
+    }
+    for (let i = 0; i < toDestroy.length; i++) {
+      const obj = toDestroy[i];
+      const ox = (obj.tx + 0.5) * TILE_SIZE;
+      const oy = (obj.ty + 0.5) * TILE_SIZE;
+      this.destroyObject(obj);
+      fireSpots.push({ x: ox, y: oy });
+      destroyedCount++;
+    }
+    if (destroyedCount > 0) this.minimapDirty = true;
+
+    // 3) Mark up to 10 nearby villagers as fallen and clear locks/references
+    let affectedNpcs = 0;
+    for (let i = this.village.villagers.length - 1; i >= 0 && affectedNpcs < 10; i--) {
+      const v = this.village.villagers[i];
+      if (Math.hypot(v.x - px, v.y - py) <= 230) {
+        this.recordNpcDeath(v, 'Tewas akibat penghakiman 5 Dewa Cahaya');
+        this.abductedVillagerIds.delete(v.id);
+        this.royalGreetingNpcCooldowns.delete(v.id);
+        if (this.activeWorldNpcId === v.id) this.activeWorldNpcId = null;
+        this.spawnParticles(v.x, v.y - 10, '#6b7280', 8, 60);
+        this.village.villagers.splice(i, 1);
+        affectedNpcs++;
+      }
+    }
+
+    // 4) Clear up to 10 nearby monsters cleanly
+    let clearedMonsters = 0;
+    for (let i = this.monsters.length - 1; i >= 0 && clearedMonsters < 10; i--) {
+      const m = this.monsters[i];
+      if (Math.hypot(m.x - px, m.y - py) <= 250) {
+        this.spawnParticles(m.x, m.y - 10, '#facc15', 8, 70);
+        this.monsters.splice(i, 1);
+        clearedMonsters++;
+      }
+    }
+
+    this.royalGuardTarget = null;
+    this.royalGuardTargetTimer = 0;
+    this.slaveBodyguardTarget = null;
+    this.slaveBodyguardTargetTimer = 0;
+    this.playerMagicBolts = [];
+    this.populateAftermathFires(px, py, fireSpots);
+    this.spawnParticles(px, py - 12, '#9ca3af', 28, 90);
+    sound.playBreak();
+
+    this.civilization.demonEndingState = { ...this.demonEndingState };
+    this.hudSlowCacheDirty = true;
+  }
+
+  private updateDemonEndingCutscene(dt: number): void {
+    const cs = this.demonEndingCutscene;
+    const clampedDt = Math.min(0.1, Math.max(0, dt));
+    this.player.vx = 0;
+    this.player.vy = 0;
+    cs.phaseTimer += clampedDt;
+    this.demonEndingState.godsDescentTimer = Math.max(
+      0,
+      this.demonEndingState.godsDescentTimer - clampedDt
+    );
+
+    if (cs.phase === 'gods_descending') {
+      const p = Math.min(1, cs.phaseTimer / 1.8);
+      this.shakeTimer = Math.max(this.shakeTimer, 0.25);
+      this.shakeStrength = Math.max(this.shakeStrength, 4.5 + p * 4.0);
+      if (cs.phaseTimer >= 1.8) {
+        cs.phase = 'ghost_execution';
+        cs.phaseTimer = 0;
+        cs.boltAccum = 0;
+        this.demonEndingState.endingSequenceState = 'ghost_execution';
+        this.civilization.demonEndingState = { ...this.demonEndingState };
+        sound.playThunder();
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (cs.phase === 'ghost_execution') {
+      if (this.ghostDemon && this.ghostDemon.active) {
+        cs.targetX = this.ghostDemon.x;
+        cs.targetY = this.ghostDemon.y;
+        this.ghostDemon.smokeTimer = 0.6;
+        this.ghostDemon.attacking = true;
+      }
+      cs.boltAccum += clampedDt;
+      this.shakeTimer = Math.max(this.shakeTimer, 0.3);
+      this.shakeStrength = Math.max(this.shakeStrength, 9.5);
+      if (cs.boltAccum >= 0.22) {
+        cs.boltAccum = 0;
+        const colors = ['#fde047', '#38bdf8', '#c084fc', '#4ade80', '#fb7185'];
+        const pick = colors[Math.floor(Math.random() * colors.length)];
+        this.fiveGodLightningBolts.push({
+          x: cs.targetX + (Math.random() - 0.5) * 28,
+          y: cs.targetY,
+          life: 0.32,
+          maxLife: 0.32,
+          color: pick,
+        });
+        this.spawnParticles(cs.targetX, cs.targetY - 14, pick, 8, 95);
+        this.spawnParticles(cs.targetX, cs.targetY - 14, '#18181b', 5, 65);
+      }
+      if (cs.phaseTimer >= 1.25) {
+        this.shatterGhostDemonForCutscene();
+        cs.phase = 'white_flash';
+        cs.phaseTimer = 0;
+        cs.flashAlpha = 0;
+        this.demonEndingState.endingSequenceState = 'white_flash';
+        this.civilization.demonEndingState = { ...this.demonEndingState };
+        this.shakeTimer = 1.0;
+        this.shakeStrength = 13;
+        sound.playThunder();
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (cs.phase === 'white_flash') {
+      const t = cs.phaseTimer;
+      if (t < 0.16) {
+        cs.flashAlpha = Math.min(1, t / 0.16);
+      } else if (t < 0.42) {
+        cs.flashAlpha = 1;
+        if (t >= 0.22) this.applyDemonEndingAftermath();
+      } else {
+        cs.flashAlpha = Math.max(0, 1 - (t - 0.42) / 0.48);
+      }
+      if (t >= 0.9) {
+        cs.flashAlpha = 0;
+        this.applyDemonEndingAftermath();
+        cs.phase = 'aftermath';
+        cs.phaseTimer = 0;
+        this.demonEndingState.endingSequenceState = 'aftermath';
+        this.civilization.demonEndingState = { ...this.demonEndingState };
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (cs.phase === 'aftermath') {
+      this.shakeTimer = Math.max(this.shakeTimer, 0.18);
+      this.shakeStrength = Math.max(this.shakeStrength, 3.2);
+      if (cs.fires.length > 0 && Math.random() < clampedDt * 6) {
+        const f = cs.fires[Math.floor(Math.random() * cs.fires.length)];
+        this.spawnParticles(f.x, f.y - 10, '#fb923c', 1, 28);
+      }
+      if (cs.phaseTimer >= 2.2) {
+        cs.phase = 'ending_dialog';
+        cs.phaseTimer = 0;
+        this.demonEndingState.endingSequenceState = 'ending_dialog';
+        this.demonEndingState.godsDescentTimer = 0;
+        this.civilization.demonEndingState = { ...this.demonEndingState };
+        this.showBanner('boss', '5 DEWA CAHAYA TURUN!', 'kami sudah mencari mu dan kamu adalah masalahnya');
+        void this.saveGame();
+        this.emitHud();
+      }
+      return;
+    }
+  }
+
+  public skipDemonEndingCutscene(): void {
+    if (!this.demonEndingState.endingActive) return;
+    const phase = this.demonEndingCutscene.phase;
+    if (phase === 'idle' || phase === 'ending_dialog') return;
+    this.shatterGhostDemonForCutscene();
+    this.applyDemonEndingAftermath();
+    this.demonEndingCutscene.flashAlpha = 0;
+    this.demonEndingCutscene.phase = 'ending_dialog';
+    this.demonEndingCutscene.phaseTimer = 0;
+    this.demonEndingState.endingSequenceState = 'ending_dialog';
+    this.demonEndingState.godsDescentTimer = 0;
+    this.civilization.demonEndingState = { ...this.demonEndingState };
+    this.showBanner('boss', '5 DEWA CAHAYA TURUN!', 'kami sudah mencari mu dan kamu adalah masalahnya');
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public rebirthFromDemonEnding(): void {
+    this.demonEndingState = createInitialDemonEndingState();
+    this.demonRealmState = createInitialDemonRealmState();
+    this.resetDemonEndingCutscene();
+    this.resetDemonAbductionCutscene();
+    this.demonGodContractState.fiveGodsDuelState = 'idle';
+    this.demonGodContractState.demonDuelImmortal = false;
+    this.demonGodContractState.globalFearActive = false;
+    this.demonGodContractState.fiveGodsDefeatedDay = null;
+    this.demonGodContractState.worldOutcastCurse = false;
+    this.demonGodContractState.contractKillCount = 0;
+    this.demonGodContractState.bossActive = false;
+    this.resetContractDuelState();
+    this.syncContractStateToSave();
+    this.civilization.demonEndingState = { ...this.demonEndingState };
+    this.ghostDemon = null;
+    this.ghostDemonId = null;
+    this.civilization.ghostDemonId = null;
+    this.elderDead = false;
+    if (this.civilization.fiveGods) {
+      resetFiveGodsAfterCentury(this.civilization.fiveGods);
+    }
+    const homeX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const homeY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    const safe = this.findSafeTeleportSpot(homeX, homeY);
+    this.activeInteriorId = null;
+    this.player.x = safe.x;
+    this.player.y = safe.y;
+    this.player.hp = this.player.maxHp;
+    this.player.stamina = this.player.maxStamina;
+    this.player.mana = this.player.maxMana;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    sound.playAchievement();
+    this.spawnParticles(safe.x, safe.y - 12, '#fef08a', 26, 95);
+    this.showBanner('rare', 'KELAHIRAN KEMBALI!', 'Kutukan terangkat dan Elaria pulih kembali.');
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public resetCycleFromDemonEnding(): void {
+    this.demonEndingState = createInitialDemonEndingState();
+    this.demonRealmState = createInitialDemonRealmState();
+    this.ogreVillageState = createInitialOgreVillageState(this.world.width, this.world.height);
+    this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
+    this.elderDead = false;
+    this.resetDemonEndingCutscene();
+    this.resetDemonAbductionCutscene();
+    this.resetContractDuelState();
+    this.ghostDemon = null;
+    this.ghostDemonId = null;
+    this.restoreEnergyBlocks = [];
+    this.startNewGame();
+  }
+
+  // --- Dunia Iblis & Desa Ogre Systems ---
+  public skipDemonConsumeCutscene(): void {
+    if (this.demonRealmState.phase !== 'consumed_by_smoke') return;
+    this.demonRealmState.phase = 'demon_ending';
+    this.demonRealmState.consumeTimer = 3.2;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public returnFromDemonRealm(): boolean {
+    if (!this.demonRealmState.active || !this.demonRealmState.portalReady) return false;
+    const rx = this.demonRealmState.returnX || this.world.spawnX;
+    const ry = this.demonRealmState.returnY || this.world.spawnY;
+    const safe = this.findSafeTeleportSpot(rx, ry);
+    this.demonRealmState = createInitialDemonRealmState();
+    this.demonGodContractState.bossActive = false;
+    this.player.x = safe.x;
+    this.player.y = safe.y;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    sound.playAchievement();
+    this.spawnParticles(safe.x, safe.y - 12, '#38bdf8', 24, 92);
+    this.showBanner('rare', 'KEMBALI KE DUNIA ASAL!', 'Kamu selamat keluar dari Dunia Iblis.');
+    this.hudSlowCacheDirty = true;
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  private damageOgreUnit(og: OgreUnit, dmg: number): void {
+    if (!og.alive) return;
+    og.hp = Math.max(0, og.hp - dmg);
+    this.spawnFloatingText(og.x, og.y - 36, `-${dmg}`, '#fdba74');
+    this.spawnParticles(og.x, og.y - 12, '#dc2626', 10, 62);
+    sound.playBreak();
+    if (og.hp <= 0) {
+      og.alive = false;
+      this.journal.totalSlain += 1;
+      this.addItem('human_flesh', og.role === 'king' ? 3 : 1, false);
+      if (og.role === 'king') {
+        this.ogreVillageState.kingAlive = false;
+        this.addItem('ogre_warhorn', 1, false);
+        this.player.coins += 320;
+        sound.playAchievement();
+        this.spawnParticles(og.x, og.y - 14, '#facc15', 30, 110);
+        this.showBanner('boss', 'RAJA OGRE TUMBANG!', 'Kamu kini dapat mengklaim Takhta Desa Ogre (+Terompet Perang Ogre & 320g)!');
+      } else {
+        this.showToast(`${og.name} tumbang (+Daging Manusia).`);
+      }
+      this.hudSlowCacheDirty = true;
+      void this.saveGame();
+      this.emitHud();
+    }
+  }
+
+  private updateOgreVillageAi(dt: number): void {
+    if (this.demonRealmState.active || this.activeInteriorId) return;
+    this.ogreAiAccum += dt;
+    if (this.ogreAiAccum < 0.15) return;
+    const stepDt = this.ogreAiAccum;
+    this.ogreAiAccum = 0;
+
+    const ov = this.ogreVillageState;
+    // Active war march progression
+    if (ov.warActive && ov.warTarget) {
+      ov.warProgress = Math.min(100, ov.warProgress + stepDt * 9);
+      if (ov.warProgress >= 100) {
+        const conquered = ov.warTarget;
+        if (!ov.conqueredTerritories.includes(conquered)) {
+          ov.conqueredTerritories.push(conquered);
+        }
+        ov.warActive = false;
+        ov.warTarget = null;
+        ov.warProgress = 0;
+        this.player.coins += 250;
+        ov.fleshStock += 4;
+        sound.playAchievement();
+        this.showBanner('boss', `WILAYAH DITAKLUKKAN: ${conquered}!`, 'Pasukan Ogre kembali membawa rampasan (+250g & +4 stok daging).');
+        void this.saveGame();
+        this.emitHud();
+      }
+    }
+
+    if (this.demonGodContractState.globalFearActive) return;
+
+    const px = this.player.x;
+    const py = this.player.y;
+    const playerFriendly = ov.coalitionActive || ov.playerIsKing;
+    for (let i = 0; i < this.ogreUnits.length; i++) {
+      const og = this.ogreUnits[i];
+      if (!og.alive) continue;
+      if (og.attackCd > 0) og.attackCd -= stepDt;
+      const dist = Math.hypot(px - og.x, py - og.y);
+      if (!playerFriendly && dist < 210) {
+        const dx = px - og.x;
+        const dy = py - og.y;
+        og.facing = dx < 0 ? -1 : 1;
+        if (dist > 34) {
+          og.x += (dx / dist) * (og.role === 'king' ? 74 : 62) * stepDt;
+          og.y += (dy / dist) * (og.role === 'king' ? 74 : 62) * stepDt;
+        } else if (og.attackCd <= 0) {
+          og.attackCd = 1.45;
+          this.applyDamageToPlayer(og.atk, {
+            label: og.name,
+            color: '#f97316',
+            source: 'ogre',
+          });
+          if (this.player.hp <= 0) {
+            this.handleFaint('ogre');
+            return;
+          }
+        }
+      } else {
+        // Gentle patrol around home coordinate
+        const hdx = og.homeX - og.x;
+        const hdy = og.homeY - og.y;
+        const hdist = Math.hypot(hdx, hdy);
+        if (hdist > 10) {
+          og.x += (hdx / hdist) * 34 * stepDt;
+          og.y += (hdy / hdist) * 34 * stepDt;
+          og.facing = hdx < 0 ? -1 : 1;
+        }
+      }
+    }
+  }
+
+  public visitOgreVillage(): void {
+    if (this.demonRealmState.active) return;
+    this.activeInteriorId = null;
+    const dest = this.findSafeTeleportSpot(this.ogreVillageState.x, this.ogreVillageState.y + 110);
+    this.player.x = dest.x;
+    this.player.y = dest.y;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    sound.playClick();
+    this.showToast('Kamu tiba di wilayah Desa Ogre!');
+    this.emitHud();
+  }
+
+  public joinOgreCoalition(): boolean {
+    const ov = this.ogreVillageState;
+    if (ov.coalitionActive) return true;
+    const cost = 150;
+    if (this.player.coins < cost) {
+      this.showToast(`Butuh ${cost}g untuk perjanjian koalisi dengan Desa Ogre.`);
+      return false;
+    }
+    this.player.coins -= cost;
+    ov.coalitionActive = true;
+    this.village.reputation = Math.max(-100, this.village.reputation - 20);
+    sound.playAchievement();
+    this.showBanner('rare', 'KOALISI DESA OGRE!', 'Suku Ogre kini menjadi sekutumu dan siap berdagang.');
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public attackOgreKing(): boolean {
+    const king = this.ogreUnits.find((u) => u.role === 'king' && u.alive);
+    if (!king) {
+      this.showToast('Raja Ogre sudah tumbang!');
+      return false;
+    }
+    this.ogreVillageState.coalitionActive = false;
+    const dest = this.findSafeTeleportSpot(king.x, king.y + 42);
+    this.activeInteriorId = null;
+    this.player.x = dest.x;
+    this.player.y = dest.y;
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    this.showBanner('boss', 'DUEL RAJA OGRE!', 'Kalahkan Raja Ogre Grog untuk merebut takhtanya!');
+    this.emitHud();
+    return true;
+  }
+
+  public claimOgreThrone(): boolean {
+    const ov = this.ogreVillageState;
+    if (ov.kingAlive) {
+      this.showToast('Kalahkan Raja Ogre Grog terlebih dahulu!');
+      return false;
+    }
+    ov.playerIsKing = true;
+    ov.coalitionActive = true;
+    sound.playAchievement();
+    this.showBanner('boss', 'RAJA OGRE BARU!', 'Seluruh pasukan Ogre tunduk di bawah perintahmu!');
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public launchOgreWar(targetName: string): boolean {
+    const ov = this.ogreVillageState;
+    if (!ov.playerIsKing) {
+      this.showToast('Klaim Takhta Raja Ogre dulu untuk memimpin pasukan!');
+      return false;
+    }
+    if (ov.warActive) {
+      this.showToast(`Pasukan Ogre sedang menyerbu ${ov.warTarget}!`);
+      return false;
+    }
+    if (!(OGRE_WAR_TARGETS as readonly string[]).includes(targetName)) return false;
+    ov.warActive = true;
+    ov.warTarget = targetName;
+    ov.warProgress = 0;
+    sound.playThunder();
+    this.showBanner('boss', 'PENYERBUAN OGRE DIMULAI!', `Pasukan Ogre bergerak menuju ${targetName}!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public buyOgreItem(itemId: ItemId, price: number): boolean {
+    if (this.demonGodContractState.globalFearActive) {
+      this.showToast('Suku Ogre terlalu takut untuk berdagang saat ini.');
+      return false;
+    }
+    if (!this.ogreVillageState.coalitionActive && !this.ogreVillageState.playerIsKing) {
+      this.showToast('Bentuk koalisi atau jadilah Raja Ogre terlebih dahulu.');
+      return false;
+    }
+    if (this.player.coins < price) {
+      this.showToast(`Gold tidak cukup (butuh ${price}g).`);
+      return false;
+    }
+    const added = this.addItem(itemId, 1, false);
+    if (added <= 0) {
+      this.showToast('Inventory penuh!');
+      return false;
+    }
+    this.player.coins -= price;
+    sound.playCoin();
+    this.showToast(`Membeli ${ITEMS[itemId].name} di Desa Ogre (-${price}g).`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public sellHumanFlesh(): boolean {
+    const count = this.countItem('human_flesh');
+    if (count <= 0) {
+      this.showToast('Kamu tidak membawa Daging Manusia.');
+      return false;
+    }
+    this.consumeItem('human_flesh', 1);
+    this.ogreVillageState.fleshStock += 1;
+    this.player.coins += 85;
+    sound.playCoin();
+    this.showToast('Menjual 1 Daging Manusia ke Desa Ogre (+85g).');
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public skipCauldronCutscene(): void {
+    if (!this.ogreVillageState.cauldronCutscene.active) return;
+    this.ogreVillageState.cauldronCutscene.timer = 3.6;
+    this.ogreVillageState.cauldronCutscene.ended = true;
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public respawnFromCauldron(): void {
+    this.ogreVillageState.cauldronCutscene = { active: false, timer: 0, ended: false };
+    const safe = this.findSafeTeleportSpot(this.world.spawnX, this.world.spawnY);
+    this.activeInteriorId = null;
+    this.player.x = safe.x;
+    this.player.y = safe.y;
+    this.player.hp = Math.round(this.player.maxHp * 0.7);
+    this.player.stamina = this.player.maxStamina;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    sound.playClick();
+    this.showToast('Kamu berhasil bangkit kembali di perkemahan.');
+    void this.saveGame();
+    this.emitHud();
   }
 }

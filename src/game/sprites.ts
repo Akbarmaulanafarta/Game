@@ -1609,6 +1609,69 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       drawOval(ctx, 12, 15, 4.5, 4.5, '#ffd966');
       px(ctx, 11, 13, 2, 4, '#fff7cc');
       break;
+    case 'demension':
+      drawOval(ctx, 12, 12, 8.5, 8.5, '#3b0764');
+      drawOval(ctx, 12, 12, 6.5, 6.5, '#9333ea');
+      drawOval(ctx, 12, 12, 4, 4, '#f5f3ff');
+      px(ctx, 11, 9, 2, 6, '#09090b');
+      px(ctx, 6, 11, 2, 2, '#f0abfc');
+      px(ctx, 16, 11, 2, 2, '#f0abfc');
+      break;
+    case 'restore_energy_block':
+      px(ctx, 4, 5, 16, 15, '#0f766e');
+      px(ctx, 5, 4, 14, 14, '#14b8a6');
+      px(ctx, 6, 6, 12, 10, '#5eead4');
+      px(ctx, 10, 7, 4, 2, '#ffffff');
+      px(ctx, 9, 9, 4, 2, '#fef08a');
+      px(ctx, 11, 11, 4, 2, '#fde047');
+      px(ctx, 10, 13, 3, 2, '#ffffff');
+      break;
+    case 'relic_devil':
+      drawOval(ctx, 12, 12, 8.5, 8.5, '#18181b');
+      drawOval(ctx, 12, 12, 6.5, 6.5, '#450a0a');
+      px(ctx, 6, 4, 3, 5, '#7f1d1d');
+      px(ctx, 15, 4, 3, 5, '#7f1d1d');
+      px(ctx, 8, 10, 3, 3, '#ef4444');
+      px(ctx, 13, 10, 3, 3, '#ef4444');
+      px(ctx, 9, 11, 1, 1, '#fef08a');
+      px(ctx, 14, 11, 1, 1, '#fef08a');
+      px(ctx, 8, 15, 8, 2, '#991b1b');
+      break;
+    case 'ogre_warhorn':
+      px(ctx, 4, 13, 6, 5, '#57534e');
+      px(ctx, 8, 10, 6, 7, '#a8a29e');
+      px(ctx, 12, 7, 5, 7, '#d6d3d1');
+      px(ctx, 15, 4, 4, 6, '#f5f5f4');
+      px(ctx, 7, 11, 2, 6, '#7f1d1d');
+      px(ctx, 13, 8, 2, 5, '#991b1b');
+      px(ctx, 3, 14, 2, 3, '#f59e0b');
+      break;
+    case 'abyssal_elixir':
+      px(ctx, 9, 3, 6, 3, '#78716c');
+      px(ctx, 10, 6, 4, 3, '#e2e8f0');
+      drawOval(ctx, 12, 14, 6.5, 6, '#1e1b4b');
+      drawOval(ctx, 12, 15, 5, 4.5, '#7e22ce');
+      px(ctx, 9, 12, 3, 2, '#d8b4fe');
+      px(ctx, 13, 15, 2, 2, '#c084fc');
+      break;
+    case 'blood_totem':
+      px(ctx, 7, 4, 10, 16, '#450a0a');
+      px(ctx, 8, 5, 8, 14, '#7f1d1d');
+      px(ctx, 9, 7, 2, 2, '#fca5a5');
+      px(ctx, 13, 7, 2, 2, '#fca5a5');
+      px(ctx, 10, 11, 4, 2, '#ef4444');
+      px(ctx, 8, 15, 8, 2, '#991b1b');
+      px(ctx, 6, 9, 2, 4, '#b91c1c');
+      px(ctx, 16, 9, 2, 4, '#b91c1c');
+      break;
+    case 'human_flesh':
+      drawOval(ctx, 12, 12, 7.5, 6, '#7f1d1d');
+      drawOval(ctx, 12, 12, 6, 4.5, '#b91c1c');
+      drawOval(ctx, 11, 11, 4, 3, '#dc2626');
+      px(ctx, 12, 11, 3, 3, '#fef2f2');
+      px(ctx, 13, 12, 1, 1, '#991b1b');
+      px(ctx, 7, 13, 3, 2, '#fca5a5');
+      break;
     case 'imperial_greatsword':
       px(ctx, 5, 16, 4, 4, '#4f2814');
       px(ctx, 7, 13, 8, 3, '#f0c858');

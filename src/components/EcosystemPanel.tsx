@@ -156,9 +156,9 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
               {eco.events.length === 0 ? (
                 <p className="text-[11px] text-[#7a5b40]">The realm is quiet for now.</p>
               ) : (
-                eco.events.map((ev) => (
+                eco.events.map((ev, idx) => (
                   <div
-                    key={ev.id}
+                    key={ev.id ? `${ev.id}-${idx}` : `ev-${ev.day}-${idx}`}
                     className="flex items-start justify-between gap-2 rounded-md border border-[#4a311f]/15 bg-[#f7ebd1]/70 px-2.5 py-1.5"
                   >
                     <div className="min-w-0">
@@ -189,9 +189,9 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
               <span>Discovered Landmarks</span>
             </div>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {landmarks.map((lm) => (
+              {landmarks.map((lm, idx) => (
                 <div
-                  key={lm.id}
+                  key={lm.id ? `${lm.id}-${idx}` : `lm-${lm.label}-${lm.tx}-${lm.ty}-${idx}`}
                   className="flex items-center justify-between gap-2 rounded-md border border-[#4a311f]/15 bg-[#f7ebd1]/65 px-2.5 py-1.5"
                 >
                   <div className="min-w-0">
@@ -232,10 +232,10 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
                 <span>Abducted Villagers</span>
               </div>
               <div className="flex flex-col gap-2">
-                {activeCaptives.map((cap) => {
+                {activeCaptives.map((cap, idx) => {
                   const tribe = eco.goblinTribes.find((t) => t.id === cap.tribeId);
                   return (
-                    <div key={cap.id} className="rounded-md border border-[#c4453c]/40 bg-white/80 p-2.5">
+                    <div key={cap.id || `gcap-${idx}`} className="rounded-md border border-[#c4453c]/40 bg-white/80 p-2.5">
                       <div className="flex items-center justify-between">
                         <div className="text-xs font-bold text-[#4d1410]">{cap.villagerName}</div>
                         <span className="text-[10px] font-semibold text-[#8c322c]">
@@ -283,7 +283,7 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
           )}
 
           <div className="flex flex-col gap-2">
-            {eco.goblinTribes.map((t) => {
+            {eco.goblinTribes.map((t, idx) => {
               const badgeClass =
                 t.disposition === 'friendly'
                   ? 'bg-[#d4f2d4] text-[#1f5e24] border-[#51a357]'
@@ -292,7 +292,7 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
                     : 'bg-[#fad4d2] text-[#7a1e18] border-[#c4453c]';
               const relPct = Math.round(((t.relationScore + 100) / 200) * 100);
               return (
-                <div key={t.id} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
+                <div key={t.id || `tribe-${idx}`} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-1.5">
@@ -518,11 +518,11 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
       {/* DRAGONS */}
       {sub === 'dragons' && (
         <div className="flex flex-col gap-2">
-          {eco.dragons.map((d) => {
+          {eco.dragons.map((d, idx) => {
             const dead = d.state === 'dead';
             const hpPct = Math.max(0, Math.min(100, Math.round((d.hp / d.maxHp) * 100)));
             return (
-              <div key={d.id} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
+              <div key={d.id || `dragon-${idx}`} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
@@ -650,10 +650,10 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
               <p className="text-[11px] text-[#5e3a73]">Tidak ada tahanan dewasa saat ini.</p>
             ) : (
               <div className="flex flex-col gap-2">
-                {activeElfCaptives.map((cap) => {
+                {activeElfCaptives.map((cap, idx) => {
                   const s = elfCiv.settlements.find((x) => x.id === cap.elfSettlementId);
                   return (
-                    <div key={cap.id} className="rounded border border-[#7c2da8]/30 bg-white/85 p-2 text-[11px]">
+                    <div key={cap.id || `ecap-${idx}`} className="rounded border border-[#7c2da8]/30 bg-white/85 p-2 text-[11px]">
                       <div className="flex flex-wrap items-center justify-between gap-1">
                         <span className="font-bold text-[#341047]">
                           {cap.villagerName} ({cap.ageStage}) · dari {cap.fromSettlement}
@@ -707,8 +707,8 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
             <div className="rounded-lg border border-[#1f6e5c]/35 bg-[#ebf7f5] p-2.5 text-[11px]">
               <div className="mb-1 font-bold text-[#155748]">Kelompokmu (Penyelamatan Tahanan)</div>
               <div className="flex flex-wrap gap-1.5">
-                {elfCiv.companions.map((c) => (
-                  <span key={c.id} className="rounded border border-[#1f6e5c]/30 bg-white px-2 py-0.5 text-[10px] font-bold text-[#1f5448]">
+                {elfCiv.companions.map((c, idx) => (
+                  <span key={c.id || `comp-${idx}`} className="rounded border border-[#1f6e5c]/30 bg-white px-2 py-0.5 text-[10px] font-bold text-[#1f5448]">
                     {c.name} · {c.role} ({c.fromSettlement})
                   </span>
                 ))}
@@ -718,11 +718,11 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
 
           {/* High Elf & Dark Elf Settlements */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {elfCiv.settlements.map((s) => {
+            {elfCiv.settlements.map((s, idx) => {
               const isDark = s.faction === 'dark_elf';
               return (
                 <div
-                  key={s.id}
+                  key={s.id || `elf-s-${idx}`}
                   className={`rounded-lg border p-2.5 text-[11px] ${
                     isDark ? 'border-[#7c2da8]/35 bg-[#f2e8f7]' : 'border-[#2e7d63]/35 bg-[#e8f6f1]'
                   }`}
