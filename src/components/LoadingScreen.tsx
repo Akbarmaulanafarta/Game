@@ -51,7 +51,7 @@ export function LoadingScreen({ visible, progress, status }: LoadingScreenProps)
       <div className="relative flex w-full max-w-sm flex-col items-center gap-5">
         <div className="relative">
           <img
-            src="./pwa-192x192.png"
+            src="./app-icon-192.png"
             alt="Elaria"
             className="pixel-canvas h-24 w-24 rounded-2xl border-2 border-[#f4c66a]/70 shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
           />
