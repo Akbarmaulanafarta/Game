@@ -53,6 +53,8 @@ import { TradeConfirmModal } from './components/TradeConfirmModal';
 import { WorldNpcModal } from './components/WorldNpcModal';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ItemIcon } from './components/PixelSprite';
 import { TouchControls } from './components/TouchControls';
 import { DEFAULT_APPEARANCE, HOTBAR_SIZE, ITEMS, QUESTS, formatGameTime } from './game/constants';
@@ -445,14 +447,17 @@ export default function App() {
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setModal('customize')}
-              className="wood-button flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap"
-            >
-              <Shirt className="h-4 w-4" />
-              Customize Traveler
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModal('customize')}
+                className="wood-button flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap"
+              >
+                <Shirt className="h-4 w-4" />
+                Customize Traveler
+              </button>
+              <PWAInstallButton />
+            </div>
 
             <div className="text-xs font-medium text-[#f5ecd6]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
               WASD move · Click/Space attack · E interact · Q dodge · I bag · K craft · J quests · M map
@@ -1382,6 +1387,7 @@ export default function App() {
                 <RotateCcw className="h-4 w-4" />
                 New World
               </button>
+              <PWAInstallButton compact />
             </div>
           </div>
         </div>
@@ -1568,6 +1574,8 @@ export default function App() {
           engine={engineRef.current}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
