@@ -1,0 +1,217 @@
+﻿2026-12-21T04:20:53.3345820Z Current runner version: '2.338.2'
+2026-12-21T04:20:53.3371469Z ##[group]Runner Image Provisioner
+2026-12-21T04:20:53.3372407Z Hosted Compute Agent
+2026-12-21T04:20:53.3373133Z Version: 20261207.648
+2026-12-21T04:20:53.3373806Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-21T04:20:53.3374573Z Build Date: 2026-12-07T12:11:09Z
+2026-12-21T04:20:53.3375369Z Worker ID: {fa181524-80a8-403b-ab24-511ed07c7f6e}
+2026-12-21T04:20:53.3376114Z Region: westcentralus
+2026-12-21T04:20:53.3376853Z Cloud: Azure
+2026-12-21T04:20:53.3377434Z ##[endgroup]
+2026-12-21T04:20:53.3378984Z ##[group]Operating System
+2026-12-21T04:20:53.3379745Z Ubuntu
+2026-12-21T04:20:53.3380351Z 26.04.1
+2026-12-21T04:20:53.3380937Z LTS
+2026-12-21T04:20:53.3381535Z ##[endgroup]
+2026-12-21T04:20:53.3382129Z ##[group]Runner Image
+2026-12-21T04:20:53.3382805Z Image: ubuntu-26.04
+2026-12-21T04:20:53.3383409Z Version: 20261214.36.1
+2026-12-21T04:20:53.3384789Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-21T04:20:53.3386355Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36
+2026-12-21T04:20:53.3387783Z ##[endgroup]
+2026-12-21T04:20:53.3389134Z ##[group]GITHUB_TOKEN Permissions
+2026-12-21T04:20:53.3391447Z Contents: read
+2026-12-21T04:20:53.3392083Z Metadata: read
+2026-12-21T04:20:53.3392752Z ##[endgroup]
+2026-12-21T04:20:53.3394857Z Secret source: Actions
+2026-12-21T04:20:53.3395779Z Cache mode: write
+2026-12-21T04:20:53.3396674Z Prepare workflow directory
+2026-12-21T04:20:53.3736353Z Prepare all required actions
+2026-12-21T04:20:53.3784968Z Getting action download info
+2026-12-21T04:20:53.7463563Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-21T04:20:53.8331512Z Download action repository 'actions/setup-node@v4' (SHA:49933ea5288caeca8642d1e84afbd3f7d6820020)
+2026-12-21T04:20:53.8993151Z Download action repository 'actions/setup-java@v4' (SHA:cf277c60eb25467037889841efdb72551f06f6c3)
+2026-12-21T04:20:54.4501732Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-21T04:20:54.6782006Z Complete job name: build
+2026-12-21T04:20:54.7862256Z ##[group]Run actions/checkout@v4
+2026-12-21T04:20:54.7863750Z with:
+2026-12-21T04:20:54.7864704Z   repository: Akbarmaulanafarta/Game
+2026-12-21T04:20:54.7874742Z   token: ***
+2026-12-21T04:20:54.7875678Z   ssh-strict: true
+2026-12-21T04:20:54.7876629Z   ssh-user: git
+2026-12-21T04:20:54.7877595Z   persist-credentials: true
+2026-12-21T04:20:54.7878855Z   clean: true
+2026-12-21T04:20:54.7879830Z   sparse-checkout-cone-mode: true
+2026-12-21T04:20:54.7881000Z   fetch-depth: 1
+2026-12-21T04:20:54.7881953Z   fetch-tags: false
+2026-12-21T04:20:54.7882915Z   show-progress: true
+2026-12-21T04:20:54.7883884Z   lfs: false
+2026-12-21T04:20:54.7884799Z   submodules: false
+2026-12-21T04:20:54.7885766Z   set-safe-directory: true
+2026-12-21T04:20:54.7886870Z   allow-unsafe-pr-checkout: false
+2026-12-21T04:20:54.7888367Z ##[endgroup]
+2026-12-21T04:20:54.8993830Z Syncing repository: Akbarmaulanafarta/Game
+2026-12-21T04:20:54.8998250Z ##[group]Getting Git version info
+2026-12-21T04:20:54.9000847Z Working directory is '/home/runner/work/Game/Game'
+2026-12-21T04:20:54.9004094Z [command]/usr/bin/git version
+2026-12-21T04:20:54.9005896Z git version 2.56.1
+2026-12-21T04:20:54.9011400Z ##[endgroup]
+2026-12-21T04:20:54.9028145Z Temporarily overriding HOME='/home/runner/work/_temp/88b48ab4-a075-4808-b4cf-7a17c73e6871' before making global git config changes
+2026-12-21T04:20:54.9033696Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-21T04:20:54.9037979Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Game/Game
+2026-12-21T04:20:54.9100006Z Deleting the contents of '/home/runner/work/Game/Game'
+2026-12-21T04:20:54.9103959Z ##[group]Initializing the repository
+2026-12-21T04:20:54.9109563Z [command]/usr/bin/git init /home/runner/work/Game/Game
+2026-12-21T04:20:54.9202185Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-21T04:20:54.9204962Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-21T04:20:54.9208094Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-21T04:20:54.9211119Z hint: call:
+2026-12-21T04:20:54.9212643Z hint:
+2026-12-21T04:20:54.9214451Z hint: 	git config --global init.defaultBranch <name>
+2026-12-21T04:20:54.9216743Z hint:
+2026-12-21T04:20:54.9219161Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-21T04:20:54.9222618Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-21T04:20:54.9225363Z hint:
+2026-12-21T04:20:54.9226925Z hint: 	git branch -m <name>
+2026-12-21T04:20:54.9229121Z hint:
+2026-12-21T04:20:54.9231321Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-21T04:20:54.9234877Z Initialized empty Git repository in /home/runner/work/Game/Game/.git/
+2026-12-21T04:20:54.9247160Z [command]/usr/bin/git remote add origin https://github.com/Akbarmaulanafarta/Game
+2026-12-21T04:20:54.9297073Z ##[endgroup]
+2026-12-21T04:20:54.9300542Z ##[group]Disabling automatic garbage collection
+2026-12-21T04:20:54.9305617Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-21T04:20:54.9355884Z ##[endgroup]
+2026-12-21T04:20:54.9358131Z ##[group]Setting up auth
+2026-12-21T04:20:54.9362998Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-21T04:20:54.9410673Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-21T04:20:54.9837176Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-21T04:20:54.9915978Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-21T04:20:55.0206003Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-21T04:20:55.0260846Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-21T04:20:55.0563278Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-21T04:20:55.0611835Z ##[endgroup]
+2026-12-21T04:20:55.0613453Z ##[group]Fetching the repository
+2026-12-21T04:20:55.0622268Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +06525d33c59829e6e070778f3e3f346a7cd0d5ec:refs/remotes/origin/main
+2026-12-21T04:20:55.7427784Z From https://github.com/Akbarmaulanafarta/Game
+2026-12-21T04:20:55.7441155Z  * [new ref]         06525d33c59829e6e070778f3e3f346a7cd0d5ec -> origin/main
+2026-12-21T04:20:55.7554297Z ##[endgroup]
+2026-12-21T04:20:55.7557045Z ##[group]Determining the checkout info
+2026-12-21T04:20:55.7559472Z ##[endgroup]
+2026-12-21T04:20:55.7560551Z [command]/usr/bin/git sparse-checkout disable
+2026-12-21T04:20:55.7564457Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-21T04:20:55.7569082Z ##[group]Checking out the ref
+2026-12-21T04:20:55.7571303Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-21T04:20:55.8353024Z Switched to a new branch 'main'
+2026-12-21T04:20:55.8358009Z branch 'main' set up to track 'origin/main'.
+2026-12-21T04:20:55.8367864Z ##[endgroup]
+2026-12-21T04:20:55.8421216Z [command]/usr/bin/git log -1 --format=%H
+2026-12-21T04:20:55.8451734Z 06525d33c59829e6e070778f3e3f346a7cd0d5ec
+2026-12-21T04:20:55.8887362Z ##[group]Run actions/setup-node@v4
+2026-12-21T04:20:55.8888453Z with:
+2026-12-21T04:20:55.8889535Z   node-version: 22
+2026-12-21T04:20:55.8890424Z   always-auth: false
+2026-12-21T04:20:55.8892032Z   check-latest: false
+2026-12-21T04:20:55.8903673Z   token: ***
+2026-12-21T04:20:55.8904530Z ##[endgroup]
+2026-12-21T04:20:56.2810111Z Found in cache @ /opt/hostedtoolcache/node/22.24.0/x64
+2026-12-21T04:20:56.2814654Z (node:2390) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-21T04:20:56.2819490Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-21T04:20:56.2823451Z ##[group]Environment details
+2026-12-21T04:20:56.6650410Z node: v22.24.0
+2026-12-21T04:20:56.6651295Z npm: 10.9.9
+2026-12-21T04:20:56.6651737Z yarn: 1.22.22
+2026-12-21T04:20:56.6652777Z ##[endgroup]
+2026-12-21T04:20:56.6865267Z ##[group]Run actions/setup-java@v4
+2026-12-21T04:20:56.6865704Z with:
+2026-12-21T04:20:56.6866052Z   distribution: temurin
+2026-12-21T04:20:56.6866418Z   java-version: 17
+2026-12-21T04:20:56.6866759Z   java-package: jdk
+2026-12-21T04:20:56.6867106Z   check-latest: false
+2026-12-21T04:20:56.6867457Z   server-id: github
+2026-12-21T04:20:56.6867836Z   server-username: GITHUB_ACTOR
+2026-12-21T04:20:56.6868234Z   server-password: GITHUB_TOKEN
+2026-12-21T04:20:56.6868838Z   overwrite-settings: true
+2026-12-21T04:20:56.6869217Z   job-status: success
+2026-12-21T04:20:56.6872015Z   token: ***
+2026-12-21T04:20:56.6872363Z ##[endgroup]
+2026-12-21T04:20:56.8597308Z ##[warning]setup-java v4 is deprecated and will no longer receive updates. Please migrate to actions/setup-java@v5.
+2026-12-21T04:20:56.8604754Z ##[group]Installed distributions
+2026-12-21T04:20:56.8637705Z Resolved Java 17.0.21+2 from tool-cache
+2026-12-21T04:20:56.8638969Z Setting Java 17.0.21+2 as the default
+2026-12-21T04:20:56.8644437Z (node:2421) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-21T04:20:56.8645577Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-21T04:20:56.8647890Z Creating toolchains.xml for JDK version 17 from temurin
+2026-12-21T04:20:56.8718876Z Writing to /home/runner/.m2/toolchains.xml
+2026-12-21T04:20:56.8719457Z 
+2026-12-21T04:20:56.8719728Z Java configuration:
+2026-12-21T04:20:56.8720260Z   Distribution: temurin
+2026-12-21T04:20:56.8720784Z   Version: 17.0.21+2
+2026-12-21T04:20:56.8721379Z   Path: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-21T04:20:56.8721813Z 
+2026-12-21T04:20:56.8722336Z ##[endgroup]
+2026-12-21T04:20:56.8726326Z Creating settings.xml with server-id: github
+2026-12-21T04:20:56.8773330Z Writing to /home/runner/.m2/settings.xml
+2026-12-21T04:20:56.8977541Z ##[group]Run npm install
+2026-12-21T04:20:56.8978221Z [36;1mnpm install[0m
+2026-12-21T04:20:56.8979131Z [36;1mnpm install @capacitor/core@7 @capacitor/android@7[0m
+2026-12-21T04:20:56.8979911Z [36;1mnpm install -D @capacitor/cli@7[0m
+2026-12-21T04:20:56.9045623Z shell: /usr/bin/bash -e {0}
+2026-12-21T04:20:56.9046056Z env:
+2026-12-21T04:20:56.9046520Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-21T04:20:56.9047292Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-21T04:20:56.9048234Z ##[endgroup]
+2026-12-21T04:21:06.7862050Z npm error code ERESOLVE
+2026-12-21T04:21:06.7862783Z npm error ERESOLVE could not resolve
+2026-12-21T04:21:06.7863275Z npm error
+2026-12-21T04:21:06.7863773Z npm error While resolving: vite@8.4.4
+2026-12-21T04:21:06.7864363Z npm error Found: esbuild@0.25.12
+2026-12-21T04:21:06.7864886Z npm error node_modules/esbuild
+2026-12-21T04:21:06.7865633Z npm error   dev esbuild@"^0.25.0" from the root project
+2026-12-21T04:21:06.7866205Z npm error
+2026-12-21T04:21:06.7866722Z npm error Could not resolve dependency:
+2026-12-21T04:21:06.7867501Z npm error peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.4
+2026-12-21T04:21:06.7868160Z npm error node_modules/vite
+2026-12-21T04:21:06.7869109Z npm error   vite@"^8.3.0" from the root project
+2026-12-21T04:21:06.7869957Z npm error   peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+2026-12-21T04:21:06.7871178Z npm error   node_modules/@tailwindcss/vite
+2026-12-21T04:21:06.7871939Z npm error     @tailwindcss/vite@"^4.3.3" from the root project
+2026-12-21T04:21:06.7872807Z npm error   2 more (@vitejs/plugin-react, vite-plugin-pwa)
+2026-12-21T04:21:06.7873386Z npm error
+2026-12-21T04:21:06.7873951Z npm error Conflicting peer dependency: esbuild@0.28.2
+2026-12-21T04:21:06.7874579Z npm error node_modules/esbuild
+2026-12-21T04:21:06.7875384Z npm error   peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.4
+2026-12-21T04:21:06.7876100Z npm error   node_modules/vite
+2026-12-21T04:21:06.7876701Z npm error     vite@"^8.3.0" from the root project
+2026-12-21T04:21:06.7877564Z npm error     peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+2026-12-21T04:21:06.7878371Z npm error     node_modules/@tailwindcss/vite
+2026-12-21T04:21:06.7879553Z npm error       @tailwindcss/vite@"^4.3.3" from the root project
+2026-12-21T04:21:06.7880371Z npm error     2 more (@vitejs/plugin-react, vite-plugin-pwa)
+2026-12-21T04:21:06.7880952Z npm error
+2026-12-21T04:21:06.7881490Z npm error Fix the upstream dependency conflict, or retry
+2026-12-21T04:21:06.7882262Z npm error this command with --force or --legacy-peer-deps
+2026-12-21T04:21:06.7883302Z npm error to accept an incorrect (and potentially broken) dependency resolution.
+2026-12-21T04:21:06.7884023Z npm error
+2026-12-21T04:21:06.7884340Z npm error
+2026-12-21T04:21:06.7884753Z npm error For a full report see:
+2026-12-21T04:21:06.7885542Z npm error /home/runner/.npm/_logs/2026-12-21T04_20_56_973Z-eresolve-report.txt
+2026-12-21T04:21:06.7886747Z npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-21T04_20_56_973Z-debug-0.log
+2026-12-21T04:21:06.8579155Z ##[error]Process completed with exit code 1.
+2026-12-21T04:21:06.8755508Z Post job cleanup.
+2026-12-21T04:21:07.0273162Z (node:2450) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-21T04:21:07.0274584Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-21T04:21:07.0489269Z Post job cleanup.
+2026-12-21T04:21:07.1819353Z [command]/usr/bin/git version
+2026-12-21T04:21:07.1894042Z git version 2.56.1
+2026-12-21T04:21:07.2010166Z Temporarily overriding HOME='/home/runner/work/_temp/343a8aab-9f7d-47a1-994d-4372fc57e61c' before making global git config changes
+2026-12-21T04:21:07.2012094Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-21T04:21:07.2013527Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Game/Game
+2026-12-21T04:21:07.2015936Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-21T04:21:07.2100490Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-21T04:21:07.2585498Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-21T04:21:07.2633763Z http.https://github.com/.extraheader
+2026-12-21T04:21:07.2674685Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-21T04:21:07.2705663Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-21T04:21:07.3185523Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-21T04:21:07.3271509Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-21T04:21:07.3981711Z Cleaning up orphan processes
+2026-12-21T04:21:07.4374740Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-java@v4, actions/setup-node@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
