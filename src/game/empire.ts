@@ -1,0 +1,1634 @@
+import { TILE_SIZE } from './constants';
+import {
+  advanceRegionalEconomyDay,
+  createInitialRegionalEconomy,
+  REGIONAL_COMMODITIES,
+} from './regionalEconomy';
+import {
+  TileType,
+  type CrimeCharge,
+  type CrimeType,
+  type EmpireState,
+  type ImperialDistrict,
+  type ImperialLocation,
+  type ImperialOfficial,
+  type ImperialPatrolUnit,
+  type ItemId,
+  type NpcLegalCase,
+  type PoliticalRank,
+  type WorldData,
+} from './types';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function clampTile(v: number, max: number): number {
+  return clamp(Math.round(v), 20, max - 20);
+}
+
+const POLITICAL_LADDER: PoliticalRank[] = [
+  'Rakyat Biasa',
+  'Warga Terhormat',
+  'Bangsawan Muda',
+  'Pejabat Kerajaan',
+  'Gubernur Provinsi',
+  'Penasihat Kaisar',
+  'Komandan Militer',
+];
+
+const NPC_CRIMINAL_POOL = [
+  { name: 'Rudi si Kurir', origin: 'Desa Elaria', crime: 'smuggling' as CrimeType, desc: 'Menyelundupkan rempah tanpa membayar bea.' },
+  { name: 'Mona Penjual', origin: 'Pelabuhan Valen', crime: 'illegal_trade' as CrimeType, desc: 'Menjual tumbuhan beracun tanpa izin tabib.' },
+  { name: 'Bima Pengembara', origin: 'Kota Tambang Ironpeak', crime: 'theft' as CrimeType, desc: 'Mencuri bijih tembaga dari gudang tambang.' },
+  { name: 'Garda Korup Vance', origin: 'Aurelia Grandis', crime: 'civilian_assault' as CrimeType, desc: 'Memeras warga pasar dengan mengancam penangkapan.' },
+];
+
+export function createInitialEmpireState(
+  worldWidth: number,
+  worldHeight: number,
+  _seed: number
+): EmpireState {
+  const cx = Math.floor(worldWidth / 2);
+  const cy = Math.floor(worldHeight / 2);
+  const scale = Math.min(worldWidth, worldHeight) / 384;
+
+  // Spread-out Imperial Capital, Trade Cities, Border Fortresses & Regional Towns
+  const locations: ImperialLocation[] = [
+    {
+      id: 'emp_capital',
+      name: 'Aurelia Grandis (Ibu Kota)',
+      kind: 'capital',
+      region: 'forest_meadow',
+      mapTx: clampTile(cx + 124 * scale, worldWidth),
+      mapTy: clampTile(cy - 18 * scale, worldHeight),
+      population: 680,
+      garrison: 180,
+      prosperity: 88,
+      oversightLevel: 100,
+      discovered: true,
+      specialties: REGIONAL_COMMODITIES.forest_meadow,
+    },
+    {
+      id: 'emp_trade',
+      name: 'Kota Dagang Verdan',
+      kind: 'trade_city',
+      region: 'forest_meadow',
+      mapTx: clampTile(cx + 62 * scale, worldWidth),
+      mapTy: clampTile(cy + 34 * scale, worldHeight),
+      population: 220,
+      garrison: 45,
+      prosperity: 74,
+      oversightLevel: 78,
+      discovered: true,
+      specialties: ['honey', 'livestock_produce', 'apple', 'medicinal_herb'],
+    },
+    {
+      id: 'emp_fortress',
+      name: 'Benteng Perbatasan Ironwall',
+      kind: 'border_fortress',
+      region: 'mountain',
+      mapTx: clampTile(cx - 118 * scale, worldWidth),
+      mapTy: clampTile(cy - 18 * scale, worldHeight),
+      population: 140,
+      garrison: 120,
+      prosperity: 50,
+      oversightLevel: 68,
+      discovered: false,
+      specialties: ['iron_ore', 'stone', 'copper_ore'],
+    },
+    {
+      id: 'emp_port',
+      name: 'Pelabuhan Valen',
+      kind: 'coastal_port',
+      region: 'coastal',
+      mapTx: clampTile(cx + 22 * scale, worldWidth),
+      mapTy: clampTile(cy + 132 * scale, worldHeight),
+      population: 260,
+      garrison: 52,
+      prosperity: 79,
+      oversightLevel: 64,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.coastal,
+    },
+    {
+      id: 'emp_desert',
+      name: 'Kota Gurun Solara',
+      kind: 'desert_city',
+      region: 'desert',
+      mapTx: clampTile(cx + 104 * scale, worldWidth),
+      mapTy: clampTile(cy + 108 * scale, worldHeight),
+      population: 195,
+      garrison: 48,
+      prosperity: 66,
+      oversightLevel: 48,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.desert,
+    },
+    {
+      id: 'emp_mountain',
+      name: 'Kota Tambang Ironpeak',
+      kind: 'mountain_city',
+      region: 'mountain',
+      mapTx: clampTile(cx - 52 * scale, worldWidth),
+      mapTy: clampTile(cy - 122 * scale, worldHeight),
+      population: 180,
+      garrison: 60,
+      prosperity: 71,
+      oversightLevel: 54,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.mountain,
+    },
+    {
+      id: 'emp_swamp',
+      name: 'Pos Rawa Mirewatch',
+      kind: 'swamp_outpost',
+      region: 'swamp',
+      mapTx: clampTile(cx - 102 * scale, worldWidth),
+      mapTy: clampTile(cy + 114 * scale, worldHeight),
+      population: 92,
+      garrison: 26,
+      prosperity: 44,
+      oversightLevel: 32,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.swamp,
+    },
+  ];
+
+  // 9 complete districts of the Grand Capital
+  const capitalDistricts: ImperialDistrict[] = [
+    { id: 'dist_palace', kind: 'palace', name: 'Istana Aurelia', description: 'Kediaman Kaisar dan Keluarga Kerajaan.', offsetTx: 0, offsetTy: -5 },
+    { id: 'dist_market', kind: 'main_market', name: 'Pasar Utama Kekaisaran', description: 'Pusat perdagangan antar-provinsi dan karavan.', offsetTx: -4, offsetTy: 0 },
+    { id: 'dist_noble', kind: 'noble_district', name: 'Distrik Bangsawan', description: 'Mansion keluarga bangsawan berpengaruh.', offsetTx: 5, offsetTy: -3 },
+    { id: 'dist_common', kind: 'common_housing', name: 'Permukiman Rakyat', description: 'Hunian pekerja, pengrajin, dan warga biasa.', offsetTx: -5, offsetTy: 4 },
+    { id: 'dist_barracks', kind: 'barracks', name: 'Barak Tentara Kerajaan', description: 'Pelatihan legiun dan pos komando militer.', offsetTx: 5, offsetTy: 2 },
+    { id: 'dist_prison', kind: 'prison', name: 'Penjara Kekaisaran', description: 'Tahanan kriminal warga, bangsawan, & buronan.', offsetTx: 6, offsetTy: 6 },
+    { id: 'dist_court', kind: 'courthouse', name: 'Pengadilan Tinggi', description: 'Sidang pidana, sengketa pajak, & vonis hukum.', offsetTx: 0, offsetTy: 2 },
+    { id: 'dist_harbor', kind: 'harbor', name: 'Pelabuhan Sungai Agung', description: 'Dermaga kapal dagang & bea cukai kerajaan.', offsetTx: -6, offsetTy: 7 },
+    { id: 'dist_gov', kind: 'government_hall', name: 'Balai Pemerintahan', description: 'Kantor gubernur, petugas pajak, & dewan.', offsetTx: 0, offsetTy: -1 },
+  ];
+
+  // Officials with balanced dual nature (honorable protectors AND corrupt power brokers)
+  const officials: ImperialOfficial[] = [
+    {
+      id: 'off_emperor',
+      name: 'Kaisar Alderic III',
+      title: 'Kaisar Tertinggi',
+      role: 'emperor',
+      house: 'Dinasti Aurelia',
+      reputation: 62,
+      personality: 'just',
+      interests: 'Stabilitas kekaisaran & kesejahteraan rakyat',
+      corruption: 18,
+      loyalty: 100,
+      playerRelation: 5,
+      influence: 100,
+      alive: true,
+      age: 58,
+    },
+    {
+      id: 'off_heir',
+      name: 'Pangeran Julian',
+      title: 'Pewaris Takhta',
+      role: 'royal_heir',
+      house: 'Dinasti Aurelia',
+      reputation: 48,
+      personality: 'ambitious',
+      interests: 'Memperkuat tentara & mendapat dukungan bangsawan',
+      corruption: 32,
+      loyalty: 82,
+      playerRelation: 0,
+      influence: 84,
+      alive: true,
+      age: 26,
+    },
+    {
+      id: 'off_noble_a',
+      name: 'Duke Malcor',
+      title: 'Bangsawan Utara',
+      role: 'noble',
+      house: 'Wangsa Valen',
+      reputation: -12,
+      personality: 'greedy',
+      interests: 'Hak istimewa pajak & monopoli bijih pegunungan',
+      corruption: 82,
+      loyalty: 48,
+      playerRelation: -10,
+      influence: 78,
+      alive: true,
+      age: 49,
+    },
+    {
+      id: 'off_noble_b',
+      name: 'Lady Helena',
+      title: 'Bangsawan Timur',
+      role: 'noble',
+      house: 'Wangsa Crestfall',
+      reputation: 68,
+      personality: 'compassionate',
+      interests: 'Perlindungan desa & penurunan pajak rakyat kecil',
+      corruption: 12,
+      loyalty: 88,
+      playerRelation: 18,
+      influence: 66,
+      alive: true,
+      age: 35,
+    },
+    {
+      id: 'off_gov',
+      name: 'Gubernur Darius',
+      title: 'Kepala Provinsi',
+      role: 'governor',
+      house: 'Wangsa Oakhart',
+      reputation: 24,
+      personality: 'cunning',
+      interests: 'Keseimbangan pajak & pengaruh birokrasi',
+      corruption: 54,
+      loyalty: 68,
+      playerRelation: 0,
+      influence: 72,
+      alive: true,
+      age: 46,
+    },
+    {
+      id: 'off_commander',
+      name: 'Komandan Valeria',
+      title: 'Komandan Militer',
+      role: 'military_commander',
+      house: 'Ordo Perisai Emas',
+      reputation: 82,
+      personality: 'just',
+      interests: 'Keamanan desa, melawan Goblin & monster',
+      corruption: 8,
+      loyalty: 94,
+      playerRelation: 15,
+      influence: 86,
+      alive: true,
+      age: 39,
+    },
+    {
+      id: 'off_captain',
+      name: 'Kapten Garrick',
+      title: 'Kapten Patroli Desa',
+      role: 'army_captain',
+      house: 'Legiun Perbatasan',
+      reputation: 70,
+      personality: 'strict',
+      interests: 'Disiplin patroli & melindungi rakyat biasa',
+      corruption: 14,
+      loyalty: 90,
+      playerRelation: 10,
+      influence: 48,
+      alive: true,
+      age: 34,
+    },
+    {
+      id: 'off_guard',
+      name: 'Kepala Penjaga Corvus',
+      title: 'Komandan Penjaga Kota',
+      role: 'city_guard_chief',
+      house: 'Penjaga Aurelia',
+      reputation: 38,
+      personality: 'strict',
+      interests: 'Penegakan hukum & pemberantasan penyelundupan',
+      corruption: 36,
+      loyalty: 79,
+      playerRelation: 0,
+      influence: 55,
+      alive: true,
+      age: 41,
+    },
+    {
+      id: 'off_tax',
+      name: 'Kolektor Pajak Midas',
+      title: 'Petugas Pajak Utama',
+      role: 'tax_collector',
+      house: 'Wangsa Coinwell',
+      reputation: -44,
+      personality: 'greedy',
+      interests: 'Pemasukan kas tinggi & komisi pribadi',
+      corruption: 88,
+      loyalty: 56,
+      playerRelation: -15,
+      influence: 52,
+      alive: true,
+      age: 52,
+    },
+    {
+      id: 'off_judge',
+      name: 'Hakim Agung Solon',
+      title: 'Hakim Kekaisaran',
+      role: 'judge',
+      house: 'Mahkamah Tinggi',
+      reputation: 76,
+      personality: 'just',
+      interests: 'Keadilan hukum bagi rakyat maupun bangsawan',
+      corruption: 10,
+      loyalty: 92,
+      playerRelation: 8,
+      influence: 74,
+      alive: true,
+      age: 61,
+    },
+  ];
+
+  const cap = locations[0];
+  const patrols: ImperialPatrolUnit[] = [
+    {
+      id: 'patrol_village_1',
+      label: 'Patroli Kekaisaran',
+      tx: cx + 18,
+      ty: cy + 8,
+      homeTx: cap.mapTx,
+      homeTy: cap.mapTy,
+      targetTx: cx,
+      targetTy: cy,
+      mission: 'visit_village',
+      hp: 140,
+      maxHp: 140,
+      facingLeft: true,
+    },
+    {
+      id: 'patrol_trade_1',
+      label: 'Pengawal Dagang',
+      tx: locations[1].mapTx,
+      ty: locations[1].mapTy,
+      homeTx: locations[1].mapTx,
+      homeTy: locations[1].mapTy,
+      targetTx: cx + 4,
+      targetTy: cy + 2,
+      mission: 'patrol',
+      hp: 130,
+      maxHp: 130,
+      facingLeft: false,
+    },
+  ];
+
+  return {
+    name: 'Kekaisaran Aurelia',
+    capitalId: 'emp_capital',
+    capitalDistricts,
+    locations,
+    officials,
+    justiceScore: 58,
+    corruptionScore: 44,
+    militaryProtection: 72,
+    taxRate: 12,
+    villageStatus: 'vassal',
+    taxDueGold: 45,
+    nextTaxDay: 3,
+    empireRelation: 16,
+    villageConscriptionCount: 0,
+    law: {
+      wantedLevel: 0,
+      activeCharges: [],
+      investigationProgress: 0,
+      courtVerdict: null,
+      playerPrison: {
+        jailed: false,
+        sentenceDays: 0,
+        remainingDays: 0,
+        fineAmount: 0,
+        confiscatedItems: [],
+        escapeAttempts: 0,
+      },
+      npcCases: [
+        {
+          id: 'ncase_init_1',
+          npcName: 'Rudi si Kurir',
+          npcOrigin: 'Desa Elaria',
+          crimeType: 'smuggling',
+          description: 'Tertangkap membawa rempah selundupan tanpa dokumen bea.',
+          status: 'trial',
+          sentenceDays: 2,
+          dayStarted: 1,
+        },
+      ],
+      totalFinesPaid: 0,
+    },
+    economy: createInitialRegionalEconomy(locations),
+    politics: {
+      playerRank: 'Rakyat Biasa',
+      politicalInfluence: 6,
+      nobleSupport: 10,
+      monarchName: 'Kaisar Alderic III',
+      monarchTitle: 'Kaisar Tertinggi',
+      monarchAge: 58,
+      monarchHealth: 86,
+      heirName: 'Pangeran Julian',
+      dynastyName: 'Dinasti Aurelia',
+      successionRisk: 18,
+      crisis: 'none',
+      activeWars: [
+        {
+          id: 'war_goblin_border',
+          opponent: 'Suku Goblin Ironcrag',
+          kind: 'goblin',
+          intensity: 1,
+          dayStarted: 1,
+          playerJoined: false,
+          borderShift: 0,
+        },
+      ],
+      peaceTreaties: 0,
+      successionHistory: ['Kaisar Alderic III naik takhta setelah menyatukan provinsi tengah.'],
+    },
+    patrols,
+    lastDailySimDay: 1,
+    warImpactNote: 'Perbatasan utara waspada terhadap penyerbuan Goblin.',
+  };
+}
+
+export function normalizeEmpireState(
+  raw: Partial<EmpireState> | undefined,
+  worldWidth: number,
+  worldHeight: number,
+  seed: number
+): EmpireState {
+  if (!raw || !Array.isArray(raw.locations) || !raw.law || !raw.politics || !raw.economy) {
+    return createInitialEmpireState(worldWidth, worldHeight, seed);
+  }
+  const fb = createInitialEmpireState(worldWidth, worldHeight, seed);
+  return {
+    ...fb,
+    ...raw,
+    capitalDistricts: Array.isArray(raw.capitalDistricts) ? raw.capitalDistricts : fb.capitalDistricts,
+    locations: raw.locations.map((l) => ({ ...l })),
+    officials: Array.isArray(raw.officials) ? raw.officials.map((o) => ({ ...o })) : fb.officials,
+    law: {
+      ...fb.law,
+      ...raw.law,
+      activeCharges: Array.isArray(raw.law.activeCharges) ? raw.law.activeCharges.map((c) => ({ ...c })) : [],
+      npcCases: Array.isArray(raw.law.npcCases) ? raw.law.npcCases.map((n) => ({ ...n })) : fb.law.npcCases,
+      playerPrison: {
+        ...fb.law.playerPrison,
+        ...(raw.law.playerPrison ?? {}),
+        confiscatedItems: Array.isArray(raw.law.playerPrison?.confiscatedItems)
+          ? raw.law.playerPrison.confiscatedItems.map((x) => ({ ...x }))
+          : [],
+      },
+    },
+    economy: {
+      ...fb.economy,
+      ...raw.economy,
+      markets: Array.isArray(raw.economy.markets) ? raw.economy.markets.map((m) => ({ ...m })) : fb.economy.markets,
+      caravans: Array.isArray(raw.economy.caravans) ? raw.economy.caravans.map((c) => ({ ...c })) : fb.economy.caravans,
+    },
+    politics: {
+      ...fb.politics,
+      ...raw.politics,
+      activeWars: Array.isArray(raw.politics.activeWars) ? raw.politics.activeWars.map((w) => ({ ...w })) : fb.politics.activeWars,
+      successionHistory: Array.isArray(raw.politics.successionHistory)
+        ? raw.politics.successionHistory.slice(0, 12)
+        : fb.politics.successionHistory,
+    },
+    patrols: Array.isArray(raw.patrols) ? raw.patrols.map((p) => ({ ...p })) : fb.patrols,
+  };
+}
+
+export function addImperialCharge(
+  empire: EmpireState,
+  type: CrimeType,
+  description: string,
+  severity: number,
+  day: number
+): CrimeCharge {
+  const charge: CrimeCharge = {
+    id: `chg_${day}_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+    type,
+    description,
+    severity: clamp(severity, 1, 5),
+    fineAmount: severity * 55,
+    jailDays: Math.max(1, severity),
+    dayCommitted: day,
+    investigated: false,
+  };
+  empire.law.activeCharges.unshift(charge);
+  if (empire.law.activeCharges.length > 15) empire.law.activeCharges.length = 15;
+  empire.law.wantedLevel = clamp(empire.law.wantedLevel + Math.ceil(severity * 0.7), 0, 5);
+  empire.law.investigationProgress = clamp(empire.law.investigationProgress + severity * 18, 0, 100);
+  empire.empireRelation = clamp(empire.empireRelation - severity * 6, -100, 100);
+  return charge;
+}
+
+export function getNextPoliticalRank(current: PoliticalRank): {
+  next: PoliticalRank | null;
+  reqRep: number;
+  reqInfluence: number;
+  reqSupport: number;
+  reqGold: number;
+} {
+  const idx = POLITICAL_LADDER.indexOf(current);
+  if (idx === -1 || idx >= POLITICAL_LADDER.length - 1) {
+    return { next: null, reqRep: 0, reqInfluence: 0, reqSupport: 0, reqGold: 0 };
+  }
+  const reqs = [
+    { reqRep: 20, reqInfluence: 14, reqSupport: 15, reqGold: 80 },
+    { reqRep: 35, reqInfluence: 28, reqSupport: 30, reqGold: 220 },
+    { reqRep: 50, reqInfluence: 44, reqSupport: 46, reqGold: 380 },
+    { reqRep: 64, reqInfluence: 60, reqSupport: 62, reqGold: 560 },
+    { reqRep: 78, reqInfluence: 76, reqSupport: 76, reqGold: 780 },
+    { reqRep: 84, reqInfluence: 82, reqSupport: 80, reqGold: 900 },
+  ];
+  return { next: POLITICAL_LADDER[idx + 1], ...reqs[idx] };
+}
+
+export function stepEmpirePatrols(
+  empire: EmpireState,
+  villageTx: number,
+  villageTy: number,
+  dt: number
+): void {
+  for (let i = 0; i < empire.patrols.length; i++) {
+    const p = empire.patrols[i];
+    const dx = p.targetTx - p.tx;
+    const dy = p.targetTy - p.ty;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 1.2) {
+      // Alternate naturally between visiting the village and patrolling back toward capital/road
+      if (Math.hypot(p.targetTx - villageTx, p.targetTy - villageTy) < 12) {
+        p.targetTx = p.homeTx + (Math.random() - 0.5) * 10;
+        p.targetTy = p.homeTy + (Math.random() - 0.5) * 10;
+        p.mission = Math.random() < 0.35 ? 'tax_inspect' : 'patrol';
+      } else {
+        p.targetTx = villageTx + (Math.random() - 0.5) * 10;
+        p.targetTy = villageTy + (Math.random() - 0.5) * 10;
+        p.mission = Math.random() < 0.5 ? 'visit_village' : 'patrol';
+      }
+    } else {
+      const speed = 1.65;
+      p.tx += (dx / dist) * speed * dt;
+      p.ty += (dy / dist) * speed * dt;
+      p.facingLeft = dx < 0;
+    }
+  }
+}
+
+export function advanceEmpireDay(
+  empire: EmpireState,
+  day: number,
+  _villageRep: number
+): {
+  events: { kind: 'imperial_tax' | 'law_case' | 'royal_succession' | 'rebellion' | 'civil_war' | 'empire_edict' | 'prison_event'; title: string; detail: string }[];
+  prisonReleased: boolean;
+  taxOverdue: boolean;
+} {
+  const events: { kind: 'imperial_tax' | 'law_case' | 'royal_succession' | 'rebellion' | 'civil_war' | 'empire_edict' | 'prison_event'; title: string; detail: string }[] = [];
+  let prisonReleased = false;
+  let taxOverdue = false;
+
+  if (day <= empire.lastDailySimDay) return { events, prisonReleased, taxOverdue };
+  empire.lastDailySimDay = day;
+
+  // 1. Regional economy organic drift
+  advanceRegionalEconomyDay(empire.economy);
+
+  // 2. Player prison countdown
+  if (empire.law.playerPrison.jailed) {
+    empire.law.playerPrison.remainingDays = Math.max(0, empire.law.playerPrison.remainingDays - 1);
+    if (empire.law.playerPrison.remainingDays <= 0) {
+      empire.law.playerPrison.jailed = false;
+      empire.law.wantedLevel = 0;
+      empire.law.activeCharges = [];
+      empire.law.investigationProgress = 0;
+      prisonReleased = true;
+      events.push({
+        kind: 'prison_event',
+        title: 'Bebas dari Penjara Kekaisaran',
+        detail: 'Masa hukumanmu selesai. Kamu dibebaskan kembali ke dunia.',
+      });
+    }
+  }
+
+  // 3. Law investigation progression when wanted
+  if (empire.law.wantedLevel > 0 && !empire.law.playerPrison.jailed) {
+    empire.law.investigationProgress = clamp(empire.law.investigationProgress + 12, 0, 100);
+    for (const c of empire.law.activeCharges) {
+      if (!c.investigated && empire.law.investigationProgress >= 50) c.investigated = true;
+    }
+  }
+
+  // 4. NPC Legal Cases lifecycle (NPCs can commit crimes, be tried, fined, or jailed!)
+  for (const nc of empire.law.npcCases) {
+    if (nc.status === 'investigating') {
+      nc.status = 'trial';
+    } else if (nc.status === 'trial') {
+      nc.status = Math.random() < 0.55 ? 'jailed' : Math.random() < 0.75 ? 'fined' : 'acquitted';
+      events.push({
+        kind: 'law_case',
+        title: `Putusan Pengadilan: ${nc.npcName}`,
+        detail:
+          nc.status === 'jailed'
+            ? `${nc.npcName} divonis penjara ${nc.sentenceDays} hari atas ${nc.crimeType}.`
+            : nc.status === 'fined'
+              ? `${nc.npcName} dikenai denda kekaisaran.`
+              : `${nc.npcName} dibebaskan karena kurang bukti.`,
+      });
+    }
+  }
+  if (day % 3 === 0 && empire.law.npcCases.length < 8) {
+    const pick = NPC_CRIMINAL_POOL[Math.floor(Math.random() * NPC_CRIMINAL_POOL.length)];
+    const nc: NpcLegalCase = {
+      id: `ncase_${day}_${Date.now()}`,
+      npcName: pick.name,
+      npcOrigin: pick.origin,
+      crimeType: pick.crime,
+      description: pick.desc,
+      status: 'investigating',
+      sentenceDays: 1 + Math.floor(Math.random() * 3),
+      dayStarted: day,
+    };
+    empire.law.npcCases.unshift(nc);
+  }
+
+  // 5. Tax cycle for vassal villages
+  if (empire.villageStatus === 'vassal' && day >= empire.nextTaxDay) {
+    if (empire.taxDueGold > 0) {
+      taxOverdue = true;
+      empire.empireRelation = clamp(empire.empireRelation - 6, -100, 100);
+      events.push({
+        kind: 'imperial_tax',
+        title: 'Tagihan Pajak Kekaisaran',
+        detail: `Petugas pajak menagih ${empire.taxDueGold}g dari Desa Elaria (tarif ${empire.taxRate}%).`,
+      });
+    } else {
+      empire.taxDueGold = Math.round(30 + empire.taxRate * 2.5 + empire.politics.activeWars.length * 15);
+      empire.nextTaxDay = day + 4;
+    }
+  }
+
+  // 6. Monarch aging, health, succession & political crises
+  const pol = empire.politics;
+  if (day % 5 === 0) pol.monarchAge += 1;
+  pol.monarchHealth = clamp(pol.monarchHealth - (pol.monarchAge > 62 ? 4 : 1), 10, 100);
+  pol.successionRisk = clamp(
+    (pol.monarchAge > 60 ? 30 : 12) + Math.round(empire.corruptionScore * 0.45) + (pol.crisis !== 'none' ? 20 : 0),
+    0,
+    100
+  );
+
+  // Natural death / abdication / succession
+  if (pol.monarchHealth <= 20 || (pol.monarchAge >= 72 && Math.random() < 0.2)) {
+    const oldMonarch = pol.monarchName;
+    pol.monarchName = pol.heirName;
+    pol.monarchAge = 28 + Math.floor(Math.random() * 10);
+    pol.monarchHealth = 92;
+    pol.heirName = `Pangeran ${['Cedric', 'Aurelian', 'Lukas', 'Seraphine'][Math.floor(Math.random() * 4)]}`;
+    const note = `Hari ${day}: ${oldMonarch} turun takhta/mangkat. ${pol.monarchName} naik takhta.`;
+    pol.successionHistory.unshift(note);
+    if (pol.successionHistory.length > 10) pol.successionHistory.length = 10;
+    if (empire.corruptionScore >= 50) {
+      pol.crisis = 'succession_crisis';
+      events.push({
+        kind: 'royal_succession',
+        title: `Krisis Suksesi: ${pol.monarchName}`,
+        detail: `${note} Keluarga bangsawan saling berebut pengaruh!`,
+      });
+    } else {
+      events.push({
+        kind: 'royal_succession',
+        title: `Penobatan Baru: ${pol.monarchName}`,
+        detail: note,
+      });
+    }
+  }
+
+  // Rebellions / Civil war / War impact on villages
+  if (pol.crisis === 'none' && empire.taxRate >= 22 && empire.corruptionScore >= 55 && Math.random() < 0.16) {
+    pol.crisis = 'peasant_rebellion';
+    pol.activeWars.push({
+      id: `war_reb_${day}`,
+      opponent: 'Pemberontak Rakyat',
+      kind: 'rebellion',
+      intensity: 2,
+      dayStarted: day,
+      playerJoined: false,
+      borderShift: -4,
+    });
+    empire.warImpactNote = 'Pemberontakan rakyat memicu kenaikan pajak darurat & kelangkaan pangan!';
+    events.push({
+      kind: 'rebellion',
+      title: 'Pemberontakan Rakyat Meletus!',
+      detail: 'Pajak tinggi & korupsi memicu perlawanan di provinsi luar.',
+    });
+  } else if (pol.crisis === 'succession_crisis' && Math.random() < 0.15) {
+    pol.crisis = 'civil_war';
+    pol.activeWars.push({
+      id: `war_civ_${day}`,
+      opponent: 'Faksi Wangsa Valen',
+      kind: 'civil_war',
+      intensity: 3,
+      dayStarted: day,
+      playerJoined: false,
+      borderShift: -8,
+    });
+    empire.warImpactNote = 'Perang saudara antar-bangsawan mengganggu jalur karavan & merekrut warga!';
+    events.push({
+      kind: 'civil_war',
+      title: 'Perang Saudara Kekaisaran!',
+      detail: 'Faksi bangsawan berhadapan memperebutkan takhta Aurelia.',
+    });
+  }
+
+  // Occasional conscription notice during active wars
+  if (pol.activeWars.length > 0 && Math.random() < 0.18) {
+    empire.villageConscriptionCount += 1;
+    empire.warImpactNote = `Dampak perang: ${pol.activeWars.length} konflik aktif, pajak +${pol.activeWars.length * 10}%, perekrutan tentara meningkat.`;
+  } else if (pol.activeWars.length === 0) {
+    empire.warImpactNote = 'Kekaisaran damai. Karavan dagang berjalan lancar.';
+  }
+
+  // Officials justice vs corruption summary
+  const avgCorr = Math.round(
+    empire.officials.reduce((sum, o) => sum + o.corruption, 0) / Math.max(1, empire.officials.length)
+  );
+  empire.corruptionScore = clamp(Math.round(avgCorr), 5, 95);
+  empire.justiceScore = clamp(100 - Math.round(avgCorr * 0.72) + (empire.militaryProtection > 60 ? 10 : 0), 10, 98);
+
+  return { events, prisonReleased, taxOverdue };
+}
+
+export function getConfiscatableItems(items: { item: ItemId; count: number }[]): ItemId[] {
+  const illegalSet = new Set<ItemId>([
+    'stolen_chalice',
+    'forbidden_tome',
+    'smuggled_spice',
+    'smuggled_silk',
+    'toxic_plant',
+  ]);
+  return items.filter((x) => illegalSet.has(x.item) && x.count > 0).map((x) => x.item);
+}
+
+// ============================================================
+// Imperial Settlement Layout, Clearing, Collision & Protection
+// ============================================================
+
+export type ImperialStructureKind =
+  | 'palace'
+  | 'government_hall'
+  | 'noble_mansion'
+  | 'courthouse'
+  | 'barracks'
+  | 'prison'
+  | 'house_common'
+  | 'house_desert'
+  | 'house_mountain'
+  | 'house_port'
+  | 'house_swamp'
+  | 'market_stall'
+  | 'warehouse'
+  | 'watchtower'
+  | 'wall_h'
+  | 'wall_v'
+  | 'gate_south'
+  | 'gate_side'
+  | 'keep_fortress'
+  | 'keep_trade'
+  | 'keep_port'
+  | 'keep_desert'
+  | 'keep_mountain'
+  | 'keep_swamp'
+  | 'harbor_pier'
+  | 'fountain'
+  | 'sanctuary'
+  | 'banner_lamp';
+
+export interface ImperialStructure {
+  kind: ImperialStructureKind;
+  /** Center offset in world pixels relative to location tile center */
+  dx: number;
+  /** Base / foot anchor offset in world pixels relative to location tile center (for Y-sort) */
+  dy: number;
+  /** Visual width in pixels */
+  w: number;
+  /** Visual height in pixels */
+  h: number;
+  /** Whether player/entities collide with this structure */
+  solid: boolean;
+  /** Collision box width (pixels) */
+  colW: number;
+  /** Collision box height (pixels) */
+  colH: number;
+  /** Optional collision center Y offset relative to dy */
+  colOy?: number;
+  /** Optional short label */
+  label?: string;
+  /** Visual color variant */
+  variant?: number;
+}
+
+export interface ImperialLayout {
+  locId: string;
+  isCapital: boolean;
+  /** Half-width in tiles for full protected settlement footprint */
+  halfW: number;
+  /** Half-height in tiles for full protected settlement footprint */
+  halfH: number;
+  /** Extra south road tiles beyond halfH */
+  roadSouthTiles: number;
+  structures: ImperialStructure[];
+}
+
+const imperialLayoutCache = new Map<string, ImperialLayout>();
+
+function makeCapitalLayout(locId: string): ImperialLayout {
+  const T = TILE_SIZE;
+  const structures: ImperialStructure[] = [];
+
+  // --- Perimeter Stone Walls (horizontal north & south with open South Gate) ---
+  for (let tx = -8; tx <= 8; tx++) {
+    structures.push({
+      kind: 'wall_h',
+      dx: tx * T,
+      dy: -8.5 * T,
+      w: T,
+      h: 28,
+      solid: true,
+      colW: T,
+      colH: 18,
+      colOy: -9,
+    });
+    // Leave 3-tile opening at tx in [-1, 1] for the Grand South City Gate
+    if (tx < -1 || tx > 1) {
+      structures.push({
+        kind: 'wall_h',
+        dx: tx * T,
+        dy: 9.5 * T,
+        w: T,
+        h: 28,
+        solid: true,
+        colW: T,
+        colH: 18,
+        colOy: -9,
+      });
+    }
+  }
+  // --- Perimeter Stone Walls (vertical west & east with open Side Gates at ty in [0,1]) ---
+  for (let ty = -7; ty <= 8; ty++) {
+    if (ty !== 0 && ty !== 1) {
+      structures.push({
+        kind: 'wall_v',
+        dx: -9.5 * T,
+        dy: ty * T,
+        w: 22,
+        h: T + 6,
+        solid: true,
+        colW: 20,
+        colH: T,
+        colOy: -16,
+      });
+      structures.push({
+        kind: 'wall_v',
+        dx: 9.5 * T,
+        dy: ty * T,
+        w: 22,
+        h: T + 6,
+        solid: true,
+        colW: 20,
+        colH: T,
+        colOy: -16,
+      });
+    }
+  }
+
+  // --- 4 Corner Watchtowers ---
+  const towers: [number, number][] = [
+    [-9.5, -8.5],
+    [9.5, -8.5],
+    [-9.5, 9.5],
+    [9.5, 9.5],
+  ];
+  for (const [tx, ty] of towers) {
+    structures.push({
+      kind: 'watchtower',
+      dx: tx * T,
+      dy: ty * T,
+      w: 44,
+      h: 72,
+      solid: true,
+      colW: 36,
+      colH: 26,
+      colOy: -12,
+    });
+  }
+
+  // --- Grand South City Gate (archway overhead, solid side pillars, walkable center!) ---
+  structures.push({
+    kind: 'gate_south',
+    dx: 0,
+    dy: 9.5 * T,
+    w: 118,
+    h: 76,
+    solid: false, // archway center is walkable; add exact pillar colliders below
+    colW: 0,
+    colH: 0,
+    label: 'Gerbang Aurelia',
+  });
+  // Solid gatehouse pillars flanking the 3-tile opening
+  structures.push({
+    kind: 'watchtower',
+    dx: -2.0 * T,
+    dy: 9.5 * T,
+    w: 36,
+    h: 64,
+    solid: true,
+    colW: 30,
+    colH: 24,
+    colOy: -10,
+  });
+  structures.push({
+    kind: 'watchtower',
+    dx: 2.0 * T,
+    dy: 9.5 * T,
+    w: 36,
+    h: 64,
+    solid: true,
+    colW: 30,
+    colH: 24,
+    colOy: -10,
+  });
+
+  // --- Side Gate Arches (East & West, exact center of y in [-32, 32] opening) ---
+  structures.push({
+    kind: 'gate_side',
+    dx: -9.5 * T,
+    dy: 0.0 * T,
+    w: 28,
+    h: 82,
+    solid: false,
+    colW: 0,
+    colH: 0,
+  });
+  structures.push({
+    kind: 'gate_side',
+    dx: 9.5 * T,
+    dy: 0.0 * T,
+    w: 28,
+    h: 82,
+    solid: false,
+    colW: 0,
+    colH: 0,
+  });
+
+  // --- 1. Istana Aurelia (Grand Imperial Palace) ---
+  structures.push({
+    kind: 'palace',
+    dx: 0,
+    dy: -4.6 * T,
+    w: 164,
+    h: 118,
+    solid: true,
+    colW: 146,
+    colH: 60,
+    colOy: -30,
+    label: 'Istana Aurelia',
+  });
+
+  // --- 2. Balai Pemerintahan (Government Hall) ---
+  structures.push({
+    kind: 'government_hall',
+    dx: -5.4 * T,
+    dy: -4.8 * T,
+    w: 112,
+    h: 84,
+    solid: true,
+    colW: 100,
+    colH: 46,
+    colOy: -23,
+    label: 'Balai Pemerintah',
+  });
+
+  // --- 3. Distrik Bangsawan (Two Ornate Noble Mansions) ---
+  structures.push({
+    kind: 'noble_mansion',
+    dx: 4.5 * T,
+    dy: -4.8 * T,
+    w: 84,
+    h: 76,
+    solid: true,
+    colW: 74,
+    colH: 40,
+    colOy: -20,
+    label: 'Bangsawan',
+    variant: 0,
+  });
+  structures.push({
+    kind: 'noble_mansion',
+    dx: 7.4 * T,
+    dy: -4.8 * T,
+    w: 76,
+    h: 72,
+    solid: true,
+    colW: 66,
+    colH: 38,
+    colOy: -19,
+    variant: 1,
+  });
+
+  // --- 4. Pasar Utama (Main Market Square: 4 lively cloth stalls + warehouse) ---
+  structures.push({
+    kind: 'market_stall',
+    dx: -6.8 * T,
+    dy: -1.4 * T,
+    w: 56,
+    h: 46,
+    solid: true,
+    colW: 48,
+    colH: 20,
+    colOy: -10,
+    variant: 0,
+    label: 'Pasar Utama',
+  });
+  structures.push({
+    kind: 'market_stall',
+    dx: -4.2 * T,
+    dy: -1.4 * T,
+    w: 56,
+    h: 46,
+    solid: true,
+    colW: 48,
+    colH: 20,
+    colOy: -10,
+    variant: 1,
+  });
+  structures.push({
+    kind: 'market_stall',
+    dx: -6.8 * T,
+    dy: -0.2 * T,
+    w: 56,
+    h: 44,
+    solid: true,
+    colW: 48,
+    colH: 18,
+    colOy: -9,
+    variant: 2,
+  });
+  structures.push({
+    kind: 'warehouse',
+    dx: -4.0 * T,
+    dy: -0.1 * T,
+    w: 74,
+    h: 62,
+    solid: true,
+    colW: 66,
+    colH: 30,
+    colOy: -15,
+    label: 'Gudang',
+  });
+
+  // --- 5. Pengadilan Tinggi (Imperial Courthouse) ---
+  structures.push({
+    kind: 'courthouse',
+    dx: 5.5 * T,
+    dy: -0.5 * T,
+    w: 118,
+    h: 86,
+    solid: true,
+    colW: 106,
+    colH: 44,
+    colOy: -22,
+    label: 'Pengadilan',
+  });
+
+  // --- 6. Permukiman Rakyat (3 Cozy Citizen Houses) ---
+  structures.push({
+    kind: 'house_common',
+    dx: -7.1 * T,
+    dy: 3.4 * T,
+    w: 68,
+    h: 64,
+    solid: true,
+    colW: 58,
+    colH: 30,
+    colOy: -15,
+    variant: 0,
+    label: 'Permukiman',
+  });
+  structures.push({
+    kind: 'house_common',
+    dx: -4.6 * T,
+    dy: 3.4 * T,
+    w: 68,
+    h: 64,
+    solid: true,
+    colW: 58,
+    colH: 30,
+    colOy: -15,
+    variant: 1,
+  });
+  structures.push({
+    kind: 'house_common',
+    dx: -2.4 * T,
+    dy: 3.8 * T,
+    w: 60,
+    h: 58,
+    solid: true,
+    colW: 50,
+    colH: 26,
+    colOy: -13,
+    variant: 2,
+  });
+
+  // --- 7. Barak Tentara Kerajaan (Royal Barracks) ---
+  structures.push({
+    kind: 'barracks',
+    dx: 5.4 * T,
+    dy: 3.8 * T,
+    w: 122,
+    h: 82,
+    solid: true,
+    colW: 110,
+    colH: 44,
+    colOy: -22,
+    label: 'Barak Tentara',
+  });
+
+  // --- 8. Pelabuhan Sungai Agung (Harbor Pier + Depot) ---
+  structures.push({
+    kind: 'harbor_pier',
+    dx: -5.4 * T,
+    dy: 8.2 * T,
+    w: 146,
+    h: 72,
+    solid: false,
+    colW: 0,
+    colH: 0,
+    label: 'Pelabuhan',
+  });
+  structures.push({
+    kind: 'warehouse',
+    dx: -6.8 * T,
+    dy: 7.2 * T,
+    w: 72,
+    h: 58,
+    solid: true,
+    colW: 62,
+    colH: 28,
+    colOy: -14,
+  });
+
+  // --- 9. Penjara Kekaisaran (Imperial Prison Keep) ---
+  structures.push({
+    kind: 'prison',
+    dx: 5.6 * T,
+    dy: 8.1 * T,
+    w: 114,
+    h: 78,
+    solid: true,
+    colW: 102,
+    colH: 44,
+    colOy: -22,
+    label: 'Penjara',
+  });
+
+  // --- 10. Kuil Bintang (Fictional Imperial Sanctuary / Place of Worship) ---
+  structures.push({
+    kind: 'sanctuary',
+    dx: 2.35 * T,
+    dy: 6.8 * T,
+    w: 76,
+    h: 74,
+    solid: true,
+    colW: 66,
+    colH: 34,
+    colOy: -16,
+    label: 'Kuil Bintang',
+  });
+
+  // --- Central Imperial Square Fountain & Banner Lamps ---
+  structures.push({
+    kind: 'fountain',
+    dx: 0,
+    dy: 1.2 * T,
+    w: 50,
+    h: 44,
+    solid: true,
+    colW: 34,
+    colH: 22,
+    colOy: -10,
+  });
+
+  for (const [lx, ly] of [
+    [-1.6, -2.0],
+    [1.6, -2.0],
+    [-1.6, 5.2],
+    [1.6, 5.2],
+  ]) {
+    structures.push({
+      kind: 'banner_lamp',
+      dx: lx * T,
+      dy: ly * T,
+      w: 18,
+      h: 42,
+      solid: true,
+      colW: 10,
+      colH: 10,
+      colOy: -4,
+    });
+  }
+
+  return {
+    locId,
+    isCapital: true,
+    halfW: 10,
+    halfH: 10,
+    roadSouthTiles: 3,
+    structures,
+  };
+}
+
+function makeRegionalLayout(loc: ImperialLocation): ImperialLayout {
+  const T = TILE_SIZE;
+  const structures: ImperialStructure[] = [];
+
+  const keepKind: ImperialStructureKind =
+    loc.kind === 'border_fortress'
+      ? 'keep_fortress'
+      : loc.kind === 'coastal_port'
+        ? 'keep_port'
+        : loc.kind === 'desert_city'
+          ? 'keep_desert'
+          : loc.kind === 'mountain_city'
+            ? 'keep_mountain'
+            : loc.kind === 'swamp_outpost'
+              ? 'keep_swamp'
+              : 'keep_trade';
+
+  const houseKind: ImperialStructureKind =
+    loc.kind === 'desert_city'
+      ? 'house_desert'
+      : loc.kind === 'mountain_city'
+        ? 'house_mountain'
+        : loc.kind === 'coastal_port'
+          ? 'house_port'
+          : loc.kind === 'swamp_outpost'
+            ? 'house_swamp'
+            : 'house_common';
+
+  // Perimeter partial walls + watchtowers
+  for (let tx = -4; tx <= 4; tx++) {
+    structures.push({
+      kind: 'wall_h',
+      dx: tx * T,
+      dy: -4.5 * T,
+      w: T,
+      h: 26,
+      solid: true,
+      colW: T,
+      colH: 16,
+      colOy: -8,
+    });
+    if (tx < -1 || tx > 1) {
+      structures.push({
+        kind: 'wall_h',
+        dx: tx * T,
+        dy: 4.5 * T,
+        w: T,
+        h: 26,
+        solid: true,
+        colW: T,
+        colH: 16,
+        colOy: -8,
+      });
+    }
+  }
+  for (let ty = -3; ty <= 3; ty++) {
+    structures.push({
+      kind: 'wall_v',
+      dx: -5.2 * T,
+      dy: ty * T,
+      w: 20,
+      h: T + 6,
+      solid: true,
+      colW: 18,
+      colH: T,
+      colOy: -16,
+    });
+    structures.push({
+      kind: 'wall_v',
+      dx: 5.2 * T,
+      dy: ty * T,
+      w: 20,
+      h: T + 6,
+      solid: true,
+      colW: 18,
+      colH: T,
+      colOy: -16,
+    });
+  }
+
+  // Corner watchtowers
+  for (const [tx, ty] of [
+    [-5.2, -4.5],
+    [5.2, -4.5],
+    [-5.2, 4.5],
+    [5.2, 4.5],
+  ]) {
+    structures.push({
+      kind: 'watchtower',
+      dx: tx * T,
+      dy: ty * T,
+      w: 40,
+      h: 64,
+      solid: true,
+      colW: 32,
+      colH: 22,
+      colOy: -11,
+    });
+  }
+
+  // Open South Gate archway
+  structures.push({
+    kind: 'gate_south',
+    dx: 0,
+    dy: 4.5 * T,
+    w: 98,
+    h: 66,
+    solid: false,
+    colW: 0,
+    colH: 0,
+  });
+
+  // Main Keep / Fortress / Hall
+  structures.push({
+    kind: keepKind,
+    dx: 0,
+    dy: -1.8 * T,
+    w: loc.kind === 'border_fortress' ? 116 : 102,
+    h: loc.kind === 'border_fortress' ? 88 : 78,
+    solid: true,
+    colW: loc.kind === 'border_fortress' ? 102 : 88,
+    colH: 42,
+    colOy: -21,
+    label: loc.name,
+  });
+
+  // Regional Market Stall & Warehouse / House
+  structures.push({
+    kind: 'market_stall',
+    dx: -2.9 * T,
+    dy: 1.5 * T,
+    w: 56,
+    h: 44,
+    solid: true,
+    colW: 48,
+    colH: 18,
+    colOy: -9,
+    variant: loc.kind === 'desert_city' ? 2 : loc.kind === 'coastal_port' ? 1 : 0,
+  });
+
+  if (loc.kind === 'coastal_port') {
+    structures.push({
+      kind: 'harbor_pier',
+      dx: 2.7 * T,
+      dy: 2.4 * T,
+      w: 118,
+      h: 62,
+      solid: false,
+      colW: 0,
+      colH: 0,
+    });
+    structures.push({
+      kind: 'warehouse',
+      dx: 2.8 * T,
+      dy: 0.9 * T,
+      w: 68,
+      h: 56,
+      solid: true,
+      colW: 58,
+      colH: 26,
+      colOy: -13,
+    });
+  } else if (loc.kind === 'border_fortress') {
+    structures.push({
+      kind: 'barracks',
+      dx: 2.8 * T,
+      dy: 1.6 * T,
+      w: 84,
+      h: 66,
+      solid: true,
+      colW: 72,
+      colH: 32,
+      colOy: -16,
+    });
+  } else {
+    structures.push({
+      kind: houseKind,
+      dx: 2.9 * T,
+      dy: 1.6 * T,
+      w: 68,
+      h: 62,
+      solid: true,
+      colW: 58,
+      colH: 28,
+      colOy: -14,
+      variant: 0,
+    });
+    structures.push({
+      kind: 'warehouse',
+      dx: -2.9 * T,
+      dy: -0.7 * T,
+      w: 66,
+      h: 56,
+      solid: true,
+      colW: 56,
+      colH: 26,
+      colOy: -13,
+    });
+  }
+
+  return {
+    locId: loc.id,
+    isCapital: false,
+    halfW: 6,
+    halfH: 5,
+    roadSouthTiles: 3,
+    structures,
+  };
+}
+
+export function getCachedImperialLayout(loc: ImperialLocation): ImperialLayout {
+  const key = `${loc.id}:${loc.kind}`;
+  const cached = imperialLayoutCache.get(key);
+  if (cached) return cached;
+  const layout = loc.kind === 'capital' ? makeCapitalLayout(loc.id) : makeRegionalLayout(loc);
+  imperialLayoutCache.set(key, layout);
+  return layout;
+}
+
+/**
+ * Returns true if tile (tx, ty) lies inside ANY Imperial building footprint, plaza,
+ * courtyard, or connecting gate road so resource regeneration never spawns nature inside.
+ */
+export function isInImperialProtectedZone(
+  empire: EmpireState | undefined,
+  tx: number,
+  ty: number
+): boolean {
+  if (!empire) return false;
+  for (let i = 0; i < empire.locations.length; i++) {
+    const loc = empire.locations[i];
+    const layout = getCachedImperialLayout(loc);
+    const dx = tx - loc.mapTx;
+    const dy = ty - loc.mapTy;
+    if (Math.abs(dx) <= layout.halfW && dy >= -layout.halfH && dy <= layout.halfH) {
+      return true;
+    }
+    if (Math.abs(dx) <= 1 && dy > layout.halfH && dy <= layout.halfH + layout.roadSouthTiles) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Clears all natural world objects (trees, rocks, bushes, logs, wildflowers, ores, etc.)
+ * inside every Imperial settlement and road footprint, and paves solid stone/dirt streets.
+ * Safe to call on initial world creation, new game, and save load without touching other areas.
+ */
+export function clearImperialSettlementTerrain(
+  world: WorldData,
+  empire: EmpireState | undefined
+): boolean {
+  if (!empire || !empire.locations.length) return false;
+  const w = world.width;
+  const h = world.height;
+  const removeIds = new Set<number>();
+  let removedAny = false;
+
+  for (let li = 0; li < empire.locations.length; li++) {
+    const loc = empire.locations[li];
+    const layout = getCachedImperialLayout(loc);
+    const minX = Math.max(1, loc.mapTx - layout.halfW);
+    const maxX = Math.min(w - 2, loc.mapTx + layout.halfW);
+    const minY = Math.max(1, loc.mapTy - layout.halfH);
+    const maxY = Math.min(h - 2, loc.mapTy + layout.halfH + layout.roadSouthTiles);
+
+    const groundTile =
+      loc.kind === 'desert_city'
+        ? TileType.DESERT_SAND
+        : loc.kind === 'swamp_outpost'
+          ? TileType.DIRT
+          : loc.kind === 'coastal_port'
+            ? TileType.SAND
+            : TileType.GRASS;
+
+    const roadTile =
+      loc.kind === 'desert_city' || loc.kind === 'swamp_outpost'
+        ? TileType.DIRT
+        : TileType.STONE_FLOOR;
+
+    for (let ty = minY; ty <= maxY; ty++) {
+      for (let tx = minX; tx <= maxX; tx++) {
+        const dx = tx - loc.mapTx;
+        const dy = ty - loc.mapTy;
+        const isMainCity = Math.abs(dx) <= layout.halfW && dy >= -layout.halfH && dy <= layout.halfH;
+        const isSouthRoad = Math.abs(dx) <= 1 && dy > layout.halfH && dy <= layout.halfH + layout.roadSouthTiles;
+        if (!isMainCity && !isSouthRoad) continue;
+
+        const idx = ty * w + tx;
+        const cur = world.tiles[idx];
+
+        if (isSouthRoad) {
+          world.tiles[idx] = roadTile;
+        } else if (layout.isCapital) {
+          const isAveNS = Math.abs(dx) <= 1 && dy >= -8 && dy <= 10;
+          const isBoulevardEW = (dy === 0 || dy === 1) && Math.abs(dx) <= 9;
+          const isLaneUpper = (dy === -3 || dy === -2) && Math.abs(dx) <= 8;
+          const isLaneLower = (dy === 5 || dy === 6) && Math.abs(dx) <= 8;
+          const isCentralPlaza = Math.abs(dx) <= 2 && dy >= -1 && dy <= 3;
+          const isHarborWater = dx >= -7 && dx <= -3 && dy >= 8 && dy <= 9;
+          const isMarketPlaza = dx >= -8 && dx <= -3 && dy >= -2 && dy <= 1;
+          const isPalaceCourt = Math.abs(dx) <= 3 && dy >= -7 && dy <= -3;
+
+          if (isHarborWater) {
+            world.tiles[idx] = TileType.WATER;
+          } else if (isAveNS || isBoulevardEW || isLaneUpper || isLaneLower || isCentralPlaza || isMarketPlaza || isPalaceCourt) {
+            world.tiles[idx] = TileType.STONE_FLOOR;
+          } else if (cur === TileType.DEEP_WATER || cur === TileType.WATER || cur === TileType.LAVA || cur === TileType.MOUNTAIN) {
+            world.tiles[idx] = groundTile;
+          } else if (Math.abs(dx) <= layout.halfW - 1 && Math.abs(dy) <= layout.halfH - 1) {
+            world.tiles[idx] = TileType.STONE_FLOOR;
+          }
+        } else {
+          // Regional Imperial settlement streets + courtyard
+          const isAveNS = Math.abs(dx) <= 1 && dy >= -3 && dy <= 5;
+          const isCrossEW = (dy === 0 || dy === 1) && Math.abs(dx) <= 4;
+          const isPortPierArea = loc.kind === 'coastal_port' && dx >= 1 && dx <= 4 && dy >= 2 && dy <= 4;
+          if (isPortPierArea) {
+            world.tiles[idx] = TileType.WATER;
+          } else if (isAveNS || isCrossEW || (Math.abs(dx) <= 3 && Math.abs(dy) <= 3)) {
+            world.tiles[idx] = roadTile;
+          } else if (cur === TileType.DEEP_WATER || cur === TileType.WATER || cur === TileType.LAVA || cur === TileType.MOUNTAIN) {
+            world.tiles[idx] = groundTile;
+          }
+        }
+
+        // Remove ANY natural obstacle/object sitting inside Imperial buildings, plazas, or roads
+        const objId = world.objectGrid[idx];
+        if (objId !== -1) {
+          removeIds.add(objId);
+          world.objectGrid[idx] = -1;
+          removedAny = true;
+        }
+      }
+    }
+  }
+
+  // Remove ANY object whose (tx, ty) lies inside Imperial protected zones, even if objectGrid missed a duplicate
+  let write = 0;
+  for (let i = 0; i < world.objects.length; i++) {
+    const obj = world.objects[i];
+    if (removeIds.has(obj.id) || isInImperialProtectedZone(empire, obj.tx, obj.ty)) {
+      const idx = obj.ty * w + obj.tx;
+      if (idx >= 0 && idx < world.objectGrid.length && world.objectGrid[idx] === obj.id) {
+        world.objectGrid[idx] = -1;
+      }
+      removedAny = true;
+      continue;
+    }
+    world.objects[write++] = obj;
+  }
+  world.objects.length = write;
+  return removedAny;
+}
+
+/**
+ * Checks whether an entity bounding box collides with any solid Imperial structure.
+ */
+export function isImperialStructureBlocked(
+  empire: EmpireState | undefined,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): boolean {
+  if (!empire) return false;
+  const cxP = (left + right) * 0.5;
+  const cyP = (top + bottom) * 0.5;
+
+  for (let i = 0; i < empire.locations.length; i++) {
+    const loc = empire.locations[i];
+    const tx = (loc.mapTx + 0.5) * TILE_SIZE;
+    const ty = (loc.mapTy + 0.5) * TILE_SIZE;
+    const skip = loc.kind === 'capital' ? 400 : 240;
+    const ddx = cxP - tx;
+    const ddy = cyP - ty;
+    if (ddx * ddx + ddy * ddy > skip * skip) continue;
+
+    const layout = getCachedImperialLayout(loc);
+    for (let si = 0; si < layout.structures.length; si++) {
+      const st = layout.structures[si];
+      if (!st.solid) continue;
+      const sx = tx + st.dx;
+      const sy = ty + st.dy + (st.colOy ?? 0);
+      const hw = st.colW * 0.5;
+      const hh = st.colH * 0.5;
+      if (left < sx + hw && right > sx - hw && top < sy + hh && bottom > sy - hh) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+

@@ -1,6 +1,6 @@
 import { TILE_SIZE } from './constants';
 import type { SpriteAtlas } from './sprites';
-import { TileType, type WorldData, type WorldObject } from './types';
+import { TileType, type Season, type WorldData, type WorldObject } from './types';
 
 export const CHUNK_TILES = 16;
 const CHUNK_PX = CHUNK_TILES * TILE_SIZE;
@@ -66,6 +66,7 @@ export class ChunkManager {
   public lastVisibleObjects = 0;
   private world: WorldData;
   private atlas: SpriteAtlas;
+  private season: Season = 'Spring';
 
   constructor(world: WorldData, atlas: SpriteAtlas) {
     this.world = world;
@@ -154,6 +155,14 @@ export class ChunkManager {
     if (cx < 0 || cy < 0 || cx >= this.chunksX || cy >= this.chunksY) return;
     const c = this.chunks[cy * this.chunksX + cx];
     if (c) c.dirty = true;
+  }
+
+  public setSeason(season: Season): void {
+    if (this.season === season) return;
+    this.season = season;
+    for (let i = 0; i < this.chunks.length; i++) {
+      this.chunks[i].dirty = true;
+    }
   }
 
   public rebuildObjectBuckets(): void {
@@ -257,14 +266,19 @@ export class ChunkManager {
         const tile = this.world.tiles[idx];
         const pxX = lx * TILE_SIZE;
         if (tile === TileType.WATER) {
-          waterCoords.push(packedRow | lx);
-          ctx.drawImage(this.atlas.waterFrames[0], pxX, pxY);
+          if (this.season === 'Winter') {
+            ctx.drawImage(this.atlas.iceTile, pxX, pxY);
+          } else {
+            waterCoords.push(packedRow | lx);
+            ctx.drawImage(this.atlas.waterFrames[0], pxX, pxY);
+          }
         } else if (tile === TileType.DEEP_WATER) {
           deepWaterCoords.push(packedRow | lx);
           ctx.drawImage(this.atlas.deepWaterFrames[0], pxX, pxY);
         } else {
           const variant = Math.abs(Math.floor(this.world.tileVariants[idx] || 0));
-          const variants = this.atlas.tiles[tile] ?? this.atlas.tiles[TileType.GRASS];
+          const seasonalSet = this.atlas.seasonalTiles[this.season];
+          const variants = seasonalSet?.[tile] ?? this.atlas.tiles[tile] ?? this.atlas.tiles[TileType.GRASS];
           ctx.drawImage(variants[variant % variants.length], pxX, pxY);
         }
       }

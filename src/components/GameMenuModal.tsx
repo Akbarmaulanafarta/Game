@@ -1673,12 +1673,14 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
               {/* Separate Reputations */}
               <div className="rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-3">
                 <div className="mb-1.5 text-xs font-bold text-[#3a2415]">Faction Reputations</div>
-                <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
                   {([
                     ['Human', hud.civilization.reputations.human, '#3f7ea6'],
                     ['Goblin', hud.civilization.reputations.goblin, '#5a9442'],
                     ['Village', hud.civilization.reputations.village, '#d9982b'],
                     ['Military', hud.civilization.reputations.military, '#b8423c'],
+                    ['High Elf', hud.civilization.reputations.highElf ?? 25, '#1f8a70'],
+                    ['Dark Elf', hud.civilization.reputations.darkElf ?? -40, '#8e3ec2'],
                   ] as [string, number, string][]).map(([label, val, col]) => (
                     <div key={label} className="rounded border border-[#4a311f]/15 bg-white/75 p-1.5 text-center">
                       <div className="text-[10px] font-bold text-[#6e4c30]">{label}</div>

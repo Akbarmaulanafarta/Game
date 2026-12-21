@@ -1,0 +1,1092 @@
+import { TILE_SIZE } from './constants';
+import { createRng } from './noise';
+import type {
+  CivilizationState,
+  EmpireState,
+  FactionId,
+  LivingWorldState,
+  Season,
+  SettlementNpcEntity,
+  SettlementState,
+  SmallKingdom,
+  VillageState,
+  WorldNpcActivity,
+  WorldNpcRole,
+  WorldPopulationEvent,
+  WorldPopulationState,
+} from './types';
+
+export const WORLD_NPC_ROLE_LABELS: Record<WorldNpcRole, string> = {
+  village_chief: 'Kepala Desa',
+  emperor: 'Kaisar',
+  monarch: 'Penguasa',
+  royal: 'Keluarga Kerajaan',
+  noble: 'Bangsawan',
+  minister: 'Pejabat',
+  soldier: 'Prajurit',
+  guard: 'Penjaga',
+  farmer: 'Petani',
+  merchant: 'Pedagang',
+  blacksmith: 'Pandai Besi',
+  woodcutter: 'Penebang Kayu',
+  fisherman: 'Nelayan',
+  cook: 'Koki',
+  artisan: 'Pengrajin',
+  priest: 'Penjaga Kuil',
+  adventurer: 'Petualang',
+  citizen: 'Penduduk',
+  child: 'Anak',
+};
+
+const SKINS = ['#f2cbb0', '#e3b08e', '#c98e67', '#a8704a', '#f6dac4'];
+const HAIRS = ['#2e221b', '#4f3524', '#7d5636', '#a88346', '#211c1a', '#6e2e24', '#9aa0a6'];
+const CITIZEN_TUNICS = ['#4a789c', '#5b8a4f', '#9c6a3e', '#82547d', '#49807c', '#9e5047', '#6c7585'];
+const CHILD_TUNICS = ['#e88848', '#52b0d4', '#e0b846', '#83c464', '#d9729a'];
+
+const ADULT_NAMES = [
+  'Ardi', 'Sinta', 'Bima', 'Rani', 'Damian', 'Laras', 'Fajar', 'Tia',
+  'Galih', 'Nadia', 'Raka', 'Mila', 'Hendra', 'Dewi', 'Tegar', 'Wulan',
+  'Yusuf', 'Klara', 'Satria', 'Rima', 'Bagus', 'Elin', 'Nando', 'Sari',
+  'Aldo', 'Vina', 'Kresna', 'Ayu', 'Jaka', 'Putri', 'Bram', 'Mira',
+  'Reno', 'Lestari', 'Zidan', 'Tania', 'Hadi', 'Cinta', 'Rizal', 'Nisa',
+];
+
+const CHILD_NAMES = [
+  'Lili', 'Tino', 'Kiko', 'Alya', 'Riki', 'Maya', 'Dito', 'Nela',
+  'Piko', 'Sasa', 'Bobi', 'Zara', 'Fiko', 'Ina', 'Tomi', 'Caca',
+];
+
+const ROLE_PALETTE: Record<WorldNpcRole, { tunic: string; accent: string }> = {
+  village_chief: { tunic: '#7a2f32', accent: '#f0c858' },
+  emperor: { tunic: '#9e1c24', accent: '#f7d560' },
+  monarch: { tunic: '#324e8a', accent: '#f5d25c' },
+  royal: { tunic: '#6b3275', accent: '#f0c858' },
+  noble: { tunic: '#4b3b75', accent: '#e3be58' },
+  minister: { tunic: '#2f5469', accent: '#d9c27c' },
+  soldier: { tunic: '#5d6b78', accent: '#b82522' },
+  guard: { tunic: '#4f5d6b', accent: '#d43d39' },
+  farmer: { tunic: '#6c8a48', accent: '#c9a653' },
+  merchant: { tunic: '#8f5d2a', accent: '#f0c24b' },
+  blacksmith: { tunic: '#3d332d', accent: '#c96f38' },
+  woodcutter: { tunic: '#5c462b', accent: '#6b9c49' },
+  fisherman: { tunic: '#356b8a', accent: '#9fd4ed' },
+  cook: { tunic: '#e8e2d5', accent: '#b8483c' },
+  artisan: { tunic: '#73573f', accent: '#62b3a2' },
+  priest: { tunic: '#2e4e7d', accent: '#f5d66b' },
+  adventurer: { tunic: '#45613e', accent: '#b88446' },
+  citizen: { tunic: '#56758f', accent: '#d6c39c' },
+  child: { tunic: '#e88848', accent: '#ffe599' },
+};
+
+const ROLE_SPEECH: Record<WorldNpcRole, string[]> = {
+  village_chief: ['Selamat datang di desa kami!', 'Jaga perdamaian warga kita.', 'Semoga panen tahun ini melimpah.'],
+  emperor: ['Kekaisaran menjaga ketertiban dunia.', 'Pahlawan sejati selalu dihormati.', 'Stabilitas rakyat adalah utama.'],
+  monarch: ['Kerajaan kami menyambut sahabat.', 'Perdagangan membuat negeri makmur.', 'Waspadai ancaman perbatasan.'],
+  royal: ['Istana ramai hari ini.', 'Semoga rakyat hidup sejahtera.'],
+  noble: ['Pajak dan perdagangan berjalan baik.', 'Kami membutuhkan dukunganmu.'],
+  minister: ['Laporan provinsi sudah masuk.', 'Hukum harus ditegakkan adil.'],
+  soldier: ['Formasi siaga! Semua aman.', 'Siap mempertahankan tembok kota.'],
+  guard: ['Tetap waspada saat malam.', 'Tidak ada penjahat lolos di sini!'],
+  farmer: ['Tanahnya sedang subur!', 'Mari panen sebelum hujan turun.'],
+  merchant: ['Stok segar baru datang!', 'Harga bagus untuk sahabat lama.'],
+  blacksmith: ['Besi terbaik ditempa di sini!', 'Tungku panas sejak fajar.'],
+  woodcutter: ['Kayu ek hari ini sangat kuat.', 'Awas pohon tumbang!'],
+  fisherman: ['Ikan di sungai lagi banyak.', 'Angin bagus untuk berlayar.'],
+  cook: ['Sup hangat sudah matang!', 'Mampir dulu buat makan siang.'],
+  artisan: ['Kerajinan tangan asli kota ini.', 'Pesanan pasar lagi padat.'],
+  priest: ['Semoga cahaya bintang melindungimu.', 'Kuil selalu terbuka untuk berdoa.'],
+  adventurer: ['Ada reruntuhan kuno di luar sana.', 'Dengar kabar soal makhluk gaib?'],
+  citizen: ['Hari yang menyenangkan!', 'Sudah mampir ke pasar belum?', 'Cuacanya nyaman sekali.'],
+  child: ['Ayo main kejar-kejaran!', 'Lihat ada petualang datang!', 'Kapan festival lagi?'],
+};
+
+const DANGER_SPEECH = ['Lari! Ada monster!', 'Lindungi anak-anak!', 'Penjaga! Tolong!'];
+const GUARD_DANGER_SPEECH = ['Serang musuh!', 'Tahan posisi!', 'Lindungi warga!'];
+
+function pick<T>(arr: T[], rng: () => number): T {
+  return arr[Math.floor(rng() * arr.length)];
+}
+
+export function createEmptyWorldPopulationState(): WorldPopulationState {
+  return {
+    npcs: [],
+    populatedSettlementIds: [],
+    events: [],
+    stats: {
+      births: 0,
+      deaths: 0,
+      migrations: 0,
+      refugees: 0,
+      marriages: 0,
+    },
+    lastDayProcessed: 1,
+    nextNpcSeq: 1,
+  };
+}
+
+function makeNpc(
+  pop: WorldPopulationState,
+  opts: {
+    name: string;
+    role: WorldNpcRole;
+    settlementId: string;
+    settlementKind: SettlementNpcEntity['settlementKind'];
+    faction: FactionId;
+    centerTx: number;
+    centerTy: number;
+    homeDx: number;
+    homeDy: number;
+    workDx: number;
+    workDy: number;
+    familyId: string;
+    age?: number;
+    rng: () => number;
+  }
+): SettlementNpcEntity {
+  const pal = ROLE_PALETTE[opts.role];
+  const isChild = opts.role === 'child';
+  const age =
+    opts.age ??
+    (isChild
+      ? 6 + Math.floor(opts.rng() * 8)
+      : opts.role === 'village_chief' || opts.role === 'emperor'
+        ? 48 + Math.floor(opts.rng() * 14)
+        : 20 + Math.floor(opts.rng() * 30));
+  const lifeStage = isChild || age < 16 ? 'child' : age >= 60 ? 'elder' : 'adult';
+  const workTx = opts.centerTx + opts.workDx;
+  const workTy = opts.centerTy + opts.workDy;
+  const wx = (workTx + 0.5 + (opts.rng() - 0.5) * 0.6) * TILE_SIZE;
+  const wy = (workTy + 0.5 + (opts.rng() - 0.5) * 0.6) * TILE_SIZE;
+  const isFighter = opts.role === 'guard' || opts.role === 'soldier' || opts.role === 'adventurer';
+  const id = `wnpc_${pop.nextNpcSeq++}`;
+
+  return {
+    id,
+    name: opts.name,
+    role: opts.role,
+    settlementId: opts.settlementId,
+    settlementKind: opts.settlementKind,
+    faction: opts.faction,
+    age,
+    lifeStage,
+    familyId: opts.familyId,
+    homeTx: opts.centerTx + opts.homeDx,
+    homeTy: opts.centerTy + opts.homeDy,
+    workTx,
+    workTy,
+    x: wx,
+    y: wy,
+    targetX: wx,
+    targetY: wy,
+    facingLeft: opts.rng() > 0.5,
+    animTime: opts.rng() * 10,
+    activity: isFighter ? 'working' : 'walking',
+    activityTimer: 1.5 + opts.rng() * 4,
+    gold: isChild ? 0 : 30 + Math.floor(opts.rng() * 120),
+    hp: isFighter ? 140 : isChild ? 45 : 85,
+    maxHp: isFighter ? 140 : isChild ? 45 : 85,
+    alive: true,
+    skinColor: pick(SKINS, opts.rng),
+    hairColor: opts.role === 'village_chief' ? '#b8bcc2' : pick(HAIRS, opts.rng),
+    tunicColor:
+      opts.role === 'citizen'
+        ? pick(CITIZEN_TUNICS, opts.rng)
+        : isChild
+          ? pick(CHILD_TUNICS, opts.rng)
+          : pal.tunic,
+    accentColor: pal.accent,
+  };
+}
+
+function addPopulationEvent(pop: WorldPopulationState, ev: Omit<WorldPopulationEvent, 'id'>): void {
+  pop.events.unshift({
+    ...ev,
+    id: `wpe_${ev.day}_${pop.events.length}_${Math.floor(Math.random() * 999)}`,
+  });
+  if (pop.events.length > 24) pop.events.length = 24;
+}
+
+/**
+ * Populates a single distant human village with ALL core roles scaled by population size.
+ */
+function populateDistantVillage(pop: WorldPopulationState, s: SettlementState, seed: number): void {
+  if (pop.populatedSettlementIds.includes(s.id)) return;
+  if (s.specialty === 'goblin') return; // Goblin clan uses activeGoblins
+  const rng = createRng(seed + s.mapTx * 31 + s.mapTy * 17 + s.id.length * 101);
+  const cx = s.mapTx;
+  const cy = s.mapTy;
+  const famBase = `fam_${s.id}`;
+
+  const roles: { role: WorldNpcRole; name?: string; hdx: number; hdy: number; wdx: number; wdy: number; fam: string }[] = [
+    { role: 'village_chief', name: s.leader, hdx: 0, hdy: -2, wdx: 0, wdy: 0, fam: `${famBase}_1` },
+    { role: 'guard', hdx: -3, hdy: 3, wdx: -2, wdy: 3, fam: `${famBase}_2` },
+    { role: 'guard', hdx: 3, hdy: 3, wdx: 2, wdy: 3, fam: `${famBase}_3` },
+    { role: 'farmer', hdx: -4, hdy: -1, wdx: -3, wdy: 0, fam: `${famBase}_1` },
+    { role: 'merchant', hdx: -2, hdy: -1, wdx: -1, wdy: 1, fam: `${famBase}_4` },
+    { role: 'blacksmith', hdx: 3, hdy: -1, wdx: 2, wdy: 0, fam: `${famBase}_2` },
+    { role: 'woodcutter', hdx: 4, hdy: 1, wdx: 3, wdy: 1, fam: `${famBase}_3` },
+    { role: 'fisherman', hdx: -3, hdy: 2, wdx: -2, wdy: 2, fam: `${famBase}_4` },
+    { role: 'cook', hdx: 1, hdy: 2, wdx: 0, wdy: 1, fam: `${famBase}_1` },
+    { role: 'citizen', hdx: -1, hdy: 2, wdx: 1, wdy: 0, fam: `${famBase}_4` },
+    { role: 'child', hdx: 1, hdy: 2, wdx: 0, wdy: 2, fam: `${famBase}_1` },
+    { role: 'child', hdx: -2, hdy: -1, wdx: -1, wdy: 2, fam: `${famBase}_4` },
+  ];
+
+  // Larger villages receive extra farmers, citizens & families!
+  if (s.population >= 13) {
+    roles.push(
+      { role: 'farmer', hdx: -4, hdy: 1, wdx: -4, wdy: 0, fam: `${famBase}_5` },
+      { role: 'citizen', hdx: 2, hdy: -2, wdx: 1, wdy: 1, fam: `${famBase}_5` },
+      { role: 'child', hdx: 2, hdy: -2, wdx: 2, wdy: 1, fam: `${famBase}_5` }
+    );
+  }
+
+  for (let i = 0; i < roles.length; i++) {
+    const r = roles[i];
+    const name = r.name ?? (r.role === 'child' ? pick(CHILD_NAMES, rng) : pick(ADULT_NAMES, rng));
+    pop.npcs.push(
+      makeNpc(pop, {
+        name,
+        role: r.role,
+        settlementId: s.id,
+        settlementKind: 'village',
+        faction: 'village',
+        centerTx: cx,
+        centerTy: cy,
+        homeDx: r.hdx,
+        homeDy: r.hdy,
+        workDx: r.wdx,
+        workDy: r.wdy,
+        familyId: r.fam,
+        rng,
+      })
+    );
+  }
+  pop.populatedSettlementIds.push(s.id);
+}
+
+/**
+ * Adds supplementary Kepala Desa, Penebang Kayu, Penduduk & Anak-anak to Player Village Elaria
+ * without altering or removing any existing saved village.villagers!
+ */
+function populatePlayerVillageExtras(pop: WorldPopulationState, village: VillageState, seed: number): void {
+  const sid = 'player_elaria';
+  if (pop.populatedSettlementIds.includes(sid)) return;
+  const rng = createRng(seed + 4409);
+  const cx = village.centerTx;
+  const cy = village.centerTy;
+  const extras: { role: WorldNpcRole; name: string; hdx: number; hdy: number; wdx: number; wdy: number; fam: string }[] = [
+    { role: 'village_chief', name: 'Tetua Aldwin', hdx: 3, hdy: -2, wdx: 0, wdy: -1, fam: 'fam_elaria_chief' },
+    { role: 'woodcutter', name: 'Joko Penebang', hdx: -4, hdy: 2, wdx: -5, wdy: 1, fam: 'fam_elaria_wood' },
+    { role: 'citizen', name: 'Warga Sinta', hdx: 2, hdy: 2, wdx: -2, wdy: 0, fam: 'fam_elaria_civ' },
+    { role: 'citizen', name: 'Warga Bagus', hdx: -3, hdy: -2, wdx: 1, wdy: 1, fam: 'fam_elaria_civ' },
+    { role: 'child', name: 'Lili', hdx: 2, hdy: 2, wdx: 1, wdy: 0, fam: 'fam_elaria_civ' },
+    { role: 'child', name: 'Tino', hdx: 3, hdy: -2, wdx: -1, wdy: 1, fam: 'fam_elaria_chief' },
+  ];
+  for (const e of extras) {
+    pop.npcs.push(
+      makeNpc(pop, {
+        name: e.name,
+        role: e.role,
+        settlementId: sid,
+        settlementKind: 'player_village',
+        faction: 'village',
+        centerTx: cx,
+        centerTy: cy,
+        homeDx: e.hdx,
+        homeDy: e.hdy,
+        workDx: e.wdx,
+        workDy: e.wdy,
+        familyId: e.fam,
+        rng,
+      })
+    );
+  }
+  pop.populatedSettlementIds.push(sid);
+}
+
+/**
+ * Populates the Imperial Capital (26 NPCs) & all 6 Imperial regional cities (12-15 NPCs each).
+ */
+function populateImperialLocations(pop: WorldPopulationState, empire: EmpireState, seed: number): void {
+  for (let li = 0; li < empire.locations.length; li++) {
+    const loc = empire.locations[li];
+    if (pop.populatedSettlementIds.includes(loc.id)) continue;
+    const rng = createRng(seed + loc.mapTx * 43 + loc.mapTy * 29 + li * 77);
+    const cx = loc.mapTx;
+    const cy = loc.mapTy;
+    const fb = `fam_${loc.id}`;
+
+    if (loc.kind === 'capital') {
+      const capRoster: { role: WorldNpcRole; name: string; hdx: number; hdy: number; wdx: number; wdy: number; fam: string }[] = [
+        // Government & Royalty
+        { role: 'emperor', name: empire.politics.monarchName || 'Kaisar Alderic III', hdx: 0, hdy: -4, wdx: 0, wdy: -3, fam: `${fb}_royal` },
+        { role: 'royal', name: empire.politics.heirName || 'Pangeran Julian', hdx: 1, hdy: -4, wdx: 1, wdy: -2, fam: `${fb}_royal` },
+        { role: 'noble', name: 'Duke Malcor', hdx: 5, hdy: -4, wdx: 4, wdy: -3, fam: `${fb}_noble1` },
+        { role: 'noble', name: 'Lady Helena', hdx: 7, hdy: -4, wdx: 5, wdy: -1, fam: `${fb}_noble2` },
+        { role: 'minister', name: 'Gubernur Darius', hdx: -5, hdy: -4, wdx: -3, wdy: -3, fam: `${fb}_gov` },
+        { role: 'minister', name: 'Hakim Aurelius', hdx: 5, hdy: -1, wdx: 3, wdy: 0, fam: `${fb}_gov` },
+        { role: 'minister', name: 'Kolektor Midas', hdx: -5, hdy: -4, wdx: -1, wdy: 1, fam: `${fb}_gov` },
+        // Military & Guards
+        { role: 'soldier', name: 'Komandan Valeria', hdx: 5, hdy: 4, wdx: 3, wdy: 3, fam: `${fb}_mil` },
+        { role: 'soldier', name: 'Prajurit Damar', hdx: 5, hdy: 4, wdx: 2, wdy: 4, fam: `${fb}_mil` },
+        { role: 'soldier', name: 'Prajurit Arga', hdx: 6, hdy: 4, wdx: 0, wdy: 8, fam: `${fb}_mil` },
+        { role: 'guard', name: 'Penjaga Gerbang Riko', hdx: 5, hdy: 5, wdx: -1, wdy: 9, fam: `${fb}_mil` },
+        { role: 'guard', name: 'Penjaga Penjara Garen', hdx: 5, hdy: 8, wdx: 4, wdy: 7, fam: `${fb}_mil` },
+        // Market & Crafts
+        { role: 'merchant', name: 'Hendrik Koinmas', hdx: -4, hdy: -1, wdx: -5, wdy: 0, fam: `${fb}_merc1` },
+        { role: 'merchant', name: 'Sera Pedagang', hdx: -6, hdy: -1, wdx: -4, wdy: 1, fam: `${fb}_merc2` },
+        { role: 'blacksmith', name: 'Bram Besitua', hdx: -5, hdy: 3, wdx: -3, wdy: 1, fam: `${fb}_craft` },
+        { role: 'artisan', name: 'Talia Perisai', hdx: -4, hdy: 3, wdx: -2, wdy: 0, fam: `${fb}_craft` },
+        { role: 'cook', name: 'Koki Mirna', hdx: -3, hdy: 3, wdx: -4, wdy: 2, fam: `${fb}_merc1` },
+        { role: 'farmer', name: 'Petani Darma', hdx: -7, hdy: 3, wdx: -5, wdy: 5, fam: `${fb}_civ1` },
+        { role: 'fisherman', name: 'Nelayan Oren', hdx: -6, hdy: 7, wdx: -5, wdy: 7, fam: `${fb}_civ2` },
+        // Sanctuary (fictional worship) & Adventurers
+        { role: 'priest', name: 'Pendeta Caelum', hdx: 2, hdy: 7, wdx: 2, wdy: 6, fam: `${fb}_shrine` },
+        { role: 'adventurer', name: 'Kael Penjelajah', hdx: -2, hdy: 4, wdx: 0, wdy: 3, fam: `${fb}_adv` },
+        { role: 'adventurer', name: 'Lyra Petualang', hdx: -2, hdy: 4, wdx: -1, wdy: 4, fam: `${fb}_adv` },
+        // Citizens & Children
+        { role: 'citizen', name: 'Warga Lestari', hdx: -7, hdy: 3, wdx: -1, wdy: 2, fam: `${fb}_civ1` },
+        { role: 'citizen', name: 'Warga Raka', hdx: -4, hdy: 3, wdx: 1, wdy: 2, fam: `${fb}_civ2` },
+        { role: 'child', name: 'Alya', hdx: -7, hdy: 3, wdx: 0, wdy: 2, fam: `${fb}_civ1` },
+        { role: 'child', name: 'Dito', hdx: -4, hdy: 3, wdx: -2, wdy: 2, fam: `${fb}_civ2` },
+      ];
+      for (const r of capRoster) {
+        pop.npcs.push(
+          makeNpc(pop, {
+            name: r.name,
+            role: r.role,
+            settlementId: loc.id,
+            settlementKind: 'empire',
+            faction: 'empire',
+            centerTx: cx,
+            centerTy: cy,
+            homeDx: r.hdx,
+            homeDy: r.hdy,
+            workDx: r.wdx,
+            workDy: r.wdy,
+            familyId: r.fam,
+            rng,
+          })
+        );
+      }
+    } else {
+      // Regional Imperial Cities & Outposts (13 lively NPCs tailored to city role)
+      const isFort = loc.kind === 'border_fortress';
+      const isPort = loc.kind === 'coastal_port';
+      const regRoles: WorldNpcRole[] = isFort
+        ? ['minister', 'soldier', 'soldier', 'soldier', 'guard', 'guard', 'blacksmith', 'merchant', 'cook', 'adventurer', 'citizen', 'citizen', 'child']
+        : isPort
+          ? ['minister', 'guard', 'guard', 'soldier', 'merchant', 'merchant', 'fisherman', 'fisherman', 'artisan', 'cook', 'adventurer', 'citizen', 'child']
+          : ['minister', 'noble', 'guard', 'soldier', 'merchant', 'artisan', 'farmer', 'farmer', 'blacksmith', 'cook', 'priest', 'citizen', 'citizen', 'child'];
+      for (let i = 0; i < regRoles.length; i++) {
+        const role = regRoles[i];
+        const ang = (i / regRoles.length) * Math.PI * 2;
+        const rad = 1.6 + (i % 3) * 1.1;
+        const hdx = Math.round(Math.cos(ang) * (rad + 1));
+        const hdy = Math.round(Math.sin(ang) * (rad + 1));
+        const wdx = Math.round(Math.cos(ang + 0.5) * rad);
+        const wdy = Math.round(Math.sin(ang + 0.5) * rad);
+        pop.npcs.push(
+          makeNpc(pop, {
+            name: role === 'child' ? pick(CHILD_NAMES, rng) : pick(ADULT_NAMES, rng),
+            role,
+            settlementId: loc.id,
+            settlementKind: 'empire',
+            faction: 'empire',
+            centerTx: cx,
+            centerTy: cy,
+            homeDx: hdx,
+            homeDy: hdy,
+            workDx: wdx,
+            workDy: wdy,
+            familyId: `${fb}_${i % 4}`,
+            rng,
+          })
+        );
+      }
+    }
+    pop.populatedSettlementIds.push(loc.id);
+  }
+}
+
+/**
+ * Populates Small Kingdoms (Crestfall & Silvervale).
+ */
+function populateSmallKingdoms(pop: WorldPopulationState, kingdoms: SmallKingdom[], seed: number): void {
+  for (let ki = 0; ki < kingdoms.length; ki++) {
+    const k = kingdoms[ki];
+    if (pop.populatedSettlementIds.includes(k.id)) continue;
+    const rng = createRng(seed + k.mapTx * 53 + k.mapTy * 19 + ki * 131);
+    const roles: { role: WorldNpcRole; name?: string }[] = [
+      { role: 'monarch', name: k.ruler },
+      { role: 'noble' },
+      { role: 'minister' },
+      { role: 'guard' },
+      { role: 'soldier' },
+      { role: 'soldier' },
+      { role: 'merchant' },
+      { role: 'blacksmith' },
+      { role: 'artisan' },
+      { role: 'farmer' },
+      { role: 'cook' },
+      { role: 'priest' },
+      { role: 'adventurer' },
+      { role: 'citizen' },
+      { role: 'child' },
+    ];
+    for (let i = 0; i < roles.length; i++) {
+      const ang = (i / roles.length) * Math.PI * 2;
+      const rad = 1.5 + (i % 3) * 1.1;
+      const r = roles[i];
+      pop.npcs.push(
+        makeNpc(pop, {
+          name: r.name ?? (r.role === 'child' ? pick(CHILD_NAMES, rng) : pick(ADULT_NAMES, rng)),
+          role: r.role,
+          settlementId: k.id,
+          settlementKind: 'kingdom',
+          faction: k.id === 'kingdom_crestfall' ? 'kingdom_crestfall' : 'kingdom_silvervale',
+          centerTx: k.mapTx,
+          centerTy: k.mapTy,
+          homeDx: Math.round(Math.cos(ang) * (rad + 1)),
+          homeDy: Math.round(Math.sin(ang) * (rad + 1)),
+          workDx: Math.round(Math.cos(ang + 0.4) * rad),
+          workDy: Math.round(Math.sin(ang + 0.4) * rad),
+          familyId: `fam_${k.id}_${i % 4}`,
+          rng,
+        })
+      );
+    }
+    pop.populatedSettlementIds.push(k.id);
+  }
+}
+
+/**
+ * Ensures EVERY settlement in the world (current save OR new game!) has a complete living NPC population.
+ * Safe to call repeatedly — NEVER removes existing saved NPCs.
+ */
+export function ensureWorldPopulation(
+  lw: LivingWorldState,
+  village: VillageState,
+  civ: CivilizationState,
+  empire: EmpireState | undefined,
+  seed: number
+): WorldPopulationState {
+  if (!lw.worldPopulation) {
+    lw.worldPopulation = createEmptyWorldPopulationState();
+  }
+  const pop = lw.worldPopulation;
+  if (!Array.isArray(pop.npcs)) pop.npcs = [];
+  if (!Array.isArray(pop.populatedSettlementIds)) pop.populatedSettlementIds = [];
+  if (!Array.isArray(pop.events)) pop.events = [];
+  if (!pop.stats) pop.stats = { births: 0, deaths: 0, migrations: 0, refugees: 0, marriages: 0 };
+
+  populatePlayerVillageExtras(pop, village, seed);
+  for (const s of civ.settlements) {
+    populateDistantVillage(pop, s, seed);
+  }
+  if (empire) {
+    populateImperialLocations(pop, empire, seed);
+  }
+  populateSmallKingdoms(pop, lw.kingdoms, seed);
+  return pop;
+}
+
+/**
+ * Returns the center tile coordinate for any settlement ID across the entire world.
+ */
+export function getSettlementAnchor(
+  settlementId: string,
+  village: VillageState,
+  civ: CivilizationState,
+  empire: EmpireState | undefined,
+  lw: LivingWorldState
+): { tx: number; ty: number; name: string; radiusTiles: number } | null {
+  if (settlementId === 'player_elaria') {
+    return { tx: village.centerTx, ty: village.centerTy, name: 'Desa Elaria', radiusTiles: 6 };
+  }
+  const vs = civ.settlements.find((s) => s.id === settlementId);
+  if (vs) return { tx: vs.mapTx, ty: vs.mapTy, name: vs.name, radiusTiles: 5 };
+  const imp = empire?.locations.find((l) => l.id === settlementId);
+  if (imp) {
+    return {
+      tx: imp.mapTx,
+      ty: imp.mapTy,
+      name: imp.name,
+      radiusTiles: imp.kind === 'capital' ? 8 : 5,
+    };
+  }
+  const kd = lw.kingdoms.find((k) => k.id === settlementId);
+  if (kd) return { tx: kd.mapTx, ty: kd.mapTy, name: kd.name, radiusTiles: 5 };
+  return null;
+}
+
+/**
+ * Two-Tier LOD Update:
+ * - Only NPCs within `ACTIVE_RADIUS_PX` (960px) around the player run smooth AI movement, schedules,
+ *   talking, sleeping, eating, praying, fleeing danger, and guard defense!
+ * - Distant NPCs consume ZERO CPU per frame.
+ */
+export function stepWorldPopulation(
+  pop: WorldPopulationState | undefined,
+  dt: number,
+  playerX: number,
+  playerY: number,
+  minute: number,
+  threats: { x: number; y: number }[],
+  village: VillageState,
+  civ: CivilizationState,
+  empire: EmpireState | undefined,
+  lw: LivingWorldState
+): void {
+  if (!pop || pop.npcs.length === 0) return;
+  const ACTIVE_SQ = 980 * 980;
+  const DANGER_SQ = 210 * 210;
+  const hour = Math.floor(((minute % 1440) + 1440) % 1440 / 60);
+  const isNight = hour >= 21 || hour < 5;
+  const isMealHour = (hour >= 12 && hour < 13) || (hour >= 18 && hour < 19);
+
+  for (let i = 0; i < pop.npcs.length; i++) {
+    const npc = pop.npcs[i];
+    if (!npc.alive) continue;
+    const dxP = npc.x - playerX;
+    const dyP = npc.y - playerY;
+    if (dxP * dxP + dyP * dyP > ACTIVE_SQ) continue; // LOD cull: zero CPU for distant NPCs!
+
+    if (npc.speechTimer && npc.speechTimer > 0) {
+      npc.speechTimer -= dt;
+      if (npc.speechTimer <= 0) npc.speechText = undefined;
+    }
+
+    const isFighter = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer';
+
+    // Check nearby real danger
+    let nearestThreat: { x: number; y: number } | null = null;
+    let bestDSq = DANGER_SQ;
+    for (let ti = 0; ti < threats.length; ti++) {
+      const th = threats[ti];
+      const tx = th.x - npc.x;
+      const ty = th.y - npc.y;
+      const dsq = tx * tx + ty * ty;
+      if (dsq < bestDSq) {
+        bestDSq = dsq;
+        nearestThreat = th;
+      }
+    }
+
+    if (nearestThreat) {
+      if (isFighter) {
+        npc.activity = 'defending';
+        npc.targetX = nearestThreat.x;
+        npc.targetY = nearestThreat.y;
+        if (!npc.speechText && Math.random() < dt * 0.4) {
+          npc.speechText = GUARD_DANGER_SPEECH[Math.floor(Math.random() * GUARD_DANGER_SPEECH.length)];
+          npc.speechTimer = 2.4;
+        }
+      } else {
+        npc.activity = 'fleeing';
+        const fx = npc.x - nearestThreat.x;
+        const fy = npc.y - nearestThreat.y;
+        const fLen = Math.max(1, Math.hypot(fx, fy));
+        npc.targetX = npc.x + (fx / fLen) * 110;
+        npc.targetY = npc.y + (fy / fLen) * 110;
+        if (!npc.speechText && Math.random() < dt * 0.5) {
+          npc.speechText = DANGER_SPEECH[Math.floor(Math.random() * DANGER_SPEECH.length)];
+          npc.speechTimer = 2.5;
+        }
+      }
+    } else if (isNight && !isFighter) {
+      // Return home to sleep at night!
+      npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
+      npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
+      const hd = Math.hypot(npc.targetX - npc.x, npc.targetY - npc.y);
+      npc.activity = hd < 14 ? 'sleeping' : 'walking';
+    } else {
+      npc.activityTimer -= dt;
+      if (npc.activityTimer <= 0) {
+        const anchor = getSettlementAnchor(npc.settlementId, village, civ, empire, lw);
+        const radPx = (anchor?.radiusTiles ?? 5) * TILE_SIZE * 0.72;
+        const cxPx = ((anchor?.tx ?? npc.workTx) + 0.5) * TILE_SIZE;
+        const cyPx = ((anchor?.ty ?? npc.workTy) + 0.5) * TILE_SIZE;
+        const roll = Math.random();
+
+        if (isMealHour && !isFighter && roll < 0.45) {
+          npc.activity = 'eating';
+          npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
+          npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
+          npc.activityTimer = 4 + Math.random() * 4;
+        } else if (npc.role === 'priest' || (roll < 0.14 && npc.settlementId === 'emp_capital')) {
+          npc.activity = 'praying';
+          npc.targetX = cxPx + 2.35 * TILE_SIZE + (Math.random() - 0.5) * 32;
+          npc.targetY = cyPx + 7.2 * TILE_SIZE;
+          npc.activityTimer = 5 + Math.random() * 4;
+        } else if (roll < 0.42) {
+          // Work at assigned job station
+          npc.activity = npc.role === 'merchant' ? 'trading' : 'working';
+          npc.targetX = (npc.workTx + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
+          npc.targetY = (npc.workTy + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
+          npc.activityTimer = 4 + Math.random() * 5;
+        } else if (roll < 0.68) {
+          // Walk around settlement streets & plaza
+          npc.activity = 'walking';
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.random() * radPx;
+          npc.targetX = cxPx + Math.cos(ang) * dist;
+          npc.targetY = cyPx + Math.sin(ang) * dist;
+          npc.activityTimer = 3.5 + Math.random() * 4;
+        } else {
+          // Socialize & chat with neighbors
+          npc.activity = 'socializing';
+          npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.6;
+          npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.6;
+          npc.activityTimer = 3 + Math.random() * 3.5;
+          if (!npc.speechText && Math.random() < 0.55) {
+            const lines = ROLE_SPEECH[npc.role];
+            npc.speechText = lines[Math.floor(Math.random() * lines.length)];
+            npc.speechTimer = 3.2;
+          }
+        }
+      }
+    }
+
+    // Smooth movement toward target
+    const mdx = npc.targetX - npc.x;
+    const mdy = npc.targetY - npc.y;
+    const mDist = Math.hypot(mdx, mdy);
+    if (mDist > 3) {
+      const speed =
+        npc.activity === 'fleeing'
+          ? 76
+          : npc.activity === 'defending'
+            ? 64
+            : npc.role === 'child'
+              ? 46
+              : 38;
+      const step = Math.min(mDist, speed * dt);
+      npc.x += (mdx / mDist) * step;
+      npc.y += (mdy / mDist) * step;
+      npc.facingLeft = mdx < 0;
+      npc.animTime += dt * (npc.activity === 'fleeing' ? 2.1 : 1.15);
+    } else if (npc.activity === 'walking') {
+      npc.activity = 'resting';
+    }
+  }
+}
+
+/**
+ * Lightweight daily dynamic lifecycle simulation across ALL settlements (runs once per day!):
+ * - Aging & child growth into adult citizens
+ * - Births & new families (strictly bounded so populations grow naturally without lag)
+ * - Natural elder deaths
+ * - Inter-settlement migration (NPCs move to real destinations!)
+ * - Refugees fleeing settlements under war/raid
+ * - Inter-village trade & diplomacy chronicle notices
+ */
+export function advanceWorldPopulationDay(
+  pop: WorldPopulationState,
+  day: number,
+  village: VillageState,
+  civ: CivilizationState,
+  empire: EmpireState | undefined,
+  lw: LivingWorldState
+): { notices: string[] } {
+  const notices: string[] = [];
+  if (day <= pop.lastDayProcessed) return { notices };
+  pop.lastDayProcessed = day;
+  const rng = createRng(day * 197 + pop.npcs.length * 37);
+
+  // 1. Aging (1 year every 16 game days) & child growth into adults
+  if (day % 16 === 0) {
+    for (const npc of pop.npcs) {
+      if (!npc.alive) continue;
+      npc.age += 1;
+      if (npc.lifeStage === 'child' && npc.age >= 16) {
+        npc.lifeStage = 'adult';
+        npc.role = rng() < 0.5 ? 'farmer' : 'citizen';
+        npc.tunicColor = pick(CITIZEN_TUNICS, rng);
+        npc.maxHp = 85;
+        npc.hp = 85;
+        addPopulationEvent(pop, {
+          day,
+          kind: 'growth',
+          title: `${npc.name} Tumbuh Dewasa`,
+          detail: `Kini bekerja sebagai ${WORLD_NPC_ROLE_LABELS[npc.role]}.`,
+          settlementId: npc.settlementId,
+        });
+      } else if (npc.age >= 60 && npc.lifeStage === 'adult') {
+        npc.lifeStage = 'elder';
+      } else if (npc.age >= 82 && rng() < 0.12) {
+        npc.alive = false;
+        pop.stats.deaths += 1;
+        addPopulationEvent(pop, {
+          day,
+          kind: 'death',
+          title: `${npc.name} Wafat`,
+          detail: `Meninggal dengan tenang di usia ${npc.age} tahun.`,
+          settlementId: npc.settlementId,
+        });
+      }
+    }
+  }
+
+  // 2. Bounded births in prosperous settlements (cap total alive NPCs at 210 for rock-solid FPS)
+  const aliveCount = pop.npcs.filter((n) => n.alive).length;
+  if (aliveCount < 210 && day % 5 === 0) {
+    const candidates = civ.settlements.filter((s) => s.specialty !== 'goblin' && s.prosperity >= 45);
+    if (candidates.length > 0 && rng() < 0.65) {
+      const target = pick(candidates, rng);
+      const child = makeNpc(pop, {
+        name: pick(CHILD_NAMES, rng),
+        role: 'child',
+        settlementId: target.id,
+        settlementKind: 'village',
+        faction: 'village',
+        centerTx: target.mapTx,
+        centerTy: target.mapTy,
+        homeDx: Math.round((rng() - 0.5) * 5),
+        homeDy: Math.round((rng() - 0.5) * 4),
+        workDx: Math.round((rng() - 0.5) * 3),
+        workDy: Math.round((rng() - 0.5) * 3),
+        familyId: `fam_${target.id}_new_${day}`,
+        age: 1,
+        rng,
+      });
+      pop.npcs.push(child);
+      target.population += 1;
+      pop.stats.births += 1;
+      addPopulationEvent(pop, {
+        day,
+        kind: 'birth',
+        title: `Kelahiran di ${target.name}`,
+        detail: `Bayi bernama ${child.name} lahir dan bergabung dalam keluarga warga.`,
+        settlementId: target.id,
+      });
+    }
+  }
+
+  // 3. Inter-settlement migration (NPC moves to a REAL new settlement destination)
+  if (day % 4 === 0 && rng() < 0.55) {
+    const movers = pop.npcs.filter(
+      (n) => n.alive && n.lifeStage === 'adult' && (n.role === 'citizen' || n.role === 'merchant' || n.role === 'adventurer')
+    );
+    const targets = [
+      ...civ.settlements.filter((s) => s.specialty !== 'goblin').map((s) => ({ id: s.id, name: s.name, tx: s.mapTx, ty: s.mapTy, kind: 'village' as const })),
+      ...(empire ? empire.locations.map((l) => ({ id: l.id, name: l.name, tx: l.mapTx, ty: l.mapTy, kind: 'empire' as const })) : []),
+    ];
+    if (movers.length > 0 && targets.length > 1) {
+      const m = pick(movers, rng);
+      const dest = pick(targets.filter((t) => t.id !== m.settlementId), rng);
+      if (dest) {
+        const fromId = m.settlementId;
+        m.destinationSettlementId = dest.id;
+        m.settlementId = dest.id;
+        m.settlementKind = dest.kind;
+        m.homeTx = dest.tx + Math.round((rng() - 0.5) * 4);
+        m.homeTy = dest.ty + Math.round((rng() - 0.5) * 4);
+        m.workTx = dest.tx + Math.round((rng() - 0.5) * 3);
+        m.workTy = dest.ty + Math.round((rng() - 0.5) * 3);
+        m.x = (m.workTx + 0.5) * TILE_SIZE;
+        m.y = (m.workTy + 0.5) * TILE_SIZE;
+        m.targetX = m.x;
+        m.targetY = m.y;
+        pop.stats.migrations += 1;
+        addPopulationEvent(pop, {
+          day,
+          kind: 'migration',
+          title: `Perpindahan: ${m.name}`,
+          detail: `${m.name} (${WORLD_NPC_ROLE_LABELS[m.role]}) pindah dari ${fromId} menuju ${dest.name}.`,
+          settlementId: dest.id,
+        });
+      }
+    }
+  }
+
+  // 4. Refugee movement if Empire has active war or Elaria village is under raid
+  if ((empire && empire.politics.activeWars.length > 0) || village.raidActive) {
+    const safeTarget = civ.settlements.find((s) => s.specialty !== 'goblin' && s.diplomacy !== 'at_war');
+    const fleeingPool = pop.npcs.filter((n) => n.alive && n.role === 'citizen' && !n.isRefugee);
+    if (safeTarget && fleeingPool.length > 0 && rng() < 0.35) {
+      const ref = pick(fleeingPool, rng);
+      ref.isRefugee = true;
+      ref.settlementId = safeTarget.id;
+      ref.homeTx = safeTarget.mapTx + Math.round((rng() - 0.5) * 3);
+      ref.homeTy = safeTarget.mapTy + Math.round((rng() - 0.5) * 3);
+      ref.x = (ref.homeTx + 0.5) * TILE_SIZE;
+      ref.y = (ref.homeTy + 0.5) * TILE_SIZE;
+      pop.stats.refugees += 1;
+      addPopulationEvent(pop, {
+        day,
+        kind: 'refugee',
+        title: `Pengungsi: ${ref.name}`,
+        detail: `Mengungsi ke ${safeTarget.name} menghindari konflik bersenjata.`,
+        settlementId: safeTarget.id,
+      });
+      notices.push(`${ref.name} mengungsi ke ${safeTarget.name} akibat konflik!`);
+    }
+  }
+
+  // 5. Inter-village trade event pulse
+  if (day % 3 === 0) {
+    const humanVillages = civ.settlements.filter((s) => s.specialty !== 'goblin');
+    if (humanVillages.length >= 2) {
+      const a = pick(humanVillages, rng);
+      const b = pick(humanVillages.filter((s) => s.id !== a.id), rng);
+      a.gold += 14;
+      b.gold += 12;
+      a.prosperity = Math.min(100, a.prosperity + 1);
+      addPopulationEvent(pop, {
+        day,
+        kind: 'trade',
+        title: `Perdagangan ${a.name} ↔ ${b.name}`,
+        detail: `Rombongan pedagang bertukar komoditas & memperkuat hubungan ekonomi.`,
+        settlementId: a.id,
+      });
+    }
+  }
+
+  return { notices };
+}
+
+/**
+ * Draws charming pixel-art buildings for distant human villages & small kingdoms so NO settlement
+ * ever looks like an empty field on the map!
+ */
+export function drawDistantSettlementBuildings(
+  ctx: CanvasRenderingContext2D,
+  name: string,
+  centerTx: number,
+  centerTy: number,
+  kind: 'village' | 'kingdom',
+  isNight: boolean,
+  isWinter: boolean,
+  accentRoof = '#8f4733'
+): void {
+  const cx = Math.round((centerTx + 0.5) * TILE_SIZE);
+  const cy = Math.round((centerTy + 0.5) * TILE_SIZE);
+  const lit = isNight;
+
+  // Cobblestone plaza / crossroads
+  ctx.fillStyle = isWinter ? 'rgba(205, 220, 232, 0.55)' : 'rgba(178, 160, 128, 0.65)';
+  ctx.fillRect(cx - 108, cy - 16, 216, 32);
+  ctx.fillRect(cx - 18, cy - 78, 36, 156);
+
+  const drawHouse = (hx: number, hy: number, w: number, h: number, roof: string, label?: string) => {
+    // Shadow
+    ctx.fillStyle = 'rgba(16, 12, 8, 0.25)';
+    ctx.fillRect(hx - w / 2 - 2, hy - 3, w + 4, 7);
+    // Wall
+    ctx.fillStyle = '#332419';
+    ctx.fillRect(hx - w / 2, hy - h, w, h);
+    ctx.fillStyle = '#d9ccb2';
+    ctx.fillRect(hx - w / 2 + 2, hy - h + 2, w - 4, h - 4);
+    // Pitched Roof
+    ctx.fillStyle = '#241812';
+    ctx.fillRect(hx - w / 2 - 4, hy - h - 18, w + 8, 20);
+    ctx.fillStyle = roof;
+    ctx.fillRect(hx - w / 2 - 2, hy - h - 16, w + 4, 16);
+    if (isWinter) {
+      ctx.fillStyle = 'rgba(240, 248, 255, 0.85)';
+      ctx.fillRect(hx - w / 2 - 2, hy - h - 16, w + 4, 6);
+    }
+    // Door
+    ctx.fillStyle = '#5c381f';
+    ctx.fillRect(hx - 6, hy - 18, 12, 16);
+    // Windows
+    ctx.fillStyle = lit ? '#ffdf78' : '#4a6b8a';
+    ctx.fillRect(hx - w / 2 + 6, hy - h + 10, 8, 8);
+    ctx.fillRect(hx + w / 2 - 14, hy - h + 10, 8, 8);
+    if (label) {
+      ctx.font = 'bold 6px "Silkscreen", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#140f0a';
+      ctx.fillText(label, hx + 1, hy - h - 22);
+      ctx.fillStyle = '#ffe9a8';
+      ctx.fillText(label, hx, hy - h - 23);
+    }
+  };
+
+  // Main Hall / Keep
+  if (kind === 'kingdom') {
+    drawHouse(cx, cy - 68, 88, 42, '#2d4b82', name);
+    drawHouse(cx - 88, cy - 28, 56, 32, '#4a668c', 'Barak');
+    drawHouse(cx + 88, cy - 28, 56, 32, '#7d3a3a', 'Balai');
+    drawHouse(cx - 82, cy + 58, 52, 30, '#6e4e35');
+    drawHouse(cx + 82, cy + 58, 52, 30, '#6e4e35');
+  } else {
+    drawHouse(cx, cy - 58, 66, 34, accentRoof, name);
+    drawHouse(cx - 82, cy - 18, 48, 28, '#7a5233');
+    drawHouse(cx + 82, cy - 18, 48, 28, '#5f7344');
+    drawHouse(cx - 72, cy + 56, 46, 26, '#875736');
+    drawHouse(cx + 72, cy + 56, 46, 26, '#7a5233');
+  }
+
+  // Central Well / Shrine Plaza
+  ctx.fillStyle = '#6c757d';
+  ctx.fillRect(cx - 12, cy - 10, 24, 18);
+  ctx.fillStyle = '#4895ef';
+  ctx.fillRect(cx - 8, cy - 6, 16, 10);
+  ctx.fillStyle = '#5c3c22';
+  ctx.fillRect(cx - 11, cy - 22, 2, 16);
+  ctx.fillRect(cx + 9, cy - 22, 2, 16);
+  ctx.fillStyle = accentRoof;
+  ctx.fillRect(cx - 14, cy - 26, 28, 5);
+
+  // Market stall awning
+  ctx.fillStyle = '#694524';
+  ctx.fillRect(cx - 46, cy + 16, 32, 10);
+  ctx.fillStyle = '#c43e3b';
+  ctx.fillRect(cx - 48, cy + 4, 36, 7);
+  ctx.fillStyle = '#f5e6c8';
+  ctx.fillRect(cx - 42, cy + 4, 6, 7);
+  ctx.fillRect(cx - 28, cy + 4, 6, 7);
+}
+
+/**
+ * Renders a crisp, role-distinct pixel-art NPC sprite with winter scarf, sleep Zzz, name badge on hover/proximity,
+ * and lively speech bubbles when chatting or reacting to danger!
+ */
+export function drawSettlementNpcSprite(
+  ctx: CanvasRenderingContext2D,
+  npc: SettlementNpcEntity,
+  screenX: number,
+  screenY: number,
+  animTime: number,
+  isWinter: boolean,
+  showLabel: boolean
+): void {
+  const x = Math.round(screenX);
+  const y = Math.round(screenY);
+  const isChild = npc.role === 'child' || npc.lifeStage === 'child';
+  const moving = Math.hypot(npc.targetX - npc.x, npc.targetY - npc.y) > 4;
+  const bob = moving ? Math.round(Math.sin(animTime * 9 + npc.animTime) * 1.3) : 0;
+  const scaleH = isChild ? 0.78 : 1;
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 6, isChild ? 5 : 6, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bodyH = Math.round(11 * scaleH);
+  const headS = Math.round(8 * scaleH);
+  const bodyTop = y - bodyH + bob;
+  const headTop = bodyTop - headS + 1;
+
+  // Legs (animated step)
+  const step = moving ? Math.round(Math.sin(animTime * 9 + npc.animTime) * 2) : 0;
+  ctx.fillStyle = '#2c221b';
+  ctx.fillRect(x - 3, y + bob - 2 + step * 0.5, 2, 5);
+  ctx.fillRect(x + 1, y + bob - 2 - step * 0.5, 2, 5);
+
+  // Tunic / armor / robe
+  ctx.fillStyle = '#1f1610';
+  ctx.fillRect(x - 5, bodyTop - 1, 10, bodyH + 1);
+  ctx.fillStyle = npc.tunicColor;
+  ctx.fillRect(x - 4, bodyTop, 8, bodyH - 1);
+  // Belt / trim
+  ctx.fillStyle = npc.accentColor;
+  ctx.fillRect(x - 4, bodyTop + bodyH - 4, 8, 2);
+
+  // Head
+  ctx.fillStyle = '#1f1610';
+  ctx.fillRect(x - Math.floor(headS / 2) - 1, headTop - 1, headS + 2, headS + 2);
+  ctx.fillStyle = npc.skinColor;
+  ctx.fillRect(x - Math.floor(headS / 2), headTop, headS, headS);
+
+  // Hair / Hat / Crown / Helmet by role
+  if (npc.role === 'emperor' || npc.role === 'monarch' || npc.role === 'royal') {
+    ctx.fillStyle = npc.hairColor;
+    ctx.fillRect(x - 4, headTop, 8, 3);
+    ctx.fillStyle = '#f7d560';
+    ctx.fillRect(x - 4, headTop - 3, 8, 3);
+    ctx.fillRect(x - 4, headTop - 5, 2, 2);
+    ctx.fillRect(x - 1, headTop - 5, 2, 2);
+    ctx.fillRect(x + 2, headTop - 5, 2, 2);
+    // Royal cape
+    ctx.fillStyle = npc.accentColor;
+    ctx.fillRect(npc.facingLeft ? x + 3 : x - 5, bodyTop, 2, bodyH);
+  } else if (npc.role === 'soldier' || npc.role === 'guard') {
+    ctx.fillStyle = '#b8c4cf';
+    ctx.fillRect(x - 4, headTop - 2, 8, 4);
+    ctx.fillStyle = '#d93829';
+    ctx.fillRect(x - 1, headTop - 5, 2, 3);
+    const sx = npc.facingLeft ? x - 6 : x + 5;
+    ctx.fillStyle = '#6e4c2e';
+    ctx.fillRect(sx, bodyTop - 7, 2, 19);
+    ctx.fillStyle = '#eef5fc';
+    ctx.fillRect(sx - 1, bodyTop - 9, 4, 3);
+  } else if (npc.role === 'farmer') {
+    ctx.fillStyle = '#d9b55c';
+    ctx.fillRect(x - 6, headTop - 1, 12, 2);
+    ctx.fillRect(x - 4, headTop - 3, 8, 2);
+  } else if (npc.role === 'cook') {
+    ctx.fillStyle = '#f5f2ea';
+    ctx.fillRect(x - 4, headTop - 5, 8, 5);
+  } else if (npc.role === 'priest') {
+    ctx.fillStyle = '#f5d66b';
+    ctx.fillRect(x - 4, headTop - 2, 8, 2);
+    ctx.fillRect(x - 1, headTop - 5, 2, 3);
+  } else {
+    ctx.fillStyle = npc.hairColor;
+    ctx.fillRect(x - Math.floor(headS / 2), headTop, headS, 3);
+  }
+
+  // Winter scarf so NPCs visibly dress warmly during Winter!
+  if (isWinter && npc.activity !== 'sleeping') {
+    ctx.fillStyle = npc.role === 'guard' || npc.role === 'soldier' ? '#b83c3c' : '#d96b43';
+    ctx.fillRect(x - 4, bodyTop, 8, 2);
+  }
+
+  // Eyes
+  const ex = npc.facingLeft ? x - 2 : x + 1;
+  ctx.fillStyle = '#1b1410';
+  ctx.fillRect(ex, headTop + 4, 1, 1);
+
+  // Sleeping indicator
+  if (npc.activity === 'sleeping') {
+    ctx.font = 'bold 6px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b8e0ff';
+    const zy = headTop - 5 - Math.round((animTime * 4) % 5);
+    ctx.fillText('zZ', x + 4, zy);
+  }
+
+  // Speech bubble
+  if (npc.speechText && npc.speechTimer && npc.speechTimer > 0) {
+    ctx.font = '6px sans-serif';
+    const tw = Math.min(116, ctx.measureText(npc.speechText).width + 8);
+    const bx = Math.round(x - tw / 2);
+    const by = headTop - 19;
+    ctx.fillStyle = npc.activity === 'fleeing' ? '#ffe0e0' : 'rgba(255, 250, 235, 0.94)';
+    ctx.fillRect(bx, by, tw, 11);
+    ctx.strokeStyle = npc.activity === 'fleeing' ? '#b8322a' : '#4a311f';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, tw, 11);
+    ctx.fillStyle = '#24140d';
+    ctx.textAlign = 'center';
+    ctx.fillText(npc.speechText.slice(0, 28), x, by + 8);
+  } else if (showLabel) {
+    ctx.font = 'bold 6px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    const tag = `${npc.name} (${WORLD_NPC_ROLE_LABELS[npc.role]})`;
+    ctx.fillStyle = '#140f0a';
+    ctx.fillText(tag, x + 1, headTop - 6);
+    ctx.fillStyle =
+      npc.role === 'emperor' || npc.role === 'monarch'
+        ? '#ffe680'
+        : npc.role === 'guard' || npc.role === 'soldier'
+          ? '#ffb3a8'
+          : '#f0f8ff';
+    ctx.fillText(tag, x, headTop - 7);
+  }
+}
+
+export function getSettlementPopulationCounts(pop: WorldPopulationState | undefined): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (!pop) return counts;
+  for (const n of pop.npcs) {
+    if (!n.alive) continue;
+    counts[n.settlementId] = (counts[n.settlementId] ?? 0) + 1;
+  }
+  return counts;
+}

@@ -2,6 +2,7 @@ import { ITEMS, PROFESSION_SHOP_POOLS, TILE_SIZE, VILLAGE_BUILDING_DEFS } from '
 import {
   type ItemId,
   type Monster,
+  type PanicPhase,
   type PersonalityTrait,
   type PlayerAppearance,
   type VillageBuilding,
@@ -702,7 +703,10 @@ export function updateVillageSimulation(
   onGuardHitPlayer: (damage: number) => void,
   onMonsterHitBuilding: (b: VillageBuilding, damage: number) => void,
   onGuardianSpawned: (g: VillageGuardian) => void,
-  panicMode = false
+  panicMode = false,
+  panicPhase: PanicPhase = panicMode ? 'alert' : 'calm',
+  extraGuardTarget = 0,
+  earlyEvacuation = false
 ): void {
   // Plan a new building when stockpile is healthy
   const activeBuild = village.buildings.find((b) => b.stage < 4);
@@ -782,7 +786,7 @@ export function updateVillageSimulation(
       buildTarget = b;
     }
   }
-  const targetGuards = guardHouseDone ? 3 : village.level >= 3 ? 2 : 1;
+  const targetGuards = (guardHouseDone ? 3 : village.level >= 3 ? 2 : 1) + Math.max(0, Math.min(2, extraGuardTarget));
   let currentGuards = 0;
   for (let i = 0; i < village.villagers.length; i++) {
     if (village.villagers[i].profession === 'guard') currentGuards++;
@@ -795,7 +799,7 @@ export function updateVillageSimulation(
   if (village.raidActive && monsters.length > 0) {
     for (let mi = 0; mi < monsters.length; mi++) {
       const m = monsters[mi];
-      if (m.attackCooldown > 0) continue;
+      if (m.hp <= 0 || m.attackCooldown > 0) continue;
       for (let bi = 0; bi < village.buildings.length; bi++) {
         const b = village.buildings[bi];
         if (b.stage < 4 || b.hp <= 0) continue;
@@ -967,9 +971,20 @@ export function updateVillageSimulation(
     }
 
     v.aiTimer -= dt;
+    if (v.griefTimer && v.griefTimer > 0) {
+      v.griefTimer = Math.max(0, v.griefTimer - dt);
+      if (v.griefTimer <= 0 && (v.emotionalState === 'sad' || v.emotionalState === 'angry')) {
+        v.emotionalState = 'normal';
+        v.griefNote = undefined;
+      }
+    }
+    const isRecovering = !panicMode && panicPhase === 'recovering';
     if (panicMode) {
-      v.panicTimer = Math.max(v.panicTimer ?? 0, 1.5);
+      v.panicTimer = Math.max(v.panicTimer ?? 0, 2.5);
       v.isEvacuating = true;
+    } else if (isRecovering) {
+      v.panicTimer = Math.max(v.panicTimer ?? 0, 0.8);
+      v.isEvacuating = false;
     } else if (v.panicTimer && v.panicTimer > 0) {
       v.panicTimer = Math.max(0, v.panicTimer - dt);
       v.isEvacuating = false;
@@ -977,15 +992,19 @@ export function updateVillageSimulation(
       v.isEvacuating = false;
     }
 
-    // Check nearby monsters (wider radius during panic or raid!)
+    // Check nearby LIVING threats (strictly ignores dead monsters; individual villagers don't panic the whole village)
     let threat: Monster | null = null;
     if ((nearCamera || village.raidActive || panicMode) && monsters.length > 0) {
-      let bestSq = (panicMode ? 360 : 190) * (panicMode ? 360 : 190);
+      const baseRadius = panicMode ? 340 : 185;
+      let bestSq = baseRadius * baseRadius;
       for (let mi = 0; mi < monsters.length; mi++) {
         const m = monsters[mi];
+        if (m.hp <= 0) continue;
         const dxm = m.x - v.x;
         const dym = m.y - v.y;
         const dSq = dxm * dxm + dym * dym;
+        // Outside global panicMode, only react to aggressive monsters or monsters very close to this villager
+        if (!panicMode && !m.aggro && dSq > 135 * 135) continue;
         if (dSq < bestSq) {
           bestSq = dSq;
           threat = m;
@@ -1074,11 +1093,28 @@ export function updateVillageSimulation(
         v.attackCooldown = 1.3;
         onGuardHitPlayer(8);
       }
+    } else if (isRecovering) {
+      // Short cautious recovery phase after threat ends: guards stay vigilant, citizens slowly emerge
+      if (v.profession === 'guard') {
+        v.activity = 'patrolling';
+        if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {
+          aiBudgetRemaining--;
+          v.aiTimer = 2.0;
+          const a = Math.random() * Math.PI * 2;
+          v.targetX = (village.centerTx + Math.cos(a) * 4.5) * TILE_SIZE;
+          v.targetY = (village.centerTy + Math.sin(a) * 4.0) * TILE_SIZE;
+        }
+      } else {
+        v.activity = 'recovering';
+        v.targetX = v.homeX + (v.workX - v.homeX) * 0.3;
+        v.targetY = v.homeY + (v.workY - v.homeY) * 0.3;
+      }
     } else if (threat && v.profession !== 'guard') {
       v.activity = 'fleeing';
+      v.panicTimer = Math.max(v.panicTimer ?? 0, 1.5);
       v.targetX = v.homeX;
       v.targetY = v.homeY;
-    } else if (isNight) {
+    } else if (isNight || (earlyEvacuation && v.profession !== 'guard' && v.lifeStage !== 'adult')) {
       if (v.profession === 'guard') {
         v.activity = 'patrolling';
         if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {

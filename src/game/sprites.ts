@@ -12,14 +12,19 @@ import {
   type StalkerBehavior,
   type VillageBuildingType,
   type VillageGuardian,
+  type Season,
 } from './types';
 
 export interface SpriteAtlas {
   tiles: Record<number, HTMLCanvasElement[]>;
+  seasonalTiles: Record<Season, Record<number, HTMLCanvasElement[]>>;
+  iceTile: HTMLCanvasElement;
   waterFrames: HTMLCanvasElement[];
   deepWaterFrames: HTMLCanvasElement[];
   oakTree: HTMLCanvasElement[];
+  seasonalOakTree: Record<Season, HTMLCanvasElement[]>;
   pineTree: HTMLCanvasElement[];
+  winterPineTree: HTMLCanvasElement[];
   rock: HTMLCanvasElement[];
   oreRock: HTMLCanvasElement[];
   ironRock: HTMLCanvasElement[];
@@ -303,6 +308,93 @@ function drawPineTree(variant: number): HTMLCanvasElement {
       }
     }
   }
+  return c;
+}
+
+function drawSeasonalOakTree(variant: number, season: Season): HTMLCanvasElement {
+  if (season === 'Spring') return drawOakTree(variant);
+  const [c, ctx] = makeCanvas(64, 72);
+  const rng = createRng(5200 + variant * 131 + season.charCodeAt(0) * 17);
+  px(ctx, 16, 56, 32, 12, 'rgba(20, 38, 22, 0.30)');
+  px(ctx, 25, 40, 14, 22, '#694429');
+  px(ctx, 26, 40, 5, 22, '#875a38');
+  px(ctx, 35, 40, 4, 22, '#4d311c');
+
+  if (season === 'Winter') {
+    // Bare winter limbs with crisp snow caps
+    px(ctx, 22, 26, 6, 18, '#5a402a');
+    px(ctx, 36, 24, 6, 18, '#5a402a');
+    px(ctx, 14, 18, 12, 5, '#4d3522');
+    px(ctx, 38, 16, 12, 5, '#4d3522');
+    px(ctx, 26, 12, 12, 22, '#5a402a');
+    px(ctx, 15, 16, 12, 4, '#eef6fc');
+    px(ctx, 37, 14, 12, 4, '#eef6fc');
+    px(ctx, 24, 10, 16, 5, '#f5fbff');
+    px(ctx, 18, 24, 10, 3, '#dcecf7');
+    px(ctx, 34, 22, 10, 3, '#dcecf7');
+    return c;
+  }
+
+  const pal =
+    season === 'Summer'
+      ? ['#1d4f28', '#2a7535', '#429e40', '#70c44f', '#a6e065']
+      : variant === 1
+        ? ['#592412', '#943c19', '#cf6420', '#eb9c2f', '#ffd366']
+        : ['#4f2c14', '#85461b', '#bd7624', '#e3ad36', '#ffe07d'];
+
+  drawOval(ctx, 32, 32, 24, 19, pal[0]);
+  drawOval(ctx, 20, 34, 15, 13, pal[0]);
+  drawOval(ctx, 44, 34, 15, 13, pal[0]);
+  drawOval(ctx, 32, 20, 17, 14, pal[0]);
+  drawOval(ctx, 32, 30, 22, 16, pal[1]);
+  drawOval(ctx, 20, 32, 13, 11, pal[1]);
+  drawOval(ctx, 44, 32, 13, 11, pal[1]);
+  drawOval(ctx, 32, 19, 15, 12, pal[1]);
+  drawOval(ctx, 24, 27, 13, 10, pal[2]);
+  drawOval(ctx, 40, 28, 12, 10, pal[2]);
+  drawOval(ctx, 32, 17, 14, 11, pal[2]);
+  drawOval(ctx, 25, 22, 9, 6, pal[3]);
+  drawOval(ctx, 33, 13, 10, 6, pal[3]);
+  for (let i = 0; i < 36; i++) {
+    const x = 14 + Math.floor(rng() * 36);
+    const y = 8 + Math.floor(rng() * 28);
+    if (y < 24 && rng() > 0.35) px(ctx, x, y, 2, 1, pal[4]);
+  }
+  if (season === 'Autumn') {
+    // Fallen autumn leaves scattered gently near roots
+    for (let i = 0; i < 7; i++) {
+      px(ctx, 14 + Math.floor(rng() * 36), 58 + Math.floor(rng() * 6), 3, 2, i % 2 === 0 ? '#d96b27' : '#e6b83c');
+    }
+  }
+  return c;
+}
+
+function drawWinterPineTree(variant: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(56, 76);
+  const base = drawPineTree(variant);
+  ctx.drawImage(base, 0, 0);
+  // Crisp snow caps on pine tiers
+  px(ctx, 22, 8, 12, 4, '#eef6fc');
+  px(ctx, 19, 12, 18, 3, '#dcecf7');
+  px(ctx, 15, 22, 26, 4, '#eef6fc');
+  px(ctx, 12, 26, 32, 3, '#dcecf7');
+  px(ctx, 11, 36, 34, 4, '#eef6fc');
+  px(ctx, 8, 40, 40, 3, '#dcecf7');
+  return c;
+}
+
+function drawIceTile(): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(32, 32);
+  px(ctx, 0, 0, 32, 32, '#8ac4e0');
+  px(ctx, 2, 2, 28, 28, '#a8daf2');
+  px(ctx, 4, 5, 16, 2, '#def4ff');
+  px(ctx, 6, 8, 8, 1, '#f2fbff');
+  px(ctx, 16, 18, 12, 2, '#def4ff');
+  px(ctx, 3, 22, 10, 1, '#68a6c7');
+  px(ctx, 18, 11, 9, 1, '#68a6c7');
+  // Subtle frost cracks
+  px(ctx, 10, 12, 5, 1, '#c9ecfc');
+  px(ctx, 14, 13, 1, 5, '#c9ecfc');
   return c;
 }
 
@@ -1182,16 +1274,472 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 9, 9, 6, 2, '#ffd066');
       px(ctx, 9, 13, 6, 2, '#5c1114');
       break;
+    case 'shadow_dagger':
+      px(ctx, 15, 5, 3, 4, '#c7a4ff');
+      px(ctx, 12, 8, 4, 4, '#6d479c');
+      px(ctx, 9, 11, 4, 4, '#36214f');
+      px(ctx, 7, 13, 6, 2, '#b8a0c9');
+      px(ctx, 6, 15, 3, 4, '#1f1629');
+      break;
+    case 'crimson_armor':
+      px(ctx, 6, 6, 12, 13, '#54141d');
+      px(ctx, 7, 7, 10, 11, '#8c2231');
+      px(ctx, 9, 9, 6, 2, '#e0b34c');
+      px(ctx, 9, 13, 6, 2, '#2e0b10');
+      break;
+    case 'forbidden_tome':
+      px(ctx, 5, 4, 14, 16, '#2b183d');
+      px(ctx, 7, 5, 11, 14, '#472561');
+      px(ctx, 10, 8, 4, 6, '#d95eff');
+      px(ctx, 11, 10, 2, 2, '#fff0ff');
+      px(ctx, 5, 4, 2, 16, '#1a0d26');
+      break;
+    case 'stolen_chalice':
+      px(ctx, 7, 5, 10, 7, '#cfd8e3');
+      px(ctx, 8, 6, 8, 5, '#eef5fc');
+      px(ctx, 11, 12, 2, 4, '#a2aebc');
+      px(ctx, 8, 16, 8, 3, '#cfd8e3');
+      px(ctx, 10, 7, 3, 2, '#ff4d6d');
+      break;
+    case 'black_lotus_elixir':
+      px(ctx, 10, 4, 4, 4, '#c7a4ff');
+      drawOval(ctx, 12, 14, 6, 6, '#261433');
+      drawOval(ctx, 12, 14, 4.5, 4.5, '#7e30b8');
+      px(ctx, 10, 11, 2, 2, '#f0d6ff');
+      break;
+    case 'secret_intel_scroll':
+      px(ctx, 5, 6, 14, 12, '#d8c296');
+      px(ctx, 6, 7, 12, 10, '#f0dfba');
+      px(ctx, 8, 9, 8, 1, '#523922');
+      px(ctx, 8, 12, 6, 1, '#523922');
+      drawOval(ctx, 15, 14, 2.5, 2.5, '#9e202b');
+      break;
+    case 'dungeon_map':
+      px(ctx, 4, 5, 16, 14, '#c9b285');
+      px(ctx, 5, 6, 14, 12, '#e8d5ab');
+      px(ctx, 7, 9, 4, 2, '#694a2d');
+      px(ctx, 11, 11, 3, 2, '#694a2d');
+      px(ctx, 14, 8, 3, 3, '#c4312d');
+      break;
+    case 'shadow_fang':
+      px(ctx, 7, 16, 4, 4, '#36214f');
+      px(ctx, 10, 12, 4, 5, '#6a448f');
+      px(ctx, 13, 8, 4, 5, '#b8a0d9');
+      px(ctx, 15, 5, 3, 4, '#f0e6ff');
+      break;
+    case 'smuggled_spice':
+      px(ctx, 6, 9, 12, 10, '#854524');
+      px(ctx, 7, 10, 10, 8, '#b5612f');
+      px(ctx, 8, 6, 8, 4, '#e6b145');
+      px(ctx, 10, 7, 4, 2, '#ff7b3b');
+      break;
+    case 'smuggled_silk':
+      px(ctx, 5, 7, 14, 10, '#2a2040');
+      px(ctx, 6, 8, 12, 8, '#4a3573');
+      px(ctx, 7, 10, 10, 2, '#8b6bc9');
+      px(ctx, 6, 13, 12, 1, '#d9b85f');
+      break;
+    case 'desert_sand':
+      px(ctx, 5, 13, 14, 6, '#e6c57a');
+      px(ctx, 8, 9, 8, 4, '#f2d99b');
+      px(ctx, 10, 7, 4, 2, '#fff0c4');
+      break;
+    case 'cactus':
+      px(ctx, 10, 6, 4, 14, '#3d8f44');
+      px(ctx, 6, 9, 4, 3, '#3d8f44');
+      px(ctx, 6, 8, 2, 5, '#4da853');
+      px(ctx, 14, 10, 4, 3, '#3d8f44');
+      px(ctx, 16, 7, 2, 5, '#4da853');
+      break;
+    case 'desert_mineral':
+      px(ctx, 7, 9, 10, 9, '#d97a2b');
+      px(ctx, 9, 6, 6, 5, '#f2aa4c');
+      px(ctx, 10, 8, 3, 2, '#ffe099');
+      break;
+    case 'sandstone':
+      px(ctx, 5, 8, 14, 10, '#cfa870');
+      px(ctx, 6, 9, 12, 4, '#e3c38f');
+      px(ctx, 5, 13, 14, 1, '#a67f4c');
+      break;
+    case 'desert_spice':
+      px(ctx, 6, 10, 12, 9, '#a63826');
+      px(ctx, 8, 6, 8, 5, '#e87833');
+      px(ctx, 10, 7, 4, 2, '#ffd259');
+      break;
+    case 'sea_salt':
+      px(ctx, 6, 11, 12, 8, '#dce6eb');
+      px(ctx, 8, 8, 8, 4, '#f5fbff');
+      px(ctx, 10, 6, 4, 2, '#ffffff');
+      break;
+    case 'copper_ore':
+      px(ctx, 6, 9, 12, 9, '#6e6966');
+      px(ctx, 8, 10, 4, 4, '#c96f42');
+      px(ctx, 13, 12, 3, 3, '#e09163');
+      break;
+    case 'gold_ore':
+      px(ctx, 6, 9, 12, 9, '#6e6966');
+      px(ctx, 8, 10, 4, 4, '#e6b83c');
+      px(ctx, 13, 11, 3, 3, '#ffe27a');
+      break;
+    case 'rare_mineral':
+      px(ctx, 8, 5, 8, 14, '#3e7ea6');
+      px(ctx, 10, 7, 4, 10, '#78c6f0');
+      px(ctx, 11, 8, 2, 4, '#e8f9ff');
+      break;
+    case 'honey':
+      px(ctx, 7, 8, 10, 11, '#b87621');
+      px(ctx, 8, 9, 8, 9, '#f2b830');
+      px(ctx, 9, 6, 6, 3, '#e8d7ba');
+      px(ctx, 10, 11, 2, 3, '#fff1ad');
+      break;
+    case 'medicinal_herb':
+      px(ctx, 11, 10, 2, 9, '#3e7832');
+      px(ctx, 7, 8, 4, 4, '#5eb84d');
+      px(ctx, 13, 8, 4, 4, '#5eb84d');
+      px(ctx, 10, 5, 4, 4, '#8de876');
+      break;
+    case 'rare_mushroom':
+      px(ctx, 10, 12, 4, 7, '#d8c9e0');
+      drawOval(ctx, 12, 10, 6, 4, '#5a2ca8');
+      px(ctx, 9, 8, 2, 2, '#9ef0ff');
+      px(ctx, 13, 9, 2, 2, '#9ef0ff');
+      break;
+    case 'alchemy_reagent':
+      px(ctx, 10, 5, 4, 4, '#d9c5a0');
+      drawOval(ctx, 12, 14, 5.5, 5.5, '#2b6b59');
+      px(ctx, 10, 12, 3, 3, '#63f2c2');
+      break;
+    case 'toxic_plant':
+      px(ctx, 11, 11, 2, 8, '#38472e');
+      drawOval(ctx, 9, 9, 3, 3, '#6e2c8a');
+      drawOval(ctx, 15, 10, 3, 3, '#8a35a8');
+      px(ctx, 11, 7, 2, 2, '#c8f04d');
+      break;
+    case 'livestock_produce':
+      px(ctx, 5, 9, 14, 9, '#e8e0cf');
+      px(ctx, 6, 10, 12, 7, '#fff7e6');
+      px(ctx, 9, 12, 6, 4, '#f0c45d');
+      break;
+    case 'wheat':
+      // Golden wheat sheaf with tied band
+      px(ctx, 9, 17, 6, 4, '#9c6c22');
+      px(ctx, 7, 13, 10, 4, '#d9a432');
+      px(ctx, 6, 8, 4, 6, '#e8bd46');
+      px(ctx, 10, 5, 4, 9, '#f5d15c');
+      px(ctx, 14, 8, 4, 6, '#e8bd46');
+      px(ctx, 11, 4, 2, 4, '#fff099');
+      px(ctx, 7, 7, 2, 3, '#fff099');
+      px(ctx, 15, 7, 2, 3, '#fff099');
+      px(ctx, 8, 15, 8, 2, '#b03a2e');
+      break;
+    case 'carrot':
+      // Crisp orange root with lush green leafy crown
+      px(ctx, 11, 3, 2, 5, '#2f7a32');
+      px(ctx, 8, 4, 3, 4, '#45a846');
+      px(ctx, 13, 4, 3, 4, '#45a846');
+      px(ctx, 8, 8, 8, 4, '#d45a1e');
+      px(ctx, 9, 12, 6, 4, '#e86f27');
+      px(ctx, 10, 16, 4, 3, '#d45a1e');
+      px(ctx, 11, 19, 2, 2, '#b04215');
+      px(ctx, 9, 9, 2, 5, '#ffab5e');
+      px(ctx, 12, 11, 3, 1, '#b84816');
+      px(ctx, 10, 14, 3, 1, '#b84816');
+      break;
+    case 'potato':
+      // Earthy golden-brown tuber with subtle eye spots
+      drawOval(ctx, 12, 13, 7, 5.5, '#8c6238');
+      drawOval(ctx, 12, 12.5, 6, 4.5, '#bd8e57');
+      drawOval(ctx, 10, 10.5, 3, 2, '#dbaf78');
+      px(ctx, 9, 13, 1, 1, '#5e3d20');
+      px(ctx, 15, 11, 1, 1, '#5e3d20');
+      px(ctx, 13, 15, 1, 1, '#5e3d20');
+      px(ctx, 16, 14, 1, 1, '#5e3d20');
+      break;
+    case 'tomato':
+      // Plump glossy red tomato with dark outline and fresh green calyx
+      drawOval(ctx, 12, 13.5, 8, 6.5, '#6e1414');
+      drawOval(ctx, 12, 13, 7, 5.5, '#b82522');
+      drawOval(ctx, 12, 12.5, 6, 4.8, '#e33b2e');
+      px(ctx, 8, 10, 3, 3, '#ff8570');
+      px(ctx, 9, 10, 1, 1, '#ffd4cc');
+      px(ctx, 13, 15, 3, 2, '#9e1c1a');
+      // Stem & leaves
+      px(ctx, 11, 5, 2, 4, '#2f6e2d');
+      px(ctx, 7, 7, 4, 2, '#419c3d');
+      px(ctx, 13, 7, 4, 2, '#419c3d');
+      px(ctx, 10, 7, 4, 3, '#58b84f');
+      break;
+    case 'strawberry':
+      // Crimson heart-shaped berry with golden seeds & green cap
+      px(ctx, 8, 8, 8, 4, '#94172b');
+      px(ctx, 7, 9, 10, 5, '#cf253e');
+      px(ctx, 8, 14, 8, 3, '#cf253e');
+      px(ctx, 10, 17, 4, 3, '#b81d35');
+      px(ctx, 11, 20, 2, 1, '#7a1122');
+      px(ctx, 8, 10, 2, 3, '#ff7d92');
+      // Seeds
+      px(ctx, 10, 11, 1, 1, '#ffe57f');
+      px(ctx, 14, 11, 1, 1, '#ffe57f');
+      px(ctx, 12, 13, 1, 1, '#ffe57f');
+      px(ctx, 10, 15, 1, 1, '#ffe57f');
+      px(ctx, 14, 15, 1, 1, '#ffe57f');
+      px(ctx, 12, 17, 1, 1, '#ffe57f');
+      // Green crown
+      px(ctx, 7, 6, 10, 3, '#3c8f38');
+      px(ctx, 9, 5, 6, 2, '#62c254');
+      px(ctx, 11, 4, 2, 2, '#2d6e2a');
+      break;
+    case 'corn':
+      // Golden sweet corn cob nestled in green husk leaves
+      px(ctx, 9, 4, 6, 12, '#c9901e');
+      px(ctx, 10, 5, 4, 10, '#f5c842');
+      px(ctx, 10, 6, 1, 8, '#fff099');
+      px(ctx, 12, 7, 2, 1, '#d99e26');
+      px(ctx, 12, 10, 2, 1, '#d99e26');
+      px(ctx, 12, 13, 2, 1, '#d99e26');
+      // Husk leaves
+      px(ctx, 6, 10, 3, 9, '#3d8f3c');
+      px(ctx, 15, 10, 3, 9, '#3d8f3c');
+      px(ctx, 8, 13, 8, 7, '#4aa844');
+      px(ctx, 10, 15, 4, 5, '#6bc45b');
+      break;
+    case 'pumpkin':
+      // Ribbed orange gourd with dark stem
+      px(ctx, 11, 4, 2, 4, '#594225');
+      drawOval(ctx, 12, 14, 8.5, 6.5, '#8c3c12');
+      drawOval(ctx, 12, 13.5, 7.5, 5.5, '#d9661e');
+      drawOval(ctx, 12, 13.5, 4, 5.5, '#eb8028');
+      px(ctx, 9, 10, 2, 4, '#ffb259');
+      px(ctx, 7, 10, 1, 7, '#a84914');
+      px(ctx, 16, 10, 1, 7, '#a84914');
+      break;
+    case 'sunflower':
+      // Bright yellow petals around warm brown seed center
+      px(ctx, 11, 15, 2, 6, '#3c8036');
+      px(ctx, 8, 17, 3, 2, '#4ea345');
+      px(ctx, 13, 18, 3, 2, '#4ea345');
+      drawOval(ctx, 12, 10, 7, 7, '#d98f18');
+      drawOval(ctx, 12, 10, 6.5, 6.5, '#ffce38');
+      px(ctx, 10, 3, 4, 2, '#ffe873');
+      px(ctx, 10, 15, 4, 2, '#ffe873');
+      px(ctx, 4, 8, 2, 4, '#ffe873');
+      px(ctx, 18, 8, 2, 4, '#ffe873');
+      drawOval(ctx, 12, 10, 3.8, 3.8, '#54331b');
+      px(ctx, 10, 9, 1, 1, '#8c5a32');
+      px(ctx, 13, 10, 1, 1, '#8c5a32');
+      px(ctx, 11, 12, 1, 1, '#8c5a32');
+      break;
+    // --- Expanded Gear, Shields, Tools & Imperial Honor Rewards ---
+    case 'iron_sword':
+      px(ctx, 6, 15, 3, 4, '#5e3c20');
+      px(ctx, 8, 13, 6, 2, '#9aa5b0');
+      px(ctx, 11, 8, 5, 6, '#cfd8e3');
+      px(ctx, 15, 4, 4, 5, '#eef5fc');
+      px(ctx, 12, 9, 2, 4, '#ffffff');
+      break;
+    case 'steel_shield':
+      px(ctx, 6, 4, 12, 12, '#3d4752');
+      px(ctx, 7, 5, 10, 10, '#8f9fad');
+      px(ctx, 8, 15, 8, 4, '#6e7c8a');
+      px(ctx, 10, 19, 4, 2, '#3d4752');
+      px(ctx, 10, 8, 4, 6, '#e6be58');
+      px(ctx, 9, 6, 2, 5, '#dbe6f0');
+      break;
+    case 'hunters_bow':
+      px(ctx, 7, 4, 3, 16, '#7a4d28');
+      px(ctx, 10, 5, 4, 3, '#a66f3e');
+      px(ctx, 13, 8, 3, 8, '#8c5a30');
+      px(ctx, 10, 16, 4, 3, '#a66f3e');
+      px(ctx, 7, 6, 1, 12, '#f2ead9');
+      px(ctx, 6, 11, 11, 2, '#c9b38c');
+      px(ctx, 17, 10, 3, 4, '#dce6eb');
+      break;
+    case 'iron_axe':
+      px(ctx, 10, 8, 3, 13, '#7d5230');
+      px(ctx, 9, 4, 9, 7, '#7c8a96');
+      px(ctx, 15, 5, 4, 6, '#d9e6f2');
+      break;
+    case 'iron_pickaxe':
+      px(ctx, 10, 8, 3, 13, '#7d5230');
+      px(ctx, 4, 6, 16, 3, '#7c8a96');
+      px(ctx, 4, 7, 3, 4, '#dce6f2');
+      px(ctx, 17, 7, 3, 4, '#dce6f2');
+      break;
+    case 'iron_hoe':
+      px(ctx, 10, 7, 3, 14, '#7d5230');
+      px(ctx, 5, 6, 9, 3, '#7c8a96');
+      px(ctx, 5, 8, 3, 4, '#dce6f2');
+      break;
+    case 'builder_hammer':
+      px(ctx, 10, 9, 3, 12, '#7d5230');
+      px(ctx, 6, 4, 12, 6, '#5f6973');
+      px(ctx, 7, 5, 10, 3, '#b8c4d0');
+      px(ctx, 15, 5, 3, 4, '#e6be58');
+      break;
+    case 'travelers_compass':
+      drawOval(ctx, 12, 12, 8, 8, '#7a5926');
+      drawOval(ctx, 12, 12, 6.5, 6.5, '#e8be5a');
+      drawOval(ctx, 12, 12, 4.5, 4.5, '#f5f0e0');
+      px(ctx, 11, 8, 2, 4, '#d9322c');
+      px(ctx, 11, 12, 2, 4, '#364d63');
+      break;
+    case 'royal_medal':
+      px(ctx, 8, 3, 8, 7, '#a82226');
+      px(ctx, 10, 3, 4, 7, '#e6be58');
+      drawOval(ctx, 12, 15, 6, 6, '#b8861e');
+      drawOval(ctx, 12, 15, 4.5, 4.5, '#ffd966');
+      px(ctx, 11, 13, 2, 4, '#fff7cc');
+      break;
+    case 'imperial_greatsword':
+      px(ctx, 5, 16, 4, 4, '#4f2814');
+      px(ctx, 7, 13, 8, 3, '#f0c858');
+      px(ctx, 10, 8, 6, 6, '#e6be58');
+      px(ctx, 14, 3, 5, 6, '#fff4b8');
+      px(ctx, 11, 9, 2, 5, '#d9322c');
+      break;
+    case 'hero_cloak':
+      px(ctx, 6, 5, 12, 14, '#7a1920');
+      px(ctx, 7, 6, 10, 12, '#b8252c');
+      px(ctx, 6, 5, 12, 3, '#f0c858');
+      px(ctx, 10, 10, 4, 5, '#ffe57f');
+      break;
+    // --- Secret Documents ---
+    case 'doc_defense_map':
+    case 'doc_army_plan':
+    case 'doc_trade_intel':
+    case 'doc_official_list':
+    case 'doc_fortress_weakness':
+    case 'doc_weapon_blueprint':
+    case 'doc_conflict_intel': {
+      const seal =
+        item === 'doc_defense_map'
+          ? '#2e69a6'
+          : item === 'doc_army_plan'
+            ? '#b8252c'
+            : item === 'doc_trade_intel'
+              ? '#c99326'
+              : item === 'doc_official_list'
+                ? '#7e30b8'
+                : item === 'doc_fortress_weakness'
+                  ? '#366e59'
+                  : item === 'doc_weapon_blueprint'
+                    ? '#2f8299'
+                    : '#b85a26';
+      px(ctx, 4, 4, 16, 16, '#8f7349');
+      px(ctx, 5, 5, 14, 14, '#f2e4c2');
+      px(ctx, 7, 8, 10, 1, '#594128');
+      px(ctx, 7, 11, 8, 1, '#594128');
+      px(ctx, 7, 14, 6, 1, '#594128');
+      drawOval(ctx, 15, 15, 3, 3, seal);
+      px(ctx, 14, 14, 2, 2, '#fff7cc');
+      break;
+    }
+    // --- Illegal Stealth Gear ---
+    case 'lockpick_set':
+      px(ctx, 5, 7, 14, 10, '#362b26');
+      px(ctx, 7, 9, 2, 7, '#cfd8e3');
+      px(ctx, 11, 8, 2, 8, '#eef5fc');
+      px(ctx, 15, 9, 2, 7, '#b8c4d0');
+      px(ctx, 10, 6, 4, 2, '#f0c858');
+      break;
+    case 'infiltration_cloak':
+      px(ctx, 6, 5, 12, 14, '#15121c');
+      px(ctx, 7, 6, 10, 12, '#2d243b');
+      px(ctx, 8, 6, 8, 3, '#6b5294');
+      px(ctx, 10, 11, 4, 2, '#c7a4ff');
+      break;
+    case 'forged_identity':
+      px(ctx, 4, 6, 16, 12, '#47362b');
+      px(ctx, 5, 7, 14, 10, '#e8dcc0');
+      px(ctx, 7, 9, 4, 5, '#7a5944');
+      px(ctx, 12, 9, 5, 1, '#36261d');
+      px(ctx, 12, 12, 4, 1, '#36261d');
+      px(ctx, 14, 14, 3, 2, '#a82226');
+      break;
+    case 'forbidden_blade':
+      px(ctx, 5, 16, 4, 4, '#1f1029');
+      px(ctx, 7, 13, 8, 3, '#7834a6');
+      px(ctx, 10, 8, 6, 6, '#3c1854');
+      px(ctx, 14, 3, 5, 6, '#c75eff');
+      px(ctx, 15, 4, 2, 4, '#ffe6ff');
+      break;
+    case 'stealth_armor':
+      px(ctx, 6, 5, 12, 14, '#14121a');
+      px(ctx, 7, 6, 10, 12, '#2a2736');
+      px(ctx, 9, 8, 6, 2, '#7c629c');
+      px(ctx, 8, 13, 8, 2, '#4a3d5c');
+      break;
+    // --- Supernatural Rare Drops ---
+    case 'ancient_magic_core':
+      drawOval(ctx, 12, 12, 7, 7, '#22496e');
+      drawOval(ctx, 12, 12, 5, 5, '#4ee0f0');
+      px(ctx, 10, 9, 4, 4, '#e6ffff');
+      px(ctx, 4, 11, 3, 2, '#e6be58');
+      px(ctx, 17, 11, 3, 2, '#e6be58');
+      break;
+    case 'spirit_crystal':
+      px(ctx, 9, 4, 6, 16, '#2b8a99');
+      px(ctx, 7, 8, 10, 8, '#54e8f5');
+      px(ctx, 10, 6, 4, 10, '#e6ffff');
+      break;
+    case 'shadow_essence':
+      drawOval(ctx, 12, 13, 7, 7, '#1a0c2e');
+      drawOval(ctx, 12, 12, 5, 5, '#6b29a8');
+      drawOval(ctx, 11, 10, 2.5, 2.5, '#d98cff');
+      break;
+    case 'enchanted_bone':
+      px(ctx, 5, 10, 14, 4, '#c7f5eb');
+      px(ctx, 4, 8, 4, 4, '#63d8c0');
+      px(ctx, 16, 12, 4, 4, '#63d8c0');
+      px(ctx, 10, 11, 4, 2, '#2d7a6e');
+      break;
+    case 'arcane_heart':
+      drawOval(ctx, 12, 13, 7, 7, '#2e1d5c');
+      drawOval(ctx, 12, 12, 5, 5, '#ff4ad8');
+      drawOval(ctx, 10, 10, 2.5, 2.5, '#ffd4f5');
+      break;
+    case 'legendary_spell_scroll':
+      px(ctx, 5, 4, 14, 16, '#b8861e');
+      px(ctx, 6, 5, 12, 14, '#fff2c2');
+      px(ctx, 8, 8, 8, 2, '#7e30b8');
+      px(ctx, 8, 12, 8, 2, '#2e7fb0');
+      px(ctx, 10, 15, 4, 3, '#ff4ad8');
+      break;
+    // --- Supernatural Crafted Upgrades ---
+    case 'arcane_staff':
+      px(ctx, 10, 8, 3, 13, '#4f321e');
+      drawOval(ctx, 11.5, 6, 5, 5, '#3b51b8');
+      drawOval(ctx, 11.5, 6, 3, 3, '#7ce8ff');
+      px(ctx, 10.5, 4.5, 2, 2, '#ffffff');
+      break;
+    case 'void_edge':
+      px(ctx, 5, 16, 4, 4, '#110a1c');
+      px(ctx, 7, 13, 8, 3, '#63d8c0');
+      px(ctx, 10, 8, 6, 6, '#26143b');
+      px(ctx, 14, 3, 5, 6, '#ff4ad8');
+      px(ctx, 15, 4, 2, 4, '#ffe6fa');
+      break;
+    case 'celestial_aegis':
+      px(ctx, 6, 5, 12, 14, '#4d3614');
+      px(ctx, 7, 6, 10, 12, '#e6be58');
+      px(ctx, 9, 8, 6, 6, '#fff9d6');
+      px(ctx, 10, 10, 4, 4, '#7ce8ff');
+      break;
     default:
-      if (def.category === 'seeds' && def.cropId) {
+      if (def.category === 'seeds' && def.cropId && CROPS[def.cropId]) {
         const crop = CROPS[def.cropId];
         px(ctx, 6, 5, 12, 14, '#e3cfa0');
         px(ctx, 7, 6, 10, 12, '#f5e6c4');
         drawOval(ctx, 12, 12, 4, 4, crop.color);
-      } else if (def.cropId) {
+      } else if (def.cropId && CROPS[def.cropId]) {
         const crop = CROPS[def.cropId];
         drawOval(ctx, 12, 13, 6, 6, crop.color);
         px(ctx, 10, 10, 3, 3, crop.accentColor);
+      } else {
+        // Safe non-blank fallback emblem so no item can ever render invisible
+        px(ctx, 5, 5, 14, 14, '#473a2d');
+        px(ctx, 6, 6, 12, 12, '#9e7d52');
+        px(ctx, 8, 8, 8, 8, '#f0cf82');
       }
       break;
   }
@@ -1236,12 +1784,66 @@ export function createSpriteAtlas(): SpriteAtlas {
   const items = {} as Record<ItemId, HTMLCanvasElement>;
   for (const id of itemIds) items[id] = drawItemIcon(id);
 
+  const springGrass = ['#5c9c46', '#6eb04d', '#498238', '#83c456'];
+  const springMeadow = ['#6ca848', '#80bd54', '#558c3c', '#98d462'];
+  const springForest = ['#3d733e', '#4d8746', '#2e5932', '#629c52'];
+  const summerGrass = ['#69ad3e', '#7ec447', '#539130', '#96d959'];
+  const summerMeadow = ['#7ab842', '#8fd14f', '#609932', '#a8e364'];
+  const summerForest = ['#417d38', '#549644', '#30612a', '#6eb056'];
+  const autumnGrass = ['#a89242', '#bfa84e', '#8c7733', '#d9bf5e'];
+  const autumnMeadow = ['#b59843', '#cca94d', '#947832', '#e0bf63'];
+  const autumnForest = ['#7a5e32', '#946e38', '#5c4424', '#b58a45'];
+  const winterGrass = ['#dbe8f0', '#eef6fc', '#bfd2e0', '#ffffff'];
+  const winterMeadow = ['#e3eef5', '#f5fbff', '#c9d9e6', '#ffffff'];
+  const winterForest = ['#c4d5e0', '#d8e6f0', '#a6b9c7', '#eef6fc'];
+
+  const seasonalTiles: Record<Season, Record<number, HTMLCanvasElement[]>> = {
+    Spring: {
+      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, springGrass, 100)),
+      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, springMeadow, 200)),
+      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, springForest, 300)),
+      [TileType.DIRT]: tiles[TileType.DIRT],
+    },
+    Summer: {
+      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerGrass, 100)),
+      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerMeadow, 200)),
+      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerForest, 300)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#d4a76e', '#e0b780', '#b88b54', 4100 + v * 41)),
+    },
+    Autumn: {
+      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, autumnGrass, 100)),
+      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, autumnMeadow, 200)),
+      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, autumnForest, 300)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#b08354', '#bf9262', '#8f663c', 4200 + v * 41)),
+    },
+    Winter: {
+      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterGrass, 100)),
+      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterMeadow, 200)),
+      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterForest, 300)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#ccd9e3', '#e6f0f7', '#a8bac9', 4300 + v * 41)),
+    },
+  };
+
+  const iceTile = drawIceTile();
+  const oakSpring = [0, 1, 2].map((v) => drawOakTree(v));
+  const seasonalOakTree: Record<Season, HTMLCanvasElement[]> = {
+    Spring: oakSpring,
+    Summer: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Summer')),
+    Autumn: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Autumn')),
+    Winter: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Winter')),
+  };
+  const winterPineTree = [0, 1].map((v) => drawWinterPineTree(v));
+
   return {
     tiles,
+    seasonalTiles,
+    iceTile,
     waterFrames: [0, 1, 2, 3].map((f) => drawWaterFrame(f, false)),
     deepWaterFrames: [0, 1, 2, 3].map((f) => drawWaterFrame(f, true)),
-    oakTree: [0, 1, 2].map((v) => drawOakTree(v)),
+    oakTree: oakSpring,
+    seasonalOakTree,
     pineTree: [0, 1].map((v) => drawPineTree(v)),
+    winterPineTree,
     rock: [0, 1].map((v) => drawRock(v, 'stone')),
     oreRock: [0, 1].map((v) => drawRock(v, 'crystal')),
     ironRock: [0, 1].map((v) => drawRock(v, 'iron')),
@@ -1551,6 +2153,67 @@ export function drawMonsterSprite(
     px(ctx, -6, -28 - hop, 12, 8, ember);
     px(ctx, -8, -36 - hop, 4, 3, '#ffea70');
     px(ctx, 4, -36 - hop, 4, 3, '#ffea70');
+  } else if (kind === 'ancient_spirit') {
+    const floatY = Math.sin(phase * 1.6) * 5;
+    drawOval(ctx, 0, -22 + floatY, 16, 18, 'rgba(99, 216, 230, 0.25)');
+    drawOval(ctx, 0, -22 + floatY, 10, 14, hurt ? '#fff' : '#63d8e6');
+    drawOval(ctx, 0, -24 + floatY, 6, 8, '#e0fdff');
+    px(ctx, -4, -26 + floatY, 3, 3, '#174252');
+    px(ctx, 2, -26 + floatY, 3, 3, '#174252');
+    px(ctx, -10, -14 + floatY, 20, 3, '#bff7ff');
+  } else if (kind === 'shadow_wraith') {
+    const floatY = Math.sin(phase * 2.1) * 4;
+    drawOval(ctx, 0, -20 + floatY, 15, 19, 'rgba(130, 60, 210, 0.24)');
+    px(ctx, -10, -34 + floatY, 20, 28, hurt ? '#fff' : '#221536');
+    px(ctx, -8, -30 + floatY, 16, 20, '#361f54');
+    px(ctx, -5, -28 + floatY, 3, 3, '#d48cff');
+    px(ctx, 2, -28 + floatY, 3, 3, '#d48cff');
+    px(ctx, -12, -10 + floatY, 6, 8, '#170d24');
+    px(ctx, 6, -10 + floatY, 6, 8, '#170d24');
+  } else if (kind === 'arcane_beast') {
+    drawOval(ctx, 0, -20 - hop, 19, 15, 'rgba(63, 81, 181, 0.28)');
+    px(ctx, -15, -26 - hop, 30, 18, hurt ? '#fff' : '#2d3b87');
+    px(ctx, -12, -23 - hop, 24, 12, '#4f63cf');
+    px(ctx, -14, -34 - hop, 6, 10, '#7ce8ff');
+    px(ctx, 8, -34 - hop, 6, 10, '#7ce8ff');
+    px(ctx, -6, -18 - hop, 4, 4, '#fff2ff');
+    px(ctx, 3, -18 - hop, 4, 4, '#fff2ff');
+    px(ctx, -11, -8, 6, 8, '#1f295c');
+    px(ctx, 5, -8, 6, 8, '#1f295c');
+  } else if (kind === 'forest_guardian') {
+    px(ctx, -18, -40 - hop, 36, 32, hurt ? '#fff' : '#1b472b');
+    px(ctx, -14, -36 - hop, 28, 26, '#2e7346');
+    px(ctx, -20, -32 - hop, 8, 22, '#3d5932');
+    px(ctx, 12, -32 - hop, 8, 22, '#3d5932');
+    px(ctx, -12, -8, 8, 8, '#3b2c1e');
+    px(ctx, 4, -8, 8, 8, '#3b2c1e');
+    drawOval(ctx, 0, -22 - hop, 6, 6, '#9ef299');
+    px(ctx, -7, -33 - hop, 4, 3, '#c8ffc2');
+    px(ctx, 3, -33 - hop, 4, 3, '#c8ffc2');
+  } else if (kind === 'void_creature') {
+    const floatY = Math.sin(phase * 1.9) * 4;
+    drawOval(ctx, 0, -24 + floatY, 20, 20, 'rgba(255, 74, 216, 0.22)');
+    drawOval(ctx, 0, -24 + floatY, 13, 14, hurt ? '#fff' : '#110a1c');
+    drawOval(ctx, 0, -24 + floatY, 8, 8, '#ff4ad8');
+    px(ctx, -3, -27 + floatY, 6, 6, '#fff0fc');
+    px(ctx, -18, -28 + floatY, 7, 12, '#2d1445');
+    px(ctx, 11, -28 + floatY, 7, 12, '#2d1445');
+  } else if (kind === 'phantom_knight') {
+    px(ctx, -10, -36 - hop, 20, 28, hurt ? '#fff' : '#2f3a47');
+    px(ctx, -8, -34 - hop, 16, 22, '#4a5c6e');
+    px(ctx, -7, -46 - hop, 14, 13, '#3c4a59');
+    px(ctx, -4, -40 - hop, 8, 3, '#78ffd6');
+    px(ctx, 10, -40 - hop, 4, 28, '#a6ffe5'); // spectral greatsword
+    px(ctx, -14, -28 - hop, 5, 16, '#5c6e80');
+  } else if (kind === 'celestial_creature') {
+    const floatY = Math.sin(phase * 1.5) * 5;
+    drawOval(ctx, 0, -28 + floatY, 24, 24, 'rgba(255, 232, 130, 0.28)');
+    px(ctx, -26, -38 + floatY, 14, 18, '#fff7cc');
+    px(ctx, 12, -38 + floatY, 14, 18, '#fff7cc');
+    drawOval(ctx, 0, -28 + floatY, 12, 14, hurt ? '#fff' : '#f2d06b');
+    drawOval(ctx, 0, -28 + floatY, 7, 9, '#fffdf0');
+    px(ctx, -4, -31 + floatY, 2, 3, '#9c6e18');
+    px(ctx, 2, -31 + floatY, 2, 3, '#9c6e18');
   } else {
     // forest_spirit
     const floatY = Math.sin(phase) * 4;

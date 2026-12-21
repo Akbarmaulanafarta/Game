@@ -775,21 +775,48 @@ export default function App() {
             </>
           )}
 
-          {/* Mythic Threat / Village Panic Mode Alert Banner */}
-          {hud.mode === 'PLAYING' && hud.activePanicAlert?.active && (
-            <div className="pointer-events-none fixed top-16 left-1/2 z-30 flex w-[320px] max-w-[92vw] -translate-x-1/2 flex-col gap-0.5 rounded-lg border-2 border-[#ff4a5c] bg-[#2a0710]/94 px-3.5 py-2 text-[#ffe2e5] shadow-2xl animate-pulse sm:top-4 sm:w-[390px]">
+          {/* Mythic / Village Panic Mode & Recovery Alert Banner */}
+          {hud.mode === 'PLAYING' && hud.activePanicAlert && (hud.activePanicAlert.phase === 'alert' || hud.activePanicAlert.phase === 'recovering') && (
+            <div
+              className={`pointer-events-none fixed top-16 left-1/2 z-30 flex w-[330px] max-w-[92vw] -translate-x-1/2 flex-col gap-1 rounded-lg border-2 px-3.5 py-2 shadow-2xl sm:top-4 sm:w-[410px] ${
+                hud.activePanicAlert.phase === 'alert'
+                  ? 'animate-pulse border-[#ff4a5c] bg-[#2a0710]/94 text-[#ffe2e5]'
+                  : 'border-[#e8b44c] bg-[#28200d]/92 text-[#fff0c8]'
+              }`}
+            >
               <div className="flex items-center justify-between gap-2 font-pixel text-[10px] sm:text-[11px]">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-[#ff5c6c]" />
-                  <span className="truncate">PANIC MODE</span>
+                  <ShieldAlert
+                    className={`h-4 w-4 shrink-0 ${
+                      hud.activePanicAlert.phase === 'alert' ? 'text-[#ff5c6c]' : 'text-[#f0c05a]'
+                    }`}
+                  />
+                  <span className="truncate">
+                    {hud.activePanicAlert.phase === 'alert' ? 'PANIC MODE' : 'PEMULIHAN DESA'}
+                  </span>
                 </div>
-                <span className="shrink-0 rounded bg-[#ff4a5c]/25 px-1.5 py-0.5 text-[9px] font-bold text-[#ffd0d6]">
-                  {hud.activePanicAlert.threatCount} Ancaman · Def {hud.activePanicAlert.defenseScore}
+                <span className="shrink-0 rounded bg-black/30 px-1.5 py-0.5 text-[9px] font-bold">
+                  {hud.activePanicAlert.phase === 'alert'
+                    ? `${hud.activePanicAlert.threatCount} Ancaman · Def ${hud.activePanicAlert.defenseScore}`
+                    : `${hud.activePanicAlert.recoveryRemaining}d`}
                 </span>
               </div>
-              <div className="text-[10px] font-semibold leading-snug text-[#ffc8cf]">
-                {hud.activePanicAlert.reason || 'PERINGATAN! Makhluk kuno terdeteksi di sekitar desa!'}
+              <div className="text-[10px] font-semibold leading-snug opacity-95">
+                {hud.activePanicAlert.reason}
               </div>
+              {hud.activePanicAlert.threatSources && hud.activePanicAlert.threatSources.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {hud.activePanicAlert.threatSources.slice(0, 4).map((src, idx) => (
+                    <span
+                      key={`${src.kind}_${idx}`}
+                      className="rounded border border-[#ff7d8a]/40 bg-[#47111d]/90 px-1.5 py-0.5 text-[9px] font-bold text-[#ffd6dc]"
+                    >
+                      {src.label}
+                      {src.count > 1 ? ` x${src.count}` : ''} · {src.distTiles}t
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1150,7 +1177,13 @@ export default function App() {
                 {Boolean(
                   hud.ecosystem?.activeDragonDisasterId ||
                     hud.ecosystem?.activeRaidTribeId ||
-                    hud.ecosystem?.captives.some((c) => !c.rescued)
+                    hud.ecosystem?.captives.some((c) => !c.rescued) ||
+                    hud.ecosystem?.elfCiv?.activeRaidSettlementId ||
+                    hud.ecosystem?.elfCiv?.captives.some((c) => c.status === 'imprisoned' || c.status === 'for_sale') ||
+                    Boolean(hud.ecosystem?.blackMarket?.bountyGold) ||
+                    hud.ecosystem?.blackMarket?.witnesses.some((w) => !w.reported && !w.silenced) ||
+                    Boolean(hud.ecosystem?.empire?.law.wantedLevel) ||
+                    Boolean(hud.ecosystem?.empire?.law.playerPrison.jailed)
                 ) && (
                   <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full border border-[#1f120b] bg-[#ff4a6b]" />
                 )}

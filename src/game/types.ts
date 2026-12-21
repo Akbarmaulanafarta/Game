@@ -135,7 +135,15 @@ export type MonsterKind =
   | 'ghoul'
   | 'shadow_beast'
   | 'banshee'
-  | 'ancient_demon';
+  | 'ancient_demon'
+  // Ultra-rare Supernatural Entities
+  | 'ancient_spirit'
+  | 'shadow_wraith'
+  | 'arcane_beast'
+  | 'forest_guardian'
+  | 'void_creature'
+  | 'phantom_knight'
+  | 'celestial_creature';
 
 export type AnimalKind = 'rabbit' | 'deer' | 'chicken' | 'bird';
 
@@ -251,7 +259,71 @@ export type ItemId =
   | 'dragon_claw'
   | 'dragon_heart'
   | 'dragon_blade'
-  | 'dragon_armor';
+  | 'dragon_armor'
+  // Black Market & Smuggled Goods
+  | 'shadow_dagger'
+  | 'crimson_armor'
+  | 'forbidden_tome'
+  | 'stolen_chalice'
+  | 'black_lotus_elixir'
+  | 'secret_intel_scroll'
+  | 'dungeon_map'
+  | 'shadow_fang'
+  | 'smuggled_spice'
+  | 'smuggled_silk'
+  // Regional Economy Commodities
+  | 'desert_sand'
+  | 'cactus'
+  | 'desert_mineral'
+  | 'sandstone'
+  | 'desert_spice'
+  | 'sea_salt'
+  | 'copper_ore'
+  | 'gold_ore'
+  | 'rare_mineral'
+  | 'honey'
+  | 'medicinal_herb'
+  | 'rare_mushroom'
+  | 'alchemy_reagent'
+  | 'toxic_plant'
+  | 'livestock_produce'
+  // Expanded Gear, Shields, Tools & Imperial Honor Rewards
+  | 'iron_sword'
+  | 'steel_shield'
+  | 'hunters_bow'
+  | 'iron_axe'
+  | 'iron_pickaxe'
+  | 'iron_hoe'
+  | 'builder_hammer'
+  | 'travelers_compass'
+  | 'royal_medal'
+  | 'imperial_greatsword'
+  | 'hero_cloak'
+  // Black Market Secret Documents (readable & actionable)
+  | 'doc_defense_map'
+  | 'doc_army_plan'
+  | 'doc_trade_intel'
+  | 'doc_official_list'
+  | 'doc_fortress_weakness'
+  | 'doc_weapon_blueprint'
+  | 'doc_conflict_intel'
+  // Black Market Illegal Stealth Gear
+  | 'lockpick_set'
+  | 'infiltration_cloak'
+  | 'forged_identity'
+  | 'forbidden_blade'
+  | 'stealth_armor'
+  // Supernatural Rare Monster Drops (not sold in normal shops)
+  | 'ancient_magic_core'
+  | 'spirit_crystal'
+  | 'shadow_essence'
+  | 'enchanted_bone'
+  | 'arcane_heart'
+  | 'legendary_spell_scroll'
+  // Supernatural Crafted Upgrades
+  | 'arcane_staff'
+  | 'void_edge'
+  | 'celestial_aegis';
 
 export interface ItemDef {
   id: ItemId;
@@ -714,7 +786,8 @@ export type VillagerActivity =
   | 'heading_home'
   | 'spouse_chore'
   | 'seeking_shelter'
-  | 'defending';
+  | 'defending'
+  | 'recovering';
 
 export type VillagerLifeStage = 'infant' | 'child' | 'teen' | 'adult' | 'elder';
 export type PersonalityTrait = 'accepting' | 'romantic' | 'traditional' | 'independent';
@@ -775,6 +848,9 @@ export interface Villager {
   angryTimer?: number;
   panicTimer?: number;
   isEvacuating?: boolean;
+  emotionalState?: 'normal' | 'sad' | 'angry' | 'afraid';
+  griefNote?: string;
+  griefTimer?: number;
   dialogue: string;
 }
 
@@ -851,12 +927,14 @@ export interface ReputationState {
   goblin: number;
   village: number;
   military: number;
+  highElf?: number;
+  darkElf?: number;
 }
 
 export interface SettlementState {
   id: string;
   name: string;
-  specialty: 'farming' | 'mining' | 'fishing' | 'woodcraft' | 'military' | 'goblin';
+  specialty: 'farming' | 'mining' | 'fishing' | 'woodcraft' | 'military' | 'goblin' | 'high_elf' | 'dark_elf';
   culture: string;
   leader: string;
   population: number;
@@ -1173,7 +1251,29 @@ export type EcosystemEventKind =
   | 'mythic_attack'
   | 'mythic_repelled'
   | 'villager_lost'
-  | 'village_festival';
+  | 'village_festival'
+  | 'dark_elf_raid'
+  | 'dark_elf_abduction'
+  | 'dark_elf_repelled'
+  | 'elf_diplomacy'
+  | 'elf_coalition'
+  | 'elf_rescue'
+  | 'high_elf_aid'
+  | 'black_market_rumor'
+  | 'black_market_raid'
+  | 'captive_event'
+  | 'crime_reported'
+  | 'guard_arrest'
+  | 'criminal_network'
+  | 'empire_edict'
+  | 'empire_patrol'
+  | 'imperial_tax'
+  | 'law_case'
+  | 'prison_event'
+  | 'caravan_trade'
+  | 'royal_succession'
+  | 'civil_war'
+  | 'rebellion';
 
 export interface EcosystemEvent {
   id: string;
@@ -1187,6 +1287,93 @@ export interface EcosystemEvent {
 }
 
 export type MythicThreatKind = 'wendigo' | 'ghoul' | 'shadow_beast' | 'banshee' | 'ancient_demon';
+
+export type PanicPhase = 'calm' | 'alert' | 'recovering';
+
+export interface PanicThreatSource {
+  kind: 'monster' | 'mythic' | 'dragon' | 'dark_entity' | 'goblin_raid' | 'dark_elf_raid';
+  label: string;
+  count: number;
+  distTiles: number;
+}
+
+export type ElfFaction = 'high_elf' | 'dark_elf';
+
+export type ElfRole = 'leader' | 'guard' | 'warrior' | 'merchant' | 'slaver' | 'assassin' | 'scout' | 'citizen';
+
+export type ElfDiplomacyStatus = 'allied' | 'friendly' | 'neutral' | 'tense' | 'hostile' | 'at_war';
+
+export interface ElfSettlement {
+  id: string;
+  name: string;
+  faction: ElfFaction;
+  biome: BiomeType;
+  leaderName: string;
+  leaderTitle: string;
+  culture: string;
+  population: number;
+  soldiers: number;
+  gold: number;
+  defense: number;
+  territoryRadius: number;
+  mapTx: number;
+  mapTy: number;
+  relationScore: number;
+  diplomacy: ElfDiplomacyStatus;
+  warCooldownDays: number;
+  discovered: boolean;
+  hasBlackMarket: boolean;
+  hasPrison: boolean;
+  raidCooldownDays: number;
+}
+
+export interface ElfCaptive {
+  id: string;
+  villagerId?: string;
+  villagerName: string;
+  ageStage: 'adult' | 'elder';
+  fromSettlement: string;
+  elfSettlementId: string;
+  marketPrice: number;
+  dayCaptured: number;
+  clueFound: boolean;
+  status: 'imprisoned' | 'for_sale' | 'rescued_village' | 'rescued_party';
+  familyNote: string;
+}
+
+export interface ElfCompanion {
+  id: string;
+  name: string;
+  fromSettlement: string;
+  role: 'scout' | 'guardian' | 'medic';
+  joinedDay: number;
+  hp: number;
+  maxHp: number;
+}
+
+export type InterFactionStance = 'allied' | 'cooperative' | 'neutral' | 'tense' | 'hostile' | 'at_war';
+
+export interface ElfFactionRelations {
+  darkElf_village: InterFactionStance;
+  darkElf_goblin: InterFactionStance;
+  darkElf_highElf: InterFactionStance;
+  highElf_village: InterFactionStance;
+}
+
+export interface ElfCivilizationState {
+  settlements: ElfSettlement[];
+  captives: ElfCaptive[];
+  companions: ElfCompanion[];
+  relations: ElfFactionRelations;
+  activeRaidSettlementId: string | null;
+  lastRaidDay: number;
+  totalAbductions: number;
+  worldThreatLevel: number;
+  coalitionFormed: boolean;
+  villageDefenseBoost: number;
+  evacuationActive: boolean;
+  leaderPleaActive: boolean;
+}
 
 export interface EcosystemState {
   goblinTribes: GoblinTribe[];
@@ -1203,9 +1390,439 @@ export interface EcosystemState {
   activeMythicKinds: MythicThreatKind[];
   panicMode: boolean;
   panicReason: string;
+  panicPhase?: PanicPhase;
+  panicRecoveryTimer?: number;
+  panicThreatSources?: PanicThreatSource[];
+  panicLastThreatLabel?: string;
   villagersLostToMythic: number;
   mythicSlainCount: number;
   villageDefenseScore: number;
+  elfCiv?: ElfCivilizationState;
+  blackMarket?: BlackMarketState;
+  empire?: EmpireState;
+  livingWorld?: LivingWorldState;
+}
+
+export type BlackMarketLocationKind =
+  | 'dungeon'
+  | 'hidden_cave'
+  | 'town_outskirts'
+  | 'smuggler_camp'
+  | 'goblin_territory';
+
+export type BlackMarketGoodsCategory =
+  | 'rare_weapon'
+  | 'rare_armor'
+  | 'forbidden_artifact'
+  | 'stolen_goods'
+  | 'rare_potion'
+  | 'secret_intel'
+  | 'dungeon_map'
+  | 'rare_material'
+  | 'smuggled_goods';
+
+export interface BlackMarketMerchant {
+  id: string;
+  name: string;
+  title: string;
+  species: 'human' | 'goblin' | 'dark_elf' | 'unknown';
+  trust: number;
+  gold: number;
+  met: boolean;
+  hostile: boolean;
+  fearfulOfGuards: boolean;
+  hp: number;
+  maxHp: number;
+}
+
+export interface BlackMarketStockItem {
+  id: string;
+  itemId: ItemId;
+  category: BlackMarketGoodsCategory;
+  quantity: number;
+  basePrice: number;
+  demandMultiplier: number;
+  isIllegal: boolean;
+  isStolen: boolean;
+}
+
+export interface BlackMarketSite {
+  id: string;
+  name: string;
+  kind: BlackMarketLocationKind;
+  biome: BiomeType;
+  mapTx: number;
+  mapTy: number;
+  linkedTribeId?: string;
+  securityLevel: number; // 1-3
+  guardCount: number;
+  discovered: boolean;
+  unlocked: boolean;
+  heat: number; // 0-100 exposure risk
+  raidedCooldownDays: number;
+  merchant: BlackMarketMerchant;
+  stock: BlackMarketStockItem[];
+  lastRestockDay: number;
+  rumorHint: string;
+}
+
+export type UnifiedCaptiveSource =
+  | 'goblin_raid'
+  | 'village_war'
+  | 'kingdom_conflict'
+  | 'bandit_robbery'
+  | 'world_event';
+
+export type MarketCaptiveStatus =
+  | 'held'
+  | 'escorting'
+  | 'returned_family'
+  | 'freed'
+  | 'sold_black_market';
+
+export interface MarketCaptive {
+  id: string;
+  name: string;
+  ageStage: 'adult' | 'elder';
+  source: UnifiedCaptiveSource;
+  originFaction: 'village' | 'settlement' | 'kingdom' | 'high_elf' | 'goblin' | 'traveler';
+  originName: string;
+  captorLabel: string;
+  linkedVillagerId?: string;
+  linkedEcoCaptiveId?: string;
+  linkedElfCaptiveId?: string;
+  linkedTribeId?: string;
+  linkedMarketId?: string;
+  ransomGold: number;
+  blackMarketValue: number;
+  dayCaptured: number;
+  clueFound: boolean;
+  status: MarketCaptiveStatus;
+  familyNote: string;
+  mapTx: number;
+  mapTy: number;
+}
+
+export interface CrimeWitnessRecord {
+  id: string;
+  crimeType: 'stolen_trade' | 'captive_trade' | 'merchant_attack' | 'smuggling' | 'prison_break';
+  description: string;
+  witnessName: string;
+  severity: number; // 1-3
+  bountyAmount: number;
+  reportTimer: number; // real seconds before reaching guards
+  reported: boolean;
+  silenced: boolean;
+  dayCommitted: number;
+}
+
+export interface CriminalTradeRoute {
+  id: string;
+  name: string;
+  fromLabel: string;
+  toLabel: string;
+  controlled: boolean;
+  unlockCost: number;
+  dailyIncome: number;
+  riskHeat: number;
+  mapTx: number;
+  mapTy: number;
+}
+
+export interface CriminalJob {
+  id: string;
+  title: string;
+  description: string;
+  kind: 'smuggle_delivery' | 'gather_intel' | 'bribe_patrol' | 'rare_material';
+  rewardGold: number;
+  rewardInfluence: number;
+  rewardRep: number;
+  costItem?: ItemId;
+  costCount?: number;
+  goldCost?: number;
+  targetMarketId?: string;
+  dayPosted: number;
+  completed: boolean;
+}
+
+export interface CriminalNetworkState {
+  unlocked: boolean;
+  reputation: number; // -100 to 100
+  influence: number; // 0 to 100
+  rank: 'Orang Luar' | 'Kontak' | 'Penyelundup' | 'Broker' | 'Bos Bayangan';
+  hostileToPlayer: boolean;
+  hideoutLevel: number; // 0-3
+  hideoutTx: number;
+  hideoutTy: number;
+  factionRelations: {
+    village: number;
+    goblin: number;
+    dark_elf: number;
+    high_elf: number;
+    military: number;
+  };
+  smugglerRoutes: CriminalTradeRoute[];
+  jobs: CriminalJob[];
+  intelCount: number;
+}
+
+export interface BlackMarketPriceBreakdown {
+  unitPrice: number;
+  warMult: number;
+  scarcityMult: number;
+  merchantMult: number;
+  demandMult: number;
+  diplomacyMult: number;
+  reputationMult: number;
+}
+
+export interface BlackMarketState {
+  sites: BlackMarketSite[];
+  captives: MarketCaptive[];
+  witnesses: CrimeWitnessRecord[];
+  network: CriminalNetworkState;
+  bountyGold: number;
+  crimeHeat: number; // 0-100
+  arrestsCount: number;
+  rumors: string[];
+  lastDailySimDay: number;
+  lastInvestigationDay: number;
+}
+
+export type ImperialDistrictKind =
+  | 'palace'
+  | 'main_market'
+  | 'noble_district'
+  | 'common_housing'
+  | 'barracks'
+  | 'prison'
+  | 'courthouse'
+  | 'harbor'
+  | 'government_hall';
+
+export interface ImperialDistrict {
+  id: string;
+  kind: ImperialDistrictKind;
+  name: string;
+  description: string;
+  offsetTx: number;
+  offsetTy: number;
+}
+
+export type ImperialLocationKind =
+  | 'capital'
+  | 'trade_city'
+  | 'border_fortress'
+  | 'coastal_port'
+  | 'desert_city'
+  | 'mountain_city'
+  | 'swamp_outpost';
+
+export type RegionalBiomeKey = 'forest_meadow' | 'desert' | 'coastal' | 'mountain' | 'swamp';
+
+export interface ImperialLocation {
+  id: string;
+  name: string;
+  kind: ImperialLocationKind;
+  region: RegionalBiomeKey;
+  mapTx: number;
+  mapTy: number;
+  population: number;
+  garrison: number;
+  prosperity: number;
+  oversightLevel: number; // 0-100 (weaker farther from capital)
+  discovered: boolean;
+  specialties: ItemId[];
+}
+
+export type OfficialRoleKind =
+  | 'emperor'
+  | 'royal_heir'
+  | 'noble'
+  | 'governor'
+  | 'military_commander'
+  | 'army_captain'
+  | 'city_guard_chief'
+  | 'tax_collector'
+  | 'judge';
+
+export interface ImperialOfficial {
+  id: string;
+  name: string;
+  title: string;
+  role: OfficialRoleKind;
+  house: string;
+  reputation: number; // -100..100 (public view)
+  personality: 'just' | 'strict' | 'greedy' | 'ambitious' | 'compassionate' | 'cunning';
+  interests: string;
+  corruption: number; // 0..100 (some are truly honorable!)
+  loyalty: number; // 0..100
+  playerRelation: number; // -100..100
+  influence: number; // 0..100
+  alive: boolean;
+  age: number;
+}
+
+export type CrimeType =
+  | 'illegal_trade'
+  | 'theft'
+  | 'civilian_assault'
+  | 'soldier_assault'
+  | 'smuggling'
+  | 'black_market_trade'
+  | 'prison_escape';
+
+export interface CrimeCharge {
+  id: string;
+  type: CrimeType;
+  description: string;
+  severity: number; // 1-5
+  fineAmount: number;
+  jailDays: number;
+  dayCommitted: number;
+  investigated: boolean;
+}
+
+export interface NpcLegalCase {
+  id: string;
+  npcName: string;
+  npcOrigin: string;
+  crimeType: CrimeType;
+  description: string;
+  status: 'investigating' | 'trial' | 'jailed' | 'fined' | 'acquitted';
+  sentenceDays: number;
+  dayStarted: number;
+}
+
+export interface PlayerPrisonState {
+  jailed: boolean;
+  sentenceDays: number;
+  remainingDays: number;
+  fineAmount: number;
+  confiscatedItems: { itemId: ItemId; count: number }[];
+  escapeAttempts: number;
+}
+
+export interface LawState {
+  wantedLevel: number; // 0-5 stars
+  activeCharges: CrimeCharge[];
+  investigationProgress: number; // 0-100
+  courtVerdict: string | null;
+  playerPrison: PlayerPrisonState;
+  npcCases: NpcLegalCase[];
+  totalFinesPaid: number;
+}
+
+export interface RegionalMarketPrice {
+  region: RegionalBiomeKey;
+  itemId: ItemId;
+  supply: number; // 0-100
+  demand: number; // 0-100
+  basePrice: number;
+}
+
+export interface RegionalCaravan {
+  id: string;
+  name: string;
+  fromLocationId: string;
+  toLocationId: string;
+  tx: number;
+  ty: number;
+  targetTx: number;
+  targetTy: number;
+  cargoItem: ItemId;
+  cargoQty: number;
+  unitPrice: number;
+  speedTilesPerSec: number;
+  status: 'traveling' | 'trading';
+  tradeTimer: number;
+}
+
+export interface RegionalEconomyState {
+  markets: RegionalMarketPrice[];
+  caravans: RegionalCaravan[];
+  tradeRouteBonus: number;
+}
+
+export type PoliticalRank =
+  | 'Rakyat Biasa'
+  | 'Warga Terhormat'
+  | 'Bangsawan Muda'
+  | 'Pejabat Kerajaan'
+  | 'Gubernur Provinsi'
+  | 'Penasihat Kaisar'
+  | 'Komandan Militer';
+
+export type EmpirePoliticalCrisis =
+  | 'none'
+  | 'succession_crisis'
+  | 'noble_feud'
+  | 'peasant_rebellion'
+  | 'civil_war';
+
+export interface EmpireWar {
+  id: string;
+  opponent: string;
+  kind: 'kingdom' | 'goblin' | 'civil_war' | 'rebellion';
+  intensity: number; // 1-3
+  dayStarted: number;
+  playerJoined: boolean;
+  borderShift: number; // -20..20
+}
+
+export interface PoliticsState {
+  playerRank: PoliticalRank;
+  politicalInfluence: number; // 0-100
+  nobleSupport: number; // 0-100
+  monarchName: string;
+  monarchTitle: string;
+  monarchAge: number;
+  monarchHealth: number; // 0-100
+  heirName: string;
+  dynastyName: string;
+  successionRisk: number; // 0-100
+  crisis: EmpirePoliticalCrisis;
+  activeWars: EmpireWar[];
+  peaceTreaties: number;
+  successionHistory: string[];
+}
+
+export interface ImperialPatrolUnit {
+  id: string;
+  label: string;
+  tx: number;
+  ty: number;
+  homeTx: number;
+  homeTy: number;
+  targetTx: number;
+  targetTy: number;
+  mission: 'patrol' | 'visit_village' | 'tax_inspect' | 'recruit' | 'reinforce';
+  hp: number;
+  maxHp: number;
+  facingLeft: boolean;
+}
+
+export interface EmpireState {
+  name: string;
+  capitalId: string;
+  capitalDistricts: ImperialDistrict[];
+  locations: ImperialLocation[];
+  officials: ImperialOfficial[];
+  justiceScore: number; // 0-100 (Sisi Adil)
+  corruptionScore: number; // 0-100 (Sisi Gelap)
+  militaryProtection: number; // 0-100
+  taxRate: number; // percentage 5-35
+  villageStatus: 'vassal' | 'autonomous' | 'rebellious';
+  taxDueGold: number;
+  nextTaxDay: number;
+  empireRelation: number; // -100..100
+  villageConscriptionCount: number;
+  law: LawState;
+  economy: RegionalEconomyState;
+  politics: PoliticsState;
+  patrols: ImperialPatrolUnit[];
+  lastDailySimDay: number;
+  warImpactNote: string;
 }
 
 export interface WorldData {
@@ -1292,7 +1909,7 @@ export interface TargetInfo {
 }
 
 export interface AttackTargetInfo {
-  kind: 'stalker' | 'monster' | 'goblin' | 'dragon';
+  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf';
   id: string | number;
   label: string;
   x: number;
@@ -1407,10 +2024,13 @@ export interface HudSnapshot {
   } | null;
   activePanicAlert?: {
     active: boolean;
+    phase: PanicPhase;
     reason: string;
     threatCount: number;
     defenseScore: number;
     isOddDay: boolean;
+    recoveryRemaining: number;
+    threatSources: PanicThreatSource[];
   } | null;
   worldLandmarks?: WorldLandmark[];
   mapSettings: MapSettings;
@@ -1633,6 +2253,9 @@ export interface GhostUnit {
   defendY: number;
   targetMonsterId: number | null;
   targetGoblinId: number | null;
+  targetStalker?: boolean;
+  targetElfId?: number | null;
+  targetDragonId?: string | null;
   aiTimer: number;
   summonAnimTimer: number;
   active: boolean;
@@ -1713,4 +2336,301 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   monsters?: SerializedMonster[];
   npcPos?: { x: number; y: number };
 }
+
+// ============================================================
+// Living World Expansion: Persistent NPCs, Diplomacy, Moral Alignment,
+// Secret Intel, Theft, Honors, Defenses, Supernatural Entities & Kingdoms
+// ============================================================
+
+export type RegionalNpcRole =
+  | 'merchant'
+  | 'blacksmith'
+  | 'armorer'
+  | 'farmer'
+  | 'rancher'
+  | 'guard'
+  | 'soldier'
+  | 'commander'
+  | 'hunter'
+  | 'adventurer'
+  | 'healer'
+  | 'alchemist'
+  | 'artisan'
+  | 'worker'
+  | 'noble'
+  | 'official'
+  | 'traveler'
+  | 'wandering_trader';
+
+export type FactionId =
+  | 'empire'
+  | 'kingdom_crestfall'
+  | 'kingdom_silvervale'
+  | 'village'
+  | 'goblin'
+  | 'high_elf'
+  | 'dark_elf';
+
+export type MoralLabel = 'baik' | 'netral' | 'jahat';
+
+export type SecretDocId =
+  | 'doc_defense_map'
+  | 'doc_army_plan'
+  | 'doc_trade_intel'
+  | 'doc_official_list'
+  | 'doc_fortress_weakness'
+  | 'doc_weapon_blueprint'
+  | 'doc_conflict_intel';
+
+export type DefenseStructureKind =
+  | 'watchtower'
+  | 'archer_tower'
+  | 'stone_fort'
+  | 'defense_wall'
+  | 'iron_gate'
+  | 'barricade'
+  | 'spike_trap'
+  | 'guard_post'
+  | 'magic_tower'
+  | 'siege_cannon'
+  | 'shelter';
+
+export interface RegionalNpc {
+  id: string;
+  name: string;
+  role: RegionalNpcRole;
+  faction: FactionId;
+  locationId: string;
+  homeBuilding: string;
+  gold: number;
+  inventory: { item: ItemId; count: number; quality: 'biasa' | 'bagus' | 'langka' | 'legendaris' }[];
+  scheduleActivity: string;
+  need: string;
+  personalGoal: string;
+  playerAttitude: number; // -100..100
+  relationships: { npcId: string; name: string; bond: 'keluarga' | 'sahabat' | 'rekan' | 'saingan' }[];
+  travelTargetId?: string;
+  alive: boolean;
+  lastTalkDay?: number;
+}
+
+export interface SmallKingdom {
+  id: 'kingdom_crestfall' | 'kingdom_silvervale';
+  name: string;
+  ruler: string;
+  title: string;
+  specialty: string;
+  mapTx: number;
+  mapTy: number;
+  population: number;
+  troops: number;
+  economyScore: number;
+  personality: 'terhormat' | 'dagang' | 'tertutup' | 'waspada';
+  discovered: boolean;
+}
+
+export interface UnifiedFactionState {
+  id: FactionId;
+  name: string;
+  leader: string;
+  territory: string;
+  population: number;
+  troops: number;
+  economyScore: number;
+  playerRelation: number; // -100..100
+  bountyGold: number;
+  personality: string;
+  status: 'sekutu' | 'ramah' | 'netral' | 'waspada' | 'musuh';
+}
+
+export interface ImperialHonorState {
+  medals: string[];
+  titles: string[];
+  activeTitle: string | null;
+  heroAuraExpiresDay: number; // 4 game days temporary aura after earning award
+  nobleFacilityAccess: boolean;
+  dragonsAwarded: string[];
+  supernaturalAwarded: string[];
+  totalRewardsGold: number;
+}
+
+export interface TheftTarget {
+  id: string;
+  name: string;
+  faction: FactionId;
+  locationName: string;
+  lockLevel: 1 | 2 | 3; // 1 = mudah, 2 = sedang, 3 = berat
+  locked: boolean;
+  lootItem: ItemId;
+  lootGold: number;
+  riskPercent: number;
+  witnessName: string;
+  robbedDay?: number;
+  cooldownDays: number;
+}
+
+export interface DefenseStructureState {
+  id: string;
+  kind: DefenseStructureKind;
+  name: string;
+  hp: number;
+  maxHp: number;
+  attackPower: number;
+  armorBonus: number;
+  capacity: number;
+  mannedBy: string;
+  built: boolean;
+  costWood: number;
+  costStone: number;
+  costIron: number;
+  costGold: number;
+  effectLabel: string;
+}
+
+export interface SupernaturalEncounter {
+  kind:
+    | 'ancient_spirit'
+    | 'shadow_wraith'
+    | 'arcane_beast'
+    | 'forest_guardian'
+    | 'void_creature'
+    | 'phantom_knight'
+    | 'celestial_creature';
+  name: string;
+  biomeLabel: string;
+  rarityLabel: 'Sangat Langka' | 'Mitos';
+  exclusiveDrop: ItemId;
+  kills: number;
+  lastSeenDay: number;
+  cooldownDays: number;
+  active: boolean;
+  mapTx?: number;
+  mapTy?: number;
+  magicTrait: string;
+}
+
+export type WorldNpcRole =
+  | 'village_chief'
+  | 'emperor'
+  | 'monarch'
+  | 'royal'
+  | 'noble'
+  | 'minister'
+  | 'soldier'
+  | 'guard'
+  | 'farmer'
+  | 'merchant'
+  | 'blacksmith'
+  | 'woodcutter'
+  | 'fisherman'
+  | 'cook'
+  | 'artisan'
+  | 'priest'
+  | 'adventurer'
+  | 'citizen'
+  | 'child';
+
+export type WorldNpcActivity =
+  | 'walking'
+  | 'working'
+  | 'trading'
+  | 'eating'
+  | 'resting'
+  | 'socializing'
+  | 'praying'
+  | 'sleeping'
+  | 'fleeing'
+  | 'defending'
+  | 'traveling';
+
+export interface SettlementNpcEntity {
+  id: string;
+  name: string;
+  role: WorldNpcRole;
+  settlementId: string;
+  settlementKind: 'player_village' | 'village' | 'empire' | 'kingdom';
+  faction: FactionId;
+  age: number; // in-game years (simulated slowly)
+  lifeStage: 'child' | 'adult' | 'elder';
+  familyId: string;
+  spouseId?: string;
+  /** Home tile coordinates inside settlement */
+  homeTx: number;
+  homeTy: number;
+  /** Work tile coordinates inside settlement */
+  workTx: number;
+  workTy: number;
+  /** Current world pixel coordinates (persisted across visits!) */
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facingLeft: boolean;
+  animTime: number;
+  activity: WorldNpcActivity;
+  activityTimer: number;
+  speechText?: string;
+  speechTimer?: number;
+  /** If migrating/traveling between settlements */
+  destinationSettlementId?: string;
+  isRefugee?: boolean;
+  gold: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  /** Visual appearance customization */
+  skinColor: string;
+  hairColor: string;
+  tunicColor: string;
+  accentColor: string;
+}
+
+export interface WorldPopulationEvent {
+  id: string;
+  day: number;
+  kind: 'birth' | 'growth' | 'death' | 'migration' | 'refugee' | 'trade' | 'diplomacy';
+  title: string;
+  detail: string;
+  settlementId: string;
+}
+
+export interface WorldPopulationState {
+  npcs: SettlementNpcEntity[];
+  populatedSettlementIds: string[];
+  events: WorldPopulationEvent[];
+  stats: {
+    births: number;
+    deaths: number;
+    migrations: number;
+    refugees: number;
+    marriages: number;
+  };
+  lastDayProcessed: number;
+  nextNpcSeq: number;
+}
+
+export interface LivingWorldState {
+  npcs: RegionalNpc[];
+  kingdoms: SmallKingdom[];
+  factions: UnifiedFactionState[];
+  diplomacyMatrix: Record<FactionId, Record<FactionId, number>>;
+  moralAlignment: {
+    score: number; // -100..100
+    label: MoralLabel;
+    goodDeeds: number;
+    evilDeeds: number;
+  };
+  honors: ImperialHonorState;
+  readDocuments: SecretDocId[];
+  discoveredIntel: string[];
+  theftTargets: TheftTarget[];
+  defenses: DefenseStructureState[];
+  supernatural: SupernaturalEncounter[];
+  lastSimDay: number;
+  totalStolenGold: number;
+  totalStolenItems: number;
+  worldPopulation?: WorldPopulationState;
+}
+
+
 

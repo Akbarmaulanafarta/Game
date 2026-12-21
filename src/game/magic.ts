@@ -394,30 +394,97 @@ export function grantMagicXp(
   return { leveledUp, newUnlocks };
 }
 
-export interface GhostStepCallbacks<TGoblin extends GhostGoblinTarget = GhostGoblinTarget> {
+export interface GhostStalkerTarget {
+  x: number;
+  y: number;
+  hp: number;
+  active: boolean;
+}
+
+export interface GhostElfTarget {
+  id: number;
+  x: number;
+  y: number;
+  hp: number;
+  isRaider: boolean;
+  hostile: boolean;
+}
+
+export interface GhostDragonTarget {
+  id: string;
+  x: number;
+  y: number;
+  hp: number;
+  state: string;
+}
+
+export interface GhostStepCallbacks<
+  TGoblin extends GhostGoblinTarget = GhostGoblinTarget,
+  TElf extends GhostElfTarget = GhostElfTarget,
+  TDragon extends GhostDragonTarget = GhostDragonTarget,
+> {
   onMeleeHitMonster: (m: Monster, dmg: number, gx: number, gy: number, ghost: GhostUnit) => void;
   onMeleeHitGoblin: (g: TGoblin, dmg: number, gx: number, gy: number, ghost: GhostUnit) => void;
+  onMeleeHitStalker?: (dmg: number, gx: number, gy: number, ghost: GhostUnit) => void;
+  onMeleeHitElf?: (e: TElf, dmg: number, gx: number, gy: number, ghost: GhostUnit) => void;
+  onMeleeHitDragon?: (d: TDragon, dmg: number, gx: number, gy: number, ghost: GhostUnit) => void;
   onSpawnProjectile: (proj: GhostProjectile) => void;
   onGhostDespawn: (ghost: GhostUnit, reason: 'expired' | 'defeated') => void;
   onAttackSound: (kind: GhostKind) => void;
 }
 
+export interface GhostExtraThreats<
+  TElf extends GhostElfTarget = GhostElfTarget,
+  TDragon extends GhostDragonTarget = GhostDragonTarget,
+> {
+  stalker?: GhostStalkerTarget | null;
+  elves?: TElf[];
+  dragons?: TDragon[];
+  lastAttackerMonsterId?: number | null;
+  lastAttackerStalker?: boolean;
+  lastAttackerGoblinId?: number | null;
+  lastAttackerElfId?: number | null;
+}
+
+const HIGH_PRIORITY_MONSTERS = new Set<Monster['kind']>([
+  'shadow_beast',
+  'wendigo',
+  'banshee',
+  'ancient_demon',
+  'ghoul',
+  'ruin_guardian',
+  'forest_wolf',
+  'bear',
+]);
+
 /**
- * Lightweight, hostile-only Ghost Army AI stepper.
- * NEVER targets villagers, merchants, friendly goblins, guardians, or pets!
- * Uses interval target refresh (aiTimer) instead of expensive per-frame pathfinding.
+ * Fixed Hostile-Only Ghost Army AI stepper.
+ * - Detects ALL hostile threats: Monsters, Shadow/Black Shadow (Stalker), Shadow Beast,
+ *   Mythic threats, hostile/raider Goblins, hostile Dark Elf raiders, and attacking Dragons.
+ * - Prioritizes threats currently attacking the player or closest high-danger enemies.
+ * - Uses a leash radius so ghosts ALWAYS return to protect the player if an enemy moves too far.
+ * - NEVER targets Villagers, merchants, imperial citizens, passive animals, or friendly/neutral NPCs.
  */
-export function stepGhostArmy<TGoblin extends GhostGoblinTarget>(
+export function stepGhostArmy<
+  TGoblin extends GhostGoblinTarget,
+  TElf extends GhostElfTarget = GhostElfTarget,
+  TDragon extends GhostDragonTarget = GhostDragonTarget,
+>(
   ghosts: GhostUnit[],
   dt: number,
   playerX: number,
   playerY: number,
   monsters: Monster[],
   goblins: TGoblin[],
-  cb: GhostStepCallbacks<TGoblin>
+  cb: GhostStepCallbacks<TGoblin, TElf, TDragon>,
+  extra?: GhostExtraThreats<TElf, TDragon>
 ): void {
-  const MAX_SEARCH_DIST_SQ = 310 * 310;
+  const MAX_SEARCH_DIST_SQ = 340 * 340;
+  const MAX_LEASH_DIST_SQ = 390 * 390;
   const TELEPORT_DIST_SQ = 560 * 560;
+  const stalker = extra?.stalker && extra.stalker.active && extra.stalker.hp > 0 ? extra.stalker : null;
+  const elves = extra?.elves ?? [];
+  const dragons = extra?.dragons ?? [];
 
   for (let i = ghosts.length - 1; i >= 0; i--) {
     const g = ghosts[i];
@@ -449,90 +516,217 @@ export function stepGhostArmy<TGoblin extends GhostGoblinTarget>(
     const anchorX = g.command === 'defend' ? g.defendX : playerX;
     const anchorY = g.command === 'defend' ? g.defendY : playerY;
 
-    // Warp softly back if player moved very far in follow/attack mode
-    if (g.command !== 'defend') {
-      const pdx = playerX - g.x;
-      const pdy = playerY - g.y;
-      if (pdx * pdx + pdy * pdy > TELEPORT_DIST_SQ) {
-        g.x = playerX + Math.cos(i * 1.4) * 34;
-        g.y = playerY + Math.sin(i * 1.4) * 34;
-        g.targetMonsterId = null;
-        g.targetGoblinId = null;
-      }
+    // Clear target & softly recall if player moved very far in follow/attack mode
+    const adx = anchorX - g.x;
+    const ady = anchorY - g.y;
+    const anchorDistSq = adx * adx + ady * ady;
+    if (g.command !== 'defend' && anchorDistSq > TELEPORT_DIST_SQ) {
+      g.x = playerX + Math.cos(i * 1.4) * 34;
+      g.y = playerY + Math.sin(i * 1.4) * 34;
+      g.targetMonsterId = null;
+      g.targetGoblinId = null;
+      g.targetStalker = false;
+      g.targetElfId = null;
+      g.targetDragonId = null;
     }
 
-    // Periodic target acquisition (hostile monsters & raider/aggressive goblins ONLY)
+    // Periodic threat-prioritized target acquisition
     g.aiTimer -= dt;
     if (g.aiTimer <= 0) {
-      g.aiTimer = 0.34 + Math.random() * 0.16;
+      g.aiTimer = 0.25 + Math.random() * 0.14;
       const searchX = g.command === 'attack' ? g.x : anchorX;
       const searchY = g.command === 'attack' ? g.y : anchorY;
+      const maxDistSq = g.command === 'defend' ? 250 * 250 : MAX_SEARCH_DIST_SQ;
 
+      let bestScore = Infinity;
       let bestMonId: number | null = null;
       let bestGobId: number | null = null;
-      let bestDistSq = g.command === 'defend' ? 230 * 230 : MAX_SEARCH_DIST_SQ;
+      let bestStalker = false;
+      let bestElfId: number | null = null;
+      let bestDragonId: string | null = null;
 
+      const clearBest = () => {
+        bestMonId = null;
+        bestGobId = null;
+        bestStalker = false;
+        bestElfId = null;
+        bestDragonId = null;
+      };
+
+      // 1. Check Stalker (Shadow / Black Shadow entity) — highest threat priority!
+      if (stalker) {
+        const dx = stalker.x - searchX;
+        const dy = stalker.y - searchY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= maxDistSq) {
+          const score = Math.sqrt(dSq) - (extra?.lastAttackerStalker ? 160 : 105);
+          if (score < bestScore) {
+            bestScore = score;
+            clearBest();
+            bestStalker = true;
+          }
+        }
+      }
+
+      // 2. Hostile Monsters (prioritize aggro monsters, shadows, mythics & last attacker)
       for (let mi = 0; mi < monsters.length; mi++) {
         const m = monsters[mi];
         if (!m || m.hp <= 0) continue;
         const dx = m.x - searchX;
         const dy = m.y - searchY;
         const dSq = dx * dx + dy * dy;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
+        if (dSq > maxDistSq) continue;
+        const dist = Math.sqrt(dSq);
+        let priorityBonus = 0;
+        if (extra?.lastAttackerMonsterId === m.id) priorityBonus += 150;
+        if (m.aggro) priorityBonus += 85;
+        if (HIGH_PRIORITY_MONSTERS.has(m.kind)) priorityBonus += 55;
+        const score = dist - priorityBonus;
+        if (score < bestScore) {
+          bestScore = score;
+          clearBest();
           bestMonId = m.id;
-          bestGobId = null;
         }
       }
 
+      // 3. Raider / Aggressive Goblins ONLY (strictly ignore friendly/neutral)
       for (let gi = 0; gi < goblins.length; gi++) {
         const gb = goblins[gi];
-        // Strictly ignore friendly or neutral goblins!
         if (!gb || gb.hp <= 0 || (!gb.isRaider && gb.disposition !== 'aggressive')) continue;
         const dx = gb.x - searchX;
         const dy = gb.y - searchY;
         const dSq = dx * dx + dy * dy;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
+        if (dSq > maxDistSq) continue;
+        const score = Math.sqrt(dSq) - (extra?.lastAttackerGoblinId === gb.id ? 140 : gb.isRaider ? 80 : 35);
+        if (score < bestScore) {
+          bestScore = score;
+          clearBest();
           bestGobId = gb.id;
-          bestMonId = null;
+        }
+      }
+
+      // 4. Hostile Dark Elf Raiders ONLY (strictly ignore High Elf & peaceful Elves)
+      for (let ei = 0; ei < elves.length; ei++) {
+        const e = elves[ei];
+        if (!e || e.hp <= 0 || (!e.isRaider && !e.hostile)) continue;
+        const dx = e.x - searchX;
+        const dy = e.y - searchY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > maxDistSq) continue;
+        const score = Math.sqrt(dSq) - (extra?.lastAttackerElfId === e.id ? 140 : e.isRaider ? 85 : 40);
+        if (score < bestScore) {
+          bestScore = score;
+          clearBest();
+          bestElfId = e.id;
+        }
+      }
+
+      // 5. Attacking Dragons within reach
+      for (let di = 0; di < dragons.length; di++) {
+        const d = dragons[di];
+        if (!d || d.hp <= 0 || d.state !== 'attacking') continue;
+        const dx = d.x - searchX;
+        const dy = d.y - searchY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > maxDistSq) continue;
+        const score = Math.sqrt(dSq) - 95;
+        if (score < bestScore) {
+          bestScore = score;
+          clearBest();
+          bestDragonId = d.id;
         }
       }
 
       g.targetMonsterId = bestMonId;
       g.targetGoblinId = bestGobId;
+      g.targetStalker = bestStalker;
+      g.targetElfId = bestElfId;
+      g.targetDragonId = bestDragonId;
     }
 
-    // Resolve live target
+    // Resolve live target & apply leash check so ghosts return if enemy flees too far
     let targetX = 0;
     let targetY = 0;
     let targetMon: Monster | null = null;
     let targetGob: TGoblin | null = null;
+    let targetElf: TElf | null = null;
+    let targetDragon: TDragon | null = null;
+    let targetIsStalker = false;
 
-    if (g.targetMonsterId !== null) {
+    const withinLeash = (tx: number, ty: number) => {
+      if (g.command === 'attack') return true;
+      const dx = tx - anchorX;
+      const dy = ty - anchorY;
+      return dx * dx + dy * dy <= MAX_LEASH_DIST_SQ;
+    };
+
+    if (g.targetStalker && stalker && withinLeash(stalker.x, stalker.y)) {
+      targetIsStalker = true;
+    } else {
+      g.targetStalker = false;
+    }
+
+    if (!targetIsStalker && g.targetMonsterId !== null) {
       for (let mi = 0; mi < monsters.length; mi++) {
-        if (monsters[mi].id === g.targetMonsterId && monsters[mi].hp > 0) {
-          targetMon = monsters[mi];
+        const m = monsters[mi];
+        if (m && m.id === g.targetMonsterId && m.hp > 0 && withinLeash(m.x, m.y)) {
+          targetMon = m;
           break;
         }
       }
       if (!targetMon) g.targetMonsterId = null;
     }
-    if (!targetMon && g.targetGoblinId !== null) {
+    if (!targetIsStalker && !targetMon && g.targetGoblinId !== null) {
       for (let gi = 0; gi < goblins.length; gi++) {
         const gb = goblins[gi];
-        if (gb.id === g.targetGoblinId && gb.hp > 0 && (gb.isRaider || gb.disposition === 'aggressive')) {
+        if (gb && gb.id === g.targetGoblinId && gb.hp > 0 && (gb.isRaider || gb.disposition === 'aggressive') && withinLeash(gb.x, gb.y)) {
           targetGob = gb;
           break;
         }
       }
       if (!targetGob) g.targetGoblinId = null;
     }
+    if (!targetIsStalker && !targetMon && !targetGob && g.targetElfId != null) {
+      for (let ei = 0; ei < elves.length; ei++) {
+        const e = elves[ei];
+        if (e && e.id === g.targetElfId && e.hp > 0 && (e.isRaider || e.hostile) && withinLeash(e.x, e.y)) {
+          targetElf = e;
+          break;
+        }
+      }
+      if (!targetElf) g.targetElfId = null;
+    }
+    if (!targetIsStalker && !targetMon && !targetGob && !targetElf && g.targetDragonId) {
+      for (let di = 0; di < dragons.length; di++) {
+        const d = dragons[di];
+        if (d && d.id === g.targetDragonId && d.hp > 0 && d.state === 'attacking' && withinLeash(d.x, d.y)) {
+          targetDragon = d;
+          break;
+        }
+      }
+      if (!targetDragon) g.targetDragonId = null;
+    }
 
-    const hasTarget = Boolean(targetMon || targetGob);
+    const hasTarget = Boolean(targetIsStalker || targetMon || targetGob || targetElf || targetDragon);
     if (hasTarget) {
-      targetX = targetMon ? targetMon.x : targetGob!.x;
-      targetY = targetMon ? targetMon.y : targetGob!.y;
+      targetX = targetIsStalker
+        ? stalker!.x
+        : targetMon
+          ? targetMon.x
+          : targetGob
+            ? targetGob.x
+            : targetElf
+              ? targetElf.x
+              : targetDragon!.x;
+      targetY = targetIsStalker
+        ? stalker!.y
+        : targetMon
+          ? targetMon.y
+          : targetGob
+            ? targetGob.y
+            : targetElf
+              ? targetElf.y
+              : targetDragon!.y;
       const dx = targetX - g.x;
       const dy = targetY - g.y;
       const dist = Math.hypot(dx, dy) || 1;
@@ -544,7 +738,6 @@ export function stepGhostArmy<TGoblin extends GhostGoblinTarget>(
         g.vx = (dx / dist) * def.speed;
         g.vy = (dy / dist) * def.speed;
       } else if (isRanged && dist < 74) {
-        // Kite away safely
         g.vx = -(dx / dist) * def.speed * 0.72;
         g.vy = -(dy / dist) * def.speed * 0.72;
       } else {
@@ -552,11 +745,11 @@ export function stepGhostArmy<TGoblin extends GhostGoblinTarget>(
         g.vy = 0;
       }
 
-      if (dist <= g.range + 10 && g.attackCooldown <= 0) {
+      if (dist <= g.range + 12 && g.attackCooldown <= 0) {
         g.attackCooldown = def.attackCooldown;
         cb.onAttackSound(g.kind);
         if (isRanged) {
-          const speed = g.kind === 'archer' ? 290 : 210;
+          const speed = g.kind === 'archer' ? 290 : 215;
           cb.onSpawnProjectile({
             x: g.x,
             y: g.y - 10,
@@ -565,15 +758,21 @@ export function stepGhostArmy<TGoblin extends GhostGoblinTarget>(
             damage: g.damage,
             color: g.kind === 'archer' ? '#7cffb8' : '#df8aff',
             radius: g.kind === 'archer' ? 3.5 : 5.5,
-            aoeRadius: g.kind === 'mage' ? 46 : 0,
-            life: g.kind === 'archer' ? 0.85 : 1.05,
-            maxLife: g.kind === 'archer' ? 0.85 : 1.05,
+            aoeRadius: g.kind === 'mage' ? 48 : 0,
+            life: g.kind === 'archer' ? 0.9 : 1.1,
+            maxLife: g.kind === 'archer' ? 0.9 : 1.1,
             kind: g.kind === 'archer' ? 'arrow' : 'orb',
           });
+        } else if (targetIsStalker && cb.onMeleeHitStalker) {
+          cb.onMeleeHitStalker(g.damage, g.x, g.y, g);
         } else if (targetMon) {
           cb.onMeleeHitMonster(targetMon, g.damage, g.x, g.y, g);
         } else if (targetGob) {
           cb.onMeleeHitGoblin(targetGob, g.damage, g.x, g.y, g);
+        } else if (targetElf && cb.onMeleeHitElf) {
+          cb.onMeleeHitElf(targetElf, g.damage, g.x, g.y, g);
+        } else if (targetDragon && cb.onMeleeHitDragon) {
+          cb.onMeleeHitDragon(targetDragon, g.damage, g.x, g.y, g);
         }
       }
     } else {
@@ -586,7 +785,7 @@ export function stepGhostArmy<TGoblin extends GhostGoblinTarget>(
       const dy = desiredY - g.y;
       const dist = Math.hypot(dx, dy);
       if (dist > 8) {
-        const sp = Math.min(def.speed, Math.max(28, dist * 2.4));
+        const sp = Math.min(def.speed, Math.max(30, dist * 2.5));
         g.vx = (dx / dist) * sp;
         g.vy = (dy / dist) * sp;
         g.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';

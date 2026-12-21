@@ -181,6 +181,57 @@ import {
   isGoblinStructureBlocked,
 } from './goblinVillage';
 import {
+  adjustElfDiplomacy,
+  advanceElfCivilizationDay,
+  captureAdultVillager,
+  clearElfSettlementTerrain,
+  clearFamilyGriefForVillager,
+  createInitialElfCivilization,
+  getCachedElfLayout,
+  isElfStructureBlocked,
+  resolveElfCaptiveRescue,
+  selectLoneAdultTarget,
+} from './elfCivilization';
+import { drawElfSettlementProps, drawElfSprite } from './elfSprites';
+import {
+  ILLEGAL_ITEM_SET,
+  STOLEN_ITEM_SET,
+  adjustCriminalNetwork,
+  advanceBlackMarketDay,
+  computeDynamicMarketPrice,
+  createInitialBlackMarketState,
+  createWitnessRecord,
+  getItemSellBasePrice,
+  stepCrimeWitnesses,
+  syncCaptivesFromWorld,
+  updateMerchantGuardFear,
+} from './blackMarket';
+import { drawBlackMarketSiteProps, drawHideoutProps } from './blackMarketSprites';
+import {
+  addImperialCharge,
+  advanceEmpireDay,
+  clearImperialSettlementTerrain,
+  createInitialEmpireState,
+  getCachedImperialLayout,
+  getConfiscatableItems,
+  getNextPoliticalRank,
+  isImperialStructureBlocked,
+  isInImperialProtectedZone,
+  stepEmpirePatrols,
+  type ImperialStructure,
+} from './empire';
+import {
+  drawCaravanSprite,
+  drawImperialGroundDetails,
+  drawImperialPatrolSprite,
+  drawImperialStructure,
+} from './empireSprites';
+import {
+  computeRegionalPrice,
+  stepRegionalCaravans,
+} from './regionalEconomy';
+import { evaluateVillagePanicState } from './panic';
+import {
   GHOST_DEFS,
   GHOST_ORDER,
   MAX_GHOST_PROJECTILES,
@@ -200,11 +251,35 @@ import {
   saveStore,
   validateAndMigrateSave,
 } from './saveStore';
+import {
+  SECRET_DOCUMENTS,
+  adjustFactionRelation,
+  adjustMoralAlignment,
+  advanceLivingWorldDay,
+  computeLivingTradePrice,
+  createInitialLivingWorldState,
+  getSeasonalModifiers,
+  getTotalDefensePower,
+  grantImperialHonorAward,
+  isHeroAuraActive,
+  normalizeLivingWorldState,
+  updateNpcSchedulesForHour,
+} from './livingWorld';
+import {
+  WORLD_NPC_ROLE_LABELS,
+  advanceWorldPopulationDay,
+  drawDistantSettlementBuildings,
+  drawSettlementNpcSprite,
+  ensureWorldPopulation,
+  stepWorldPopulation,
+} from './worldPopulation';
 import type {
   DragonEntity,
   EcosystemState,
   GoblinDisposition,
+  LivingWorldState,
   MythicThreatKind,
+  SecretDocId,
 } from './types';
 
 interface ActiveGoblin {
@@ -224,6 +299,28 @@ interface ActiveGoblin {
   isRaider: boolean;
   fleeing: boolean;
   disposition: GoblinDisposition;
+}
+
+interface ActiveElfNpc {
+  id: number;
+  settlementId: string;
+  faction: 'high_elf' | 'dark_elf';
+  role: 'leader' | 'guard' | 'warrior' | 'merchant' | 'slaver' | 'assassin' | 'scout' | 'citizen';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  hurtTimer: number;
+  attackCooldown: number;
+  phase: number;
+  facingLeft: boolean;
+  isRaider: boolean;
+  fleeing: boolean;
+  isAlliedAid: boolean;
+  targetVillagerId: string | null;
+  diplomacy: 'allied' | 'friendly' | 'neutral' | 'tense' | 'hostile' | 'at_war';
 }
 
 export type ModalTab = 'inventory' | 'crafting' | 'status' | 'quests' | 'map' | 'journal' | 'shop' | 'chest' | 'customize' | 'village' | 'world' | 'none';
@@ -255,7 +352,18 @@ const MANAGED_BUILDINGS = new Set<ObjectType>([
 
 interface RenderEntry {
   sortY: number;
-  kind: 'obj' | 'canopy' | 'npc' | 'villager' | 'building' | 'monster' | 'animal' | 'player' | 'drop' | 'stalker';
+  kind:
+    | 'obj'
+    | 'canopy'
+    | 'npc'
+    | 'villager'
+    | 'building'
+    | 'monster'
+    | 'animal'
+    | 'player'
+    | 'drop'
+    | 'stalker'
+    | 'imperial_struct';
   ref: unknown;
 }
 
@@ -370,12 +478,16 @@ export class ElariaEngine {
   private monsters: Monster[] = [];
   private stalker: StalkerState | null = null;
   private stalkerCheckTimer = 14;
+  private lastAttackerMonsterId: number | null = null;
+  private lastAttackerStalker = false;
+  private lastAttackerTimer = 0;
   private drops: DroppedItem[] = [];
   private particlePool: Particle[] = [];
   private particleCount = 0;
   private floatingTextPool: FloatingText[] = [];
   private floatingTextCount = 0;
   private regrowObjects = new Set<WorldObject>();
+  private impRenderRefs: { st: ImperialStructure; x: number; y: number }[] = [];
   private shakingObjects = new Set<WorldObject>();
   private nextDropId = 1;
   private nextMonsterId = 1000;
@@ -428,8 +540,13 @@ export class ElariaEngine {
   private monsterSpawnTimer = 14;
   private ecosystem!: EcosystemState;
   private ecoSimAccum = 0;
+  private lastScheduleHour = -1;
   private activeGoblins: ActiveGoblin[] = [];
   private nextGoblinId = 1;
+  private activeElves: ActiveElfNpc[] = [];
+  private nextElfId = 1;
+  private elfSpawnAccum = 0;
+  private pendingDarkElfRaidSettlementId: string | null = null;
   private abductedVillagerIds = new Set<string>();
   private lavaTick = 0;
   private shakeTimer = 0;
@@ -544,9 +661,24 @@ export class ElariaEngine {
     this.village = createInitialVillage(this.world);
     this.civilization = createInitialCivilization(this.world.width, this.world.height);
     this.ecosystem = createInitialEcosystem(this.world.width, this.world.height, initialSeed, this.world.landmarks);
+    this.ecosystem.livingWorld = createInitialLivingWorldState(this.world.width, this.world.height, initialSeed);
+    ensureWorldPopulation(
+      this.ecosystem.livingWorld,
+      this.village,
+      this.civilization,
+      this.ecosystem.empire,
+      initialSeed
+    );
     this.ensureVillageInteriors();
+    if (this.ecosystem.elfCiv) {
+      clearElfSettlementTerrain(this.world, this.ecosystem.elfCiv);
+    }
+    if (this.ecosystem.empire) {
+      clearImperialSettlementTerrain(this.world, this.ecosystem.empire);
+    }
     this.rebuildObjectIndex();
     this.chunks = new ChunkManager(this.world, this.atlas);
+    this.chunks.setSeason(this.season);
     this.critters = spawnCritters(this.world);
     this.animals = spawnAnimals(this.world);
     this.monsters = spawnInitialMonsters(this.world);
@@ -840,6 +972,9 @@ export class ElariaEngine {
     this.cachedDragonAlertHud = null;
     this.cachedPanicAlertHud = null;
     this.activeGoblins = [];
+    this.activeElves = [];
+    this.elfSpawnAccum = 0;
+    this.pendingDarkElfRaidSettlementId = null;
     this.abductedVillagerIds.clear();
     this.lavaTick = 0;
     this.ensureVillageInteriors();
@@ -850,6 +985,12 @@ export class ElariaEngine {
       TileType.STONE_FLOOR,
       TileType.DIRT
     );
+    if (this.ecosystem.elfCiv) {
+      clearElfSettlementTerrain(this.world, this.ecosystem.elfCiv);
+    }
+    if (this.ecosystem.empire) {
+      clearImperialSettlementTerrain(this.world, this.ecosystem.empire);
+    }
     this.rebuildObjectIndex();
     this.chunks.resetWorld(this.world);
     this.critters = spawnCritters(this.world);
@@ -860,6 +1001,16 @@ export class ElariaEngine {
     this.player = this.createInitialPlayer(this.world.spawnX, this.world.spawnY, savedAppearance);
     this.day = 1;
     this.season = 'Spring';
+    this.chunks.setSeason(this.season);
+    this.ecosystem.livingWorld = createInitialLivingWorldState(this.world.width, this.world.height, this.world.seed);
+    ensureWorldPopulation(
+      this.ecosystem.livingWorld,
+      this.village,
+      this.civilization,
+      this.ecosystem.empire,
+      this.world.seed
+    );
+    this.lastScheduleHour = -1;
     this.weather = 'clear';
     this.weatherTimer = 95;
     this.minute = 420;
@@ -1000,11 +1151,30 @@ export class ElariaEngine {
         this.world.seed,
         this.world.landmarks
       );
+      this.ecosystem.livingWorld = normalizeLivingWorldState(
+        data.ecosystem?.livingWorld,
+        this.world.width,
+        this.world.height,
+        this.world.seed
+      );
+      ensureWorldPopulation(
+        this.ecosystem.livingWorld,
+        this.village,
+        this.civilization,
+        this.ecosystem.empire,
+        this.world.seed
+      );
       this.ecoSimAccum = 0;
       this.activeGoblins = [];
-      this.abductedVillagerIds = new Set(
-        this.ecosystem.captives.filter((c) => !c.rescued && typeof c.villagerId === 'string').map((c) => c.villagerId as string)
-      );
+      this.activeElves = [];
+      this.elfSpawnAccum = 0;
+      this.pendingDarkElfRaidSettlementId = null;
+      this.abductedVillagerIds = new Set([
+        ...this.ecosystem.captives.filter((c) => !c.rescued && typeof c.villagerId === 'string').map((c) => c.villagerId as string),
+        ...(this.ecosystem.elfCiv?.captives
+          .filter((c) => (c.status === 'imprisoned' || c.status === 'for_sale') && typeof c.villagerId === 'string')
+          .map((c) => c.villagerId as string) ?? []),
+      ]);
       this.lavaTick = 0;
       this.goblinSpawnAccum = 0;
       this.mythicCheckAccum = 0;
@@ -1037,6 +1207,12 @@ export class ElariaEngine {
         TileType.STONE_FLOOR,
         TileType.DIRT
       );
+      if (this.ecosystem.elfCiv) {
+        clearElfSettlementTerrain(this.world, this.ecosystem.elfCiv);
+      }
+      if (this.ecosystem.empire) {
+        clearImperialSettlementTerrain(this.world, this.ecosystem.empire);
+      }
       this.rebuildObjectIndex();
       this.chunks.resetWorld(this.world);
       this.regrowObjects.clear();
@@ -1186,6 +1362,8 @@ export class ElariaEngine {
 
       this.day = data.day ?? 1;
       this.season = data.season ?? 'Spring';
+      this.chunks.setSeason(this.season);
+      this.lastScheduleHour = -1;
       this.weather = data.weather ?? 'clear';
       this.minute = data.minute ?? 420;
       this.inventory = new Array(INVENTORY_SIZE).fill(null);
@@ -3309,7 +3487,8 @@ export class ElariaEngine {
     const newSeason = SEASONS[sIdx];
     if (newSeason !== this.season) {
       this.season = newSeason;
-      this.showToast(`A new season begins: ${this.season}!`);
+      this.chunks.setSeason(this.season);
+      this.showToast(`Musim berganti menjadi ${this.season}! ${getSeasonalModifiers(this.season).ambientLabel}`);
     }
     this.regrowDailyResources();
     // Morning spouse chores across all spouses & child growth
@@ -3457,6 +3636,16 @@ export class ElariaEngine {
       this.civilization.reputations.human = Math.max(-100, this.civilization.reputations.human - 10);
       this.showToast(`You ignored the plea for ${cap.villagerName}. Trust fell.`);
     }
+    const lwCap = this.ensureLivingWorld();
+    if (method === 'rescue' || method === 'ransom' || method === 'negotiate' || method === 'troops') {
+      adjustMoralAlignment(lwCap, method === 'rescue' ? 10 : 6, `Membebaskan ${cap.villagerName}`);
+      adjustFactionRelation(lwCap, 'village', 8);
+      if (method === 'ransom' || method === 'negotiate') adjustFactionRelation(lwCap, 'goblin', 8);
+      else adjustFactionRelation(lwCap, 'goblin', -6);
+    } else {
+      adjustMoralAlignment(lwCap, -8, `Mengabaikan ${cap.villagerName}`);
+      adjustFactionRelation(lwCap, 'village', -6);
+    }
     pushWorldEvent(this.civilization, {
       day: this.day,
       kind: 'kidnap',
@@ -3499,6 +3688,10 @@ export class ElariaEngine {
 
   private regrowDailyResources(): void {
     for (const obj of this.regrowObjects) {
+      if (isInImperialProtectedZone(this.ecosystem.empire, obj.tx, obj.ty)) {
+        this.regrowObjects.delete(obj);
+        continue;
+      }
       if (
         (obj.type === 'berry_bush' || (obj.type === 'oak_tree' && obj.variant === 2)) &&
         !obj.hasFruit &&
@@ -3591,6 +3784,122 @@ export class ElariaEngine {
     } else if (ecoRes.headline && !ecoRes.isFestivalDay) {
       this.showToast(ecoRes.headline.title);
     }
+
+    // Advance Dark Elf & High Elf Civilizations
+    if (!this.ecosystem.elfCiv) {
+      this.ecosystem.elfCiv = createInitialElfCivilization(this.world.width, this.world.height, this.world.seed);
+      clearElfSettlementTerrain(this.world, this.ecosystem.elfCiv);
+    }
+    const hostileGoblins = this.ecosystem.goblinTribes.filter((t) => t.disposition === 'aggressive').length;
+    const elfRes = advanceElfCivilizationDay(
+      this.ecosystem.elfCiv,
+      this.day,
+      this.village.villagers,
+      this.abductedVillagerIds,
+      hostileGoblins
+    );
+    if (elfRes.raidSettlementId) {
+      this.pendingDarkElfRaidSettlementId = elfRes.raidSettlementId;
+    }
+    if (elfRes.externalCaptive) {
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'dark_elf_abduction',
+        title: `Pasar Gelap Dark Elf: ${elfRes.externalCaptive.villagerName}`,
+        detail: `${elfRes.externalCaptive.villagerName} (dewasa dari ${elfRes.externalCaptive.fromSettlement}) diperdagangkan di wilayah Dark Elf.`,
+        source: 'Kabar Pengelana',
+      });
+    }
+    if (elfRes.coalitionFormed) {
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'elf_coalition',
+        title: 'Aliansi High Elf & Desa Terbentuk!',
+        detail: 'Karena penculikan Dark Elf berulang, High Elf bersekutu dengan Elaria untuk menjaga desa.',
+        source: 'Dewan Peradaban',
+        tx: this.village.centerTx,
+        ty: this.village.centerTy,
+      });
+      this.showBanner('achievement', 'Koalisi High Elf Terbentuk!', 'High Elf siap mengirim penjaga jika desa diserang!');
+    }
+    if (elfRes.pleaActivated) {
+      this.showToast('Pemimpin desa meminta bantuanmu menghadapi penculikan Dark Elf!');
+    }
+    if (elfRes.highElfAidSent) {
+      this.spawnHighElfAidPatrol();
+    }
+
+    // Advance Black Market, Dynamic Economy, Captives, Raids & Rumors
+    const bm = this.ensureBlackMarket();
+    const bmRes = advanceBlackMarketDay(
+      bm,
+      this.day,
+      this.world.seed,
+      this.ecosystem,
+      this.civilization,
+      this.village.villagers
+    );
+    if (bmRes.routeIncome > 0 || bmRes.hideoutIncome > 0) {
+      const total = bmRes.routeIncome + bmRes.hideoutIncome;
+      this.player.coins += total;
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'criminal_network',
+        title: 'Pendapatan Jaringan Penyelundup',
+        detail: `+${total}g masuk (Rute: ${bmRes.routeIncome}g, Markas: ${bmRes.hideoutIncome}g).`,
+        source: 'Sindikat',
+      });
+    }
+    if (bmRes.raidedSiteName) {
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'black_market_raid',
+        title: `Penggerebekan: ${bmRes.raidedSiteName}`,
+        detail: `${bmRes.raidedSiteName} ditutup sementara oleh penjaga kota selama 2 hari.`,
+        source: 'Penjaga Kota',
+      });
+      this.showToast(`Penggerebekan! ${bmRes.raidedSiteName} ditutup sementara!`);
+    }
+    if (bmRes.newCaptive) {
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'captive_event',
+        title: `Tawanan Baru: ${bmRes.newCaptive.name}`,
+        detail: bmRes.newCaptive.familyNote,
+        source: 'Rumor Dunia',
+        tx: bmRes.newCaptive.mapTx,
+        ty: bmRes.newCaptive.mapTy,
+      });
+    }
+
+    // Advance Empire, Taxes, Law/Prison, NPC Trials, Regional Economy & Succession Politics
+    const emp = this.ensureEmpire();
+    const empRes = advanceEmpireDay(emp, this.day, this.village.reputation);
+    for (const ev of empRes.events) {
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: ev.kind,
+        title: ev.title,
+        detail: ev.detail,
+        source: emp.name,
+      });
+      this.showToast(ev.title);
+    }
+    if (empRes.prisonReleased) {
+      this.showBanner('levelup', 'Bebas dari Penjara!', 'Masa hukumanmu di Penjara Kekaisaran telah selesai.');
+    }
+    // Advance Living World (fixed persistent NPC schedules, kingdoms, defense wear, aura expiry)
+    const lw = this.ensureLivingWorld();
+    const lwRes = advanceLivingWorldDay(lw, this.ecosystem, this.day, this.minute, this.season);
+    for (const msg of lwRes.notices) {
+      this.showToast(msg);
+    }
+    const popState = ensureWorldPopulation(lw, this.village, this.civilization, this.ecosystem.empire, this.world.seed);
+    const popRes = advanceWorldPopulationDay(popState, this.day, this.village, this.civilization, this.ecosystem.empire, lw);
+    for (const msg of popRes.notices) {
+      this.showToast(msg);
+    }
+    this.spawnRareSupernaturalIfDue();
     this.hudSlowCacheDirty = true;
   }
 
@@ -4040,6 +4349,30 @@ export class ElariaEngine {
     const target = this.findInteractTarget();
     this.currentTarget = target;
     if (!target) {
+      // Allow greeting/interacting with any nearby World Population NPC across all settlements
+      const wPop = this.ecosystem.livingWorld?.worldPopulation;
+      if (wPop) {
+        let nearest: (typeof wPop.npcs)[number] | null = null;
+        let bestD = 46;
+        for (let i = 0; i < wPop.npcs.length; i++) {
+          const n = wPop.npcs[i];
+          if (!n.alive) continue;
+          const d = Math.hypot(n.x - this.player.x, n.y - this.player.y);
+          if (d < bestD) {
+            bestD = d;
+            nearest = n;
+          }
+        }
+        if (nearest) {
+          nearest.speechText = `Halo! Aku ${WORLD_NPC_ROLE_LABELS[nearest.role]}.`;
+          nearest.speechTimer = 3.2;
+          nearest.facingLeft = this.player.x < nearest.x;
+          this.showToast(
+            `${nearest.name} (${WORLD_NPC_ROLE_LABELS[nearest.role]}, ${nearest.age} thn) — ${nearest.activity}${nearest.isRefugee ? ' · Pengungsi' : ''}`
+          );
+          sound.playClick();
+        }
+      }
       return;
     }
     this.executeTargetAction(target);
@@ -4669,6 +5002,13 @@ export class ElariaEngine {
       evalCandidate('goblin', g.id, label, g.x, g.y, g.hp, g.maxHp, 56, 38, hostileGoblin, hostileGoblin ? 2 : 18);
     }
 
+    for (const e of this.activeElves) {
+      if (e.isAlliedAid || e.faction === 'high_elf' && !e.isRaider && e.diplomacy !== 'at_war' && e.diplomacy !== 'hostile') continue;
+      const hostileElf = e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war';
+      const label = e.isRaider ? 'Dark Elf Penculik' : e.faction === 'dark_elf' ? 'Dark Elf' : 'High Elf';
+      evalCandidate('elf', e.id, label, e.x, e.y, e.hp, e.maxHp, 58, 38, hostileElf, hostileElf ? 1 : 20);
+    }
+
     for (const d of this.ecosystem.dragons) {
       if (d.state === 'dead') continue;
       const dWx = (d.tx + 0.5) * TILE_SIZE;
@@ -4793,6 +5133,24 @@ export class ElariaEngine {
             this.hudSlowCacheDirty = true;
             this.showToast(`Pahlawan Desa! ${def.name} dikalahkan! (+${repGain} Reputasi)`);
           }
+          // Check Supernatural rare monster honor award
+          const lwSup = this.ensureLivingWorld();
+          const supEntry = lwSup.supernatural.find((s) => s.kind === m.kind);
+          if (supEntry) {
+            supEntry.kills += 1;
+            supEntry.active = false;
+            supEntry.lastSeenDay = this.day;
+            const honor = grantImperialHonorAward(lwSup, `${m.kind}_${supEntry.kills}`, def.name, 'supernatural', this.day);
+            if (honor.awarded) {
+              this.player.coins += honor.rewardGold;
+              this.addItem(honor.bonusItem, 1, false);
+              this.showBanner(
+                'achievement',
+                `Penghargaan Kekaisaran!`,
+                `${honor.title} — +${honor.rewardGold}g, ${ITEMS[honor.bonusItem].name}, Aura Pahlawan 4 Hari!`
+              );
+            }
+          }
           if (def.isBoss) {
             this.journal.bossesDefeated += 1;
             this.advanceQuest('boss', undefined, 1);
@@ -4855,8 +5213,20 @@ export class ElariaEngine {
             tx: Math.round(d.tx),
             ty: Math.round(d.ty),
           });
+          const lwDr = this.ensureLivingWorld();
+          const honorDr = grantImperialHonorAward(lwDr, `${d.id}_g${d.generation}`, d.name, 'dragon', this.day);
+          if (honorDr.awarded) {
+            this.player.coins += honorDr.rewardGold;
+            this.addItem(honorDr.bonusItem, 1, false);
+            this.showBanner(
+              'boss',
+              `${d.name} Dikalahkan!`,
+              `Penghargaan Kekaisaran: ${honorDr.title} (+${honorDr.rewardGold}g, ${ITEMS[honorDr.bonusItem].name}, Aura Pahlawan 4 Hari!)`
+            );
+          } else {
+            this.showBanner('boss', `${d.name} Slain!`, 'Claimed Dragon Scales, Bones, Claws & Dragon Heart!');
+          }
           sound.playAchievement();
-          this.showBanner('boss', `${d.name} Slain!`, 'Claimed Dragon Scales, Bones, Claws & Dragon Heart!');
         }
       }
     }
@@ -4905,6 +5275,61 @@ export class ElariaEngine {
           }
         } else if (g.hp < g.maxHp * 0.28 && g.isRaider) {
           g.fleeing = true;
+        }
+      }
+    }
+
+    // Attack Active Hostile Elves (Dark Elf raiders/guards)
+    for (let i = this.activeElves.length - 1; i >= 0; i--) {
+      const e = this.activeElves[i];
+      if (e.isAlliedAid) continue;
+      const hostileElf = e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war';
+      if (!hostileElf && hitHostile) continue;
+      const isPrimary = primary?.kind === 'elf' && primary.id === e.id;
+      if (isPrimary || this.isInAttackArc(e.x, e.y, reachX, reachY, 38, 34)) {
+        hit = true;
+        if (hostileElf) hitHostile = true;
+        e.hp -= baseDmg;
+        e.hurtTimer = 0.18;
+        const kDist = Math.max(1, Math.hypot(e.x - this.player.x, e.y - this.player.y));
+        e.vx = ((e.x - this.player.x) / kDist) * 115;
+        e.vy = ((e.y - this.player.y) / kDist) * 115;
+        this.spawnFloatingText(e.x, e.y - 30, `-${baseDmg}`, e.faction === 'dark_elf' ? '#e3a8ff' : '#a8fff0');
+        this.spawnParticles(e.x, e.y - 12, e.faction === 'dark_elf' ? '#9e47e6' : '#52d6b6', 7, 65);
+        const set = this.ecosystem.elfCiv?.settlements.find((s) => s.id === e.settlementId);
+        if (set && !e.isRaider) {
+          set.relationScore = Math.max(-100, set.relationScore - 8);
+          set.diplomacy = set.relationScore <= -40 ? 'hostile' : set.relationScore <= -10 ? 'tense' : set.diplomacy;
+          e.diplomacy = set.diplomacy;
+        }
+        if (e.hp <= 0) {
+          this.player.coins += e.role === 'leader' ? 42 : e.role === 'slaver' ? 18 : 12;
+          this.gainSkillXp('combat', e.role === 'leader' ? 50 : 22);
+          this.journal.totalSlain += 1;
+          this.advanceQuest('kill', undefined, 1);
+          if (set) {
+            set.soldiers = Math.max(1, set.soldiers - 1);
+          }
+          this.activeElves.splice(i, 1);
+          sound.playBreak();
+          if (e.isRaider && this.ecosystem.elfCiv?.activeRaidSettlementId === e.settlementId) {
+            const left = this.activeElves.some((o) => o.isRaider && o.settlementId === e.settlementId && !o.fleeing);
+            if (!left) {
+              this.ecosystem.elfCiv.activeRaidSettlementId = null;
+              this.showToast('Kelompok penculik Dark Elf berhasil dipukul mundur!');
+              addEcosystemEvent(this.ecosystem, {
+                day: this.day,
+                kind: 'dark_elf_repelled',
+                title: 'Serangan Dark Elf Digagalkan!',
+                detail: 'Penculik Dark Elf berhasil dikalahkan sebelum membawa kabur penduduk.',
+                source: 'Penjaga Desa',
+                tx: this.village.centerTx,
+                ty: this.village.centerTy,
+              });
+            }
+          }
+        } else if (e.isRaider && e.hp < e.maxHp * 0.3) {
+          e.fleeing = true;
         }
       }
     }
@@ -5658,6 +6083,12 @@ export class ElariaEngine {
     if (!blocked && !this.activeInteriorId && isGoblinStructureBlocked(this.ecosystem.goblinTribes, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
       blocked = true;
     }
+    if (!blocked && !this.activeInteriorId && isElfStructureBlocked(this.ecosystem.elfCiv, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
+      blocked = true;
+    }
+    if (!blocked && !this.activeInteriorId && isImperialStructureBlocked(this.ecosystem.empire, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
+      blocked = true;
+    }
     return blocked;
   }
 
@@ -5887,10 +6318,16 @@ export class ElariaEngine {
         const newSeason = SEASONS[sIdx];
         if (newSeason !== this.season) {
           this.season = newSeason;
-          this.showToast(`A new season begins: ${this.season}!`);
+          this.chunks.setSeason(this.season);
+          this.showToast(`Musim berganti menjadi ${this.season}!`);
         }
         this.regrowDailyResources();
         this.showToast(`${this.season}, Day ${this.day}`);
+      }
+      const curHour = Math.floor(((this.minute % 1440) + 1440) % 1440 / 60);
+      if (curHour !== this.lastScheduleHour) {
+        this.lastScheduleHour = curHour;
+        updateNpcSchedulesForHour(this.ecosystem.livingWorld, curHour, this.season);
       }
     }
 
@@ -6101,7 +6538,8 @@ export class ElariaEngine {
       const pTileX = Math.max(0, Math.min(this.world.width - 1, Math.floor(this.player.x / TILE_SIZE)));
       const pTileY = Math.max(0, Math.min(this.world.height - 1, Math.floor(this.player.y / TILE_SIZE)));
       underTile = this.world.tiles[pTileY * this.world.width + pTileX];
-      const inShallow = underTile === TileType.WATER;
+      const underWaterFrozen = getSeasonalModifiers(this.season).waterFrozen;
+      const inShallow = underTile === TileType.WATER && !underWaterFrozen;
       const inDeep = underTile === TileType.DEEP_WATER;
 
       if (!isWaterTile(underTile) && this.player.inBoat) {
@@ -6182,7 +6620,8 @@ export class ElariaEngine {
           if (this.player.hp <= 0) this.handleFaint();
         }
       } else if (canSprint) {
-        this.player.stamina = Math.max(0, this.player.stamina - dt * 4.8);
+        const sMods = getSeasonalModifiers(this.season);
+        this.player.stamina = Math.max(0, this.player.stamina - dt * 4.8 * sMods.staminaDrainMult);
       } else if (!this.player.moving || this.player.inBoat) {
         const hungerFactor = this.player.hunger < 20 ? 0.35 : 1;
         const thirstFactor = this.player.thirst < 20 ? 0.45 : 1;
@@ -6336,7 +6775,10 @@ export class ElariaEngine {
         sound.playAchievement();
         this.showBanner('achievement', 'Village Guardian Awakened!', `${g.name} now protects Elaria with shockwave slams!`);
       },
-      this.ecosystem.panicMode
+      this.ecosystem.panicMode,
+      this.ecosystem.panicPhase ?? 'calm',
+      this.ecosystem.elfCiv?.villageDefenseBoost ?? 0,
+      this.ecosystem.elfCiv?.evacuationActive ?? false
     );
     if (!this.achievements.village_founder?.unlocked) {
       let doneCnt = 0;
@@ -6385,8 +6827,85 @@ export class ElariaEngine {
           pTileY,
           this.day
         );
+        // Step Black Market witnesses, guard proximity fear & proximity discovery
+        const bm = this.ensureBlackMarket();
+        const reported = stepCrimeWitnesses(bm, stepDt);
+        if (reported.length > 0) {
+          this.crimeAlertTimer = Math.max(this.crimeAlertTimer, 35);
+          for (const w of reported) {
+            this.village.reputation = Math.max(-100, this.village.reputation - w.severity * 6);
+            addEcosystemEvent(this.ecosystem, {
+              day: this.day,
+              kind: 'crime_reported',
+              title: `Laporan Saksi: ${w.witnessName}`,
+              detail: `${w.description} (+${w.bountyAmount}g buronan).`,
+              source: 'Laporan Warga',
+            });
+            this.showToast(`Saksi ${w.witnessName} melapor ke penjaga! Buronan +${w.bountyAmount}g`);
+          }
+          this.hudSlowCacheDirty = true;
+        }
+        updateMerchantGuardFear(bm, this.village.villagers, TILE_SIZE);
+        for (let si = 0; si < bm.sites.length; si++) {
+          const site = bm.sites[si];
+          if (!site.discovered && Math.hypot(site.mapTx - pTileX, site.mapTy - pTileY) <= 14) {
+            site.discovered = true;
+            site.unlocked = true;
+            site.merchant.met = true;
+            this.pinWorldLocation(site.mapTx, site.mapTy, site.name, '#c77dff');
+            this.showToast(`Pasar Gelap ditemukan: ${site.name}!`);
+            this.hudSlowCacheDirty = true;
+          }
+        }
+        // Step Empire patrols, traveling caravans & location discovery
+        const emp = this.ensureEmpire();
+        stepEmpirePatrols(emp, this.village.centerTx, this.village.centerTy, stepDt);
+        stepRegionalCaravans(emp.economy, emp.locations, stepDt);
+        for (let li = 0; li < emp.locations.length; li++) {
+          const loc = emp.locations[li];
+          if (!loc.discovered && Math.hypot(loc.mapTx - pTileX, loc.mapTy - pTileY) <= 18) {
+            loc.discovered = true;
+            this.pinWorldLocation(loc.mapTx, loc.mapTy, loc.name, loc.kind === 'capital' ? '#ffd97d' : '#7ac7ff');
+            this.showToast(`Wilayah Kekaisaran ditemukan: ${loc.name}!`);
+            this.hudSlowCacheDirty = true;
+          }
+        }
       }
       this.updateActiveGoblins(dt);
+      this.updateActiveElves(dt, isNight);
+      // LOD-culled living world NPC simulation (only NPCs within 980px run smooth AI)
+      const lwPop = this.ecosystem.livingWorld?.worldPopulation;
+      if (lwPop && this.ecosystem.livingWorld) {
+        const threatPts: { x: number; y: number }[] = [];
+        for (let mi = 0; mi < this.monsters.length; mi++) {
+          const m = this.monsters[mi];
+          if (Math.abs(m.x - this.player.x) < 1100 && Math.abs(m.y - this.player.y) < 1100) {
+            threatPts.push({ x: m.x, y: m.y });
+          }
+        }
+        for (let gi = 0; gi < this.activeGoblins.length; gi++) {
+          const g = this.activeGoblins[gi];
+          if (g.isRaider || g.disposition === 'aggressive') threatPts.push({ x: g.x, y: g.y });
+        }
+        for (let di = 0; di < this.ecosystem.dragons.length; di++) {
+          const dr = this.ecosystem.dragons[di];
+          if (dr.state !== 'dead') {
+            threatPts.push({ x: (dr.tx + 0.5) * TILE_SIZE, y: (dr.ty + 0.5) * TILE_SIZE });
+          }
+        }
+        stepWorldPopulation(
+          lwPop,
+          dt,
+          this.player.x,
+          this.player.y,
+          this.minute,
+          threatPts,
+          this.village,
+          this.civilization,
+          this.ecosystem.empire,
+          this.ecosystem.livingWorld
+        );
+      }
       this.updateMythicThreatsAndDefenses(dt, isNight);
       this.updateDragonCombatAndDisasters(dt);
     } else {
@@ -6773,6 +7292,9 @@ export class ElariaEngine {
             // Fair mitigation: never one-shot above 38% of maxHp
             const mitigated = Math.max(4, Math.min(Math.round(this.player.maxHp * 0.38), Math.round(rawDmg * (1 - defense * 0.01))));
             this.player.hp = Math.max(0, this.player.hp - mitigated);
+            this.lastAttackerMonsterId = m.id;
+            this.lastAttackerStalker = false;
+            this.lastAttackerTimer = 6.0;
             this.shakeTimer = 0.16;
             this.shakeStrength = def.isBoss ? 5 : 3;
             sound.playHit();
@@ -6958,6 +7480,9 @@ export class ElariaEngine {
           const def = this.getDefense();
           const dmg = Math.max(10, Math.min(Math.round(this.player.maxHp * 0.36), Math.round(28 * (1 - def * 0.01))));
           this.player.hp = Math.max(0, this.player.hp - dmg);
+          this.lastAttackerStalker = true;
+          this.lastAttackerMonsterId = null;
+          this.lastAttackerTimer = 7.0;
           this.player.invulnTimer = 0.75;
           this.shakeTimer = 0.25;
           this.shakeStrength = 5;
@@ -7300,6 +7825,48 @@ export class ElariaEngine {
     // Pre-baked cached chunk terrain (4–6 blits instead of ~400!)
     this.chunks.drawVisibleTerrain(ctx, camX, camY, viewWWorld, viewHWorld, waterFrame, this.lowFx);
 
+    // Imperial ground-level accents (royal carpets, plaza trim, harbor water shimmer)
+    const empGround = this.ecosystem.empire;
+    if (empGround) {
+      for (let li = 0; li < empGround.locations.length; li++) {
+        const loc = empGround.locations[li];
+        const lx = (loc.mapTx + 0.5) * TILE_SIZE;
+        const ly = (loc.mapTy + 0.5) * TILE_SIZE;
+        const pad = loc.kind === 'capital' ? 400 : 220;
+        if (lx < camX - pad || lx > camX + viewWWorld + pad || ly < camY - pad || ly > camY + viewHWorld + pad) continue;
+        drawImperialGroundDetails(ctx, loc, this.worldAnimTime);
+      }
+    }
+    // Distant human villages & Small Kingdoms pixel-art buildings (so NONE are ever empty grass!)
+    const isWinDraw = this.season === 'Winter';
+    for (let si = 0; si < this.civilization.settlements.length; si++) {
+      const s = this.civilization.settlements[si];
+      if (s.specialty === 'goblin') continue;
+      const sx = (s.mapTx + 0.5) * TILE_SIZE;
+      const sy = (s.mapTy + 0.5) * TILE_SIZE;
+      if (sx < camX - 240 || sx > camX + viewWWorld + 240 || sy < camY - 220 || sy > camY + viewHWorld + 220) continue;
+      const roofCol =
+        s.specialty === 'farming'
+          ? '#a86b32'
+          : s.specialty === 'mining'
+            ? '#525b66'
+            : s.specialty === 'fishing'
+              ? '#336b87'
+              : s.specialty === 'military'
+                ? '#7d2f2f'
+                : '#5a6e41';
+      drawDistantSettlementBuildings(ctx, s.name, s.mapTx, s.mapTy, 'village', isNight, isWinDraw, roofCol);
+    }
+    if (this.ecosystem.livingWorld) {
+      for (let ki = 0; ki < this.ecosystem.livingWorld.kingdoms.length; ki++) {
+        const kd = this.ecosystem.livingWorld.kingdoms[ki];
+        const kx = (kd.mapTx + 0.5) * TILE_SIZE;
+        const ky = (kd.mapTy + 0.5) * TILE_SIZE;
+        if (kx < camX - 260 || kx > camX + viewWWorld + 260 || ky < camY - 240 || ky > camY + viewHWorld + 240) continue;
+        drawDistantSettlementBuildings(ctx, kd.name, kd.mapTx, kd.mapTy, 'kingdom', isNight, isWinDraw, '#2d4b82');
+      }
+    }
+
     // Draw planted crop stages (iterate farmPlots map directly — far fewer than total visible tiles!)
     for (const fp of this.farmPlots.values()) {
       if (fp.tx < startTx || fp.tx > endTx || fp.ty < startTy || fp.ty > endTy) continue;
@@ -7466,6 +8033,43 @@ export class ElariaEngine {
       this.pushRenderEntry(d.y + 2, 'drop', d);
     }
 
+    // Imperial Buildings & Structures (Y-sorted cleanly with player, NPCs & objects, zero GC allocations)
+    const empStructs = this.ecosystem.empire;
+    let impRefCount = 0;
+    if (empStructs) {
+      for (let li = 0; li < empStructs.locations.length; li++) {
+        const loc = empStructs.locations[li];
+        const lx = (loc.mapTx + 0.5) * TILE_SIZE;
+        const ly = (loc.mapTy + 0.5) * TILE_SIZE;
+        const pad = loc.kind === 'capital' ? 420 : 240;
+        if (lx < camX - pad || lx > camX + viewWWorld + pad || ly < camY - pad || ly > camY + viewHWorld + pad) continue;
+        const layout = getCachedImperialLayout(loc);
+        for (let si = 0; si < layout.structures.length; si++) {
+          const st = layout.structures[si];
+          const sx = lx + st.dx;
+          const sy = ly + st.dy;
+          if (sx < camX - 120 || sx > camX + viewWWorld + 120 || sy < camY - 60 || sy > camY + viewHWorld + 180) continue;
+          let ref = this.impRenderRefs[impRefCount];
+          if (!ref) {
+            ref = { st, x: sx, y: sy };
+            this.impRenderRefs[impRefCount] = ref;
+          } else {
+            ref.st = st;
+            ref.x = sx;
+            ref.y = sy;
+          }
+          impRefCount++;
+          const sortY =
+            st.kind === 'harbor_pier'
+              ? sy - 64
+              : st.kind === 'gate_south' || st.kind === 'gate_side'
+                ? sy + 28
+                : sy;
+          this.pushRenderEntry(sortY, 'imperial_struct', ref);
+        }
+      }
+    }
+
     // Sort active prefix IN-PLACE (true zero allocations!)
     const queueLen = this.renderQueueLen;
     this.sortRenderQueue(queueLen);
@@ -7484,14 +8088,22 @@ export class ElariaEngine {
           break;
         case 'building': {
           const b = entry.ref as VillageBuilding;
-          drawVillageBuilding(ctx, b.type, b.stage, (b.tx + 0.5) * TILE_SIZE, (b.ty + 0.92) * TILE_SIZE, isNight, b.maxHp > 0 ? b.hp / b.maxHp : 1);
+          const bx = (b.tx + 0.5) * TILE_SIZE;
+          const by = (b.ty + 0.92) * TILE_SIZE;
+          drawVillageBuilding(ctx, b.type, b.stage, bx, by, isNight, b.maxHp > 0 ? b.hp / b.maxHp : 1);
+          if (this.season === 'Winter' && b.stage >= 3) {
+            ctx.fillStyle = 'rgba(240, 248, 255, 0.78)';
+            ctx.fillRect(Math.round(bx - 18), Math.round(by - 38), 36, 5);
+            ctx.fillStyle = 'rgba(220, 236, 252, 0.65)';
+            ctx.fillRect(Math.round(bx - 14), Math.round(by - 41), 28, 3);
+          }
           if (b.stage < 4) {
-            const bx = (b.tx + 0.5) * TILE_SIZE;
-            const by = (b.ty - 0.8) * TILE_SIZE;
+            const pbx = (b.tx + 0.5) * TILE_SIZE;
+            const pby = (b.ty - 0.8) * TILE_SIZE;
             ctx.fillStyle = '#24140d';
-            ctx.fillRect(Math.round(bx - 16), Math.round(by), 32, 4);
+            ctx.fillRect(Math.round(pbx - 16), Math.round(pby), 32, 4);
             ctx.fillStyle = '#f2c14e';
-            ctx.fillRect(Math.round(bx - 15), Math.round(by + 1), Math.round(30 * (b.progress / 100)), 2);
+            ctx.fillRect(Math.round(pbx - 15), Math.round(pby + 1), Math.round(30 * (b.progress / 100)), 2);
           }
           break;
         }
@@ -7522,6 +8134,12 @@ export class ElariaEngine {
             ctx.fillRect(vx - 5, vy - 25, 10, 4);
             ctx.fillStyle = '#d94d48';
             ctx.fillRect(vx - 1, vy - 28, 2, 3);
+          }
+          if (this.season === 'Winter') {
+            // Cozy winter wool scarf accent so villagers visibly bundle up!
+            ctx.fillStyle = v.profession === 'guard' ? '#b83c3c' : '#d96b43';
+            ctx.fillRect(vx - 5, vy - 12, 10, 3);
+            ctx.fillRect(vx + 2, vy - 9, 2, 4);
           }
           const panicJitter = v.panicTimer && v.panicTimer > 0 ? Math.round(Math.sin(this.worldAnimTime * 28 + vx) * 1.4) : 0;
           ctx.fillStyle =
@@ -7645,6 +8263,20 @@ export class ElariaEngine {
           if (icon) ctx.drawImage(icon, dx - 9, dy - 16 - d.z + bob, 18, 18);
           break;
         }
+        case 'imperial_struct': {
+          const ir = entry.ref as { st: ImperialStructure; x: number; y: number };
+          drawImperialStructure(ctx, ir.st, ir.x, ir.y, this.worldAnimTime, isNight);
+          if (
+            this.season === 'Winter' &&
+            ir.st.kind !== 'harbor_pier' &&
+            ir.st.kind !== 'fountain' &&
+            ir.st.kind !== 'gate_side'
+          ) {
+            ctx.fillStyle = 'rgba(238, 246, 255, 0.55)';
+            ctx.fillRect(Math.round(ir.x - ir.st.w * 0.36), Math.round(ir.y - ir.st.h - 2), Math.round(ir.st.w * 0.72), 4);
+          }
+          break;
+        }
       }
     }
 
@@ -7681,6 +8313,37 @@ export class ElariaEngine {
         ctx.fillRect(bx + 1, by + 1, Math.max(0, Math.round(18 * (g.hp / g.maxHp))), 1);
       }
     }
+    // Elf Settlements & Active Elf NPCs (strict viewport culling)
+    const elfSettles = this.ecosystem.elfCiv?.settlements ?? [];
+    const elfCaps = this.ecosystem.elfCiv?.captives ?? [];
+    for (let si = 0; si < elfSettles.length; si++) {
+      const s = elfSettles[si];
+      const sx = (s.mapTx + 0.5) * TILE_SIZE;
+      const sy = (s.mapTy + 0.5) * TILE_SIZE;
+      if (sx < camX - 300 || sx > camX + viewWWorld + 300 || sy < camY - 260 || sy > camY + viewHWorld + 260) continue;
+      let hasCap = false;
+      for (let ci = 0; ci < elfCaps.length; ci++) {
+        const c = elfCaps[ci];
+        if ((c.status === 'imprisoned' || c.status === 'for_sale') && c.elfSettlementId === s.id) {
+          hasCap = true;
+          break;
+        }
+      }
+      drawElfSettlementProps(ctx, s, this.worldAnimTime, hasCap);
+    }
+    for (let ei = 0; ei < this.activeElves.length; ei++) {
+      const e = this.activeElves[ei];
+      if (e.x < camX - 40 || e.x > camX + viewWWorld + 40 || e.y < camY - 40 || e.y > camY + viewHWorld + 40) continue;
+      const ex = snapRelX(e.x);
+      const ey = snapRelY(e.y);
+      drawElfSprite(ctx, e.faction, e.role, ex, ey + 6, e.phase, e.hurtTimer > 0, e.facingLeft);
+      if (e.hp < e.maxHp) {
+        ctx.fillStyle = '#140f1c';
+        ctx.fillRect(ex - 10, ey - 32, 20, 3);
+        ctx.fillStyle = e.isRaider ? '#ff4a6b' : e.isAlliedAid ? '#52d6b6' : '#c75eff';
+        ctx.fillRect(ex - 9, ey - 31, Math.max(0, Math.round(18 * (e.hp / e.maxHp))), 1);
+      }
+    }
     const ecoDragons = this.ecosystem.dragons;
     for (let di = 0; di < ecoDragons.length; di++) {
       const d = ecoDragons[di];
@@ -7689,6 +8352,63 @@ export class ElariaEngine {
       const dWy = (d.ty + 0.5) * TILE_SIZE;
       if (dWx < camX - 240 || dWx > camX + viewWWorld + 240 || dWy < camY - 220 || dWy > camY + viewHWorld + 220) continue;
       drawDragonSprite(ctx, d, snapRelX(dWx), snapRelY(dWy), this.worldAnimTime, false);
+    }
+
+    // Black Market sites & personal hideout (strict viewport culling)
+    const bmRender = this.ecosystem.blackMarket;
+    if (bmRender) {
+      for (let bi = 0; bi < bmRender.sites.length; bi++) {
+        const s = bmRender.sites[bi];
+        const bx = (s.mapTx + 0.5) * TILE_SIZE;
+        const by = (s.mapTy + 0.5) * TILE_SIZE;
+        if (bx < camX - 120 || bx > camX + viewWWorld + 120 || by < camY - 120 || by > camY + viewHWorld + 120) continue;
+        drawBlackMarketSiteProps(ctx, s, this.worldAnimTime);
+      }
+      if (bmRender.network.hideoutLevel > 0) {
+        const hx = (bmRender.network.hideoutTx + 0.5) * TILE_SIZE;
+        const hy = (bmRender.network.hideoutTy + 0.5) * TILE_SIZE;
+        if (hx >= camX - 120 && hx <= camX + viewWWorld + 120 && hy >= camY - 120 && hy <= camY + viewHWorld + 120) {
+          drawHideoutProps(ctx, bmRender.network.hideoutTx, bmRender.network.hideoutTy, bmRender.network.hideoutLevel);
+        }
+      }
+    }
+
+    // Imperial Patrols & Traveling Caravans (buildings are Y-sorted cleanly above)
+    const empRender = this.ecosystem.empire;
+    if (empRender) {
+      for (let pi = 0; pi < empRender.patrols.length; pi++) {
+        const p = empRender.patrols[pi];
+        const px = (p.tx + 0.5) * TILE_SIZE;
+        const py = (p.ty + 0.5) * TILE_SIZE;
+        if (px < camX - 48 || px > camX + viewWWorld + 48 || py < camY - 48 || py > camY + viewHWorld + 48) continue;
+        drawImperialPatrolSprite(ctx, p, this.worldAnimTime);
+      }
+      for (let ci = 0; ci < empRender.economy.caravans.length; ci++) {
+        const c = empRender.economy.caravans[ci];
+        const cx = (c.tx + 0.5) * TILE_SIZE;
+        const cy = (c.ty + 0.5) * TILE_SIZE;
+        if (cx < camX - 64 || cx > camX + viewWWorld + 64 || cy < camY - 64 || cy > camY + viewHWorld + 64) continue;
+        drawCaravanSprite(ctx, c, this.worldAnimTime);
+      }
+    }
+
+    // Living World Settlement NPCs (strict viewport culling + lightweight Y-sort for visible NPCs only!)
+    const wPopDraw = this.ecosystem.livingWorld?.worldPopulation;
+    if (wPopDraw && wPopDraw.npcs.length > 0) {
+      const visNpcs: (typeof wPopDraw.npcs)[number][] = [];
+      for (let ni = 0; ni < wPopDraw.npcs.length; ni++) {
+        const n = wPopDraw.npcs[ni];
+        if (!n.alive) continue;
+        if (n.x < camX - 48 || n.x > camX + viewWWorld + 48 || n.y < camY - 48 || n.y > camY + viewHWorld + 48) continue;
+        visNpcs.push(n);
+      }
+      if (visNpcs.length > 1) visNpcs.sort((a, b) => a.y - b.y);
+      const isWinNpc = this.season === 'Winter';
+      for (let ni = 0; ni < visNpcs.length; ni++) {
+        const n = visNpcs[ni];
+        const nearPlayer = Math.hypot(n.x - this.player.x, n.y - this.player.y) < 110;
+        drawSettlementNpcSprite(ctx, n, snapRelX(n.x), snapRelY(n.y), this.worldAnimTime, isWinNpc, nearPlayer);
+      }
     }
 
     // Ghost Army Summons & Spectral Projectiles
@@ -7846,13 +8566,42 @@ export class ElariaEngine {
 
     ctx.restore();
 
-    // Subtle seasonal tint
-    if (this.season === 'Autumn') {
-      ctx.fillStyle = 'rgba(214, 138, 56, 0.08)';
+    // Subtle seasonal atmosphere tint & ambient seasonal particles (Spring petals, Summer sun, Autumn leaves, Winter snow)
+    if (this.season === 'Spring') {
+      if (!this.lowFx) {
+        ctx.fillStyle = 'rgba(255, 212, 232, 0.72)';
+        for (let i = 0; i < 16; i++) {
+          const px = ((i * 157 + this.worldAnimTime * 18 + Math.sin(this.worldAnimTime * 1.4 + i) * 20) % this.viewWidth + this.viewWidth) % this.viewWidth;
+          const py = (i * 113 + this.worldAnimTime * (14 + (i % 3) * 5)) % this.viewHeight;
+          ctx.fillRect(px, py, 3, 2);
+        }
+      }
+    } else if (this.season === 'Summer') {
+      ctx.fillStyle = 'rgba(255, 218, 128, 0.05)';
       ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+    } else if (this.season === 'Autumn') {
+      ctx.fillStyle = 'rgba(214, 138, 56, 0.09)';
+      ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+      if (!this.lowFx) {
+        for (let i = 0; i < 20; i++) {
+          const lx = ((i * 139 + this.worldAnimTime * 28 + Math.sin(this.worldAnimTime * 2.1 + i) * 26) % this.viewWidth + this.viewWidth) % this.viewWidth;
+          const ly = (i * 97 + this.worldAnimTime * (24 + (i % 4) * 6)) % this.viewHeight;
+          ctx.fillStyle = i % 3 === 0 ? 'rgba(214, 92, 42, 0.8)' : i % 3 === 1 ? 'rgba(232, 160, 48, 0.8)' : 'rgba(176, 66, 38, 0.8)';
+          ctx.fillRect(lx, ly, 4, 2);
+        }
+      }
     } else if (this.season === 'Winter') {
       ctx.fillStyle = 'rgba(176, 214, 245, 0.14)';
       ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+      if (this.weather !== 'snow') {
+        ctx.fillStyle = 'rgba(240, 248, 255, 0.65)';
+        const sc = this.lowFx ? 18 : 42;
+        for (let i = 0; i < sc; i++) {
+          const sx = ((i * 119 + Math.sin(this.worldAnimTime + i) * 24 + this.worldAnimTime * 18) % this.viewWidth + this.viewWidth) % this.viewWidth;
+          const sy = (i * 83 + this.worldAnimTime * (30 + (i % 3) * 8)) % this.viewHeight;
+          ctx.fillRect(sx, sy, i % 3 === 0 ? 3 : 2, 2);
+        }
+      }
     }
 
     // Weather Overlays (rain, storm, fog, snow, cloudy)
@@ -7922,11 +8671,13 @@ export class ElariaEngine {
     }
 
     if (obj.type === 'oak_tree') {
-      const useVariant = obj.variant === 2 && !obj.hasFruit ? 0 : v % this.atlas.oakTree.length;
-      const img = this.atlas.oakTree[useVariant];
+      const seasonOaks = this.atlas.seasonalOakTree?.[this.season] ?? this.atlas.oakTree;
+      const useVariant = obj.variant === 2 && !obj.hasFruit ? 0 : v % seasonOaks.length;
+      const img = seasonOaks[useVariant];
       ctx.drawImage(img, 0, 0, 64, 46, drawX - 16, Math.round(baseY - 40), 64, 46);
     } else if (obj.type === 'pine_tree') {
-      const img = this.atlas.pineTree[v % this.atlas.pineTree.length];
+      const pines = this.season === 'Winter' && this.atlas.winterPineTree ? this.atlas.winterPineTree : this.atlas.pineTree;
+      const img = pines[v % pines.length];
       ctx.drawImage(img, 0, 0, 56, 54, drawX - 12, Math.round(baseY - 44), 56, 54);
     }
 
@@ -7948,14 +8699,16 @@ export class ElariaEngine {
     switch (obj.type) {
       case 'oak_tree': {
         // Trunk & ground shadow layer only (canopy drawn in separate Y-sorted pass)
-        const useVariant = obj.variant === 2 && !obj.hasFruit ? 0 : v % this.atlas.oakTree.length;
-        const img = this.atlas.oakTree[useVariant];
+        const seasonOaks = this.atlas.seasonalOakTree?.[this.season] ?? this.atlas.oakTree;
+        const useVariant = obj.variant === 2 && !obj.hasFruit ? 0 : v % seasonOaks.length;
+        const img = seasonOaks[useVariant];
         ctx.drawImage(img, 0, 46, 64, 26, Math.round(baseX) - 16, Math.round(baseY + 6), 64, 26);
         break;
       }
       case 'pine_tree': {
         // Trunk & ground shadow layer only (foliage drawn in separate Y-sorted pass)
-        const img = this.atlas.pineTree[v % this.atlas.pineTree.length];
+        const pines = this.season === 'Winter' && this.atlas.winterPineTree ? this.atlas.winterPineTree : this.atlas.pineTree;
+        const img = pines[v % pines.length];
         ctx.drawImage(img, 0, 54, 56, 22, Math.round(baseX) - 12, Math.round(baseY + 10), 56, 22);
         break;
       }
@@ -8331,7 +9084,13 @@ export class ElariaEngine {
         const hdx = homeX - g.x;
         const hdy = homeY - g.y;
         if (hdx * hdx + hdy * hdy < 120 * 120) {
+          const wasRaider = g.isRaider;
+          const tribeId = g.tribeId;
           this.activeGoblins.splice(i, 1);
+          if (wasRaider && this.ecosystem.activeRaidTribeId === tribeId) {
+            const anyLeft = this.activeGoblins.some((o) => o.isRaider && o.tribeId === tribeId && !o.fleeing);
+            if (!anyLeft) this.ecosystem.activeRaidTribeId = null;
+          }
           continue;
         }
       } else if (g.isRaider) {
@@ -8545,7 +9304,34 @@ export class ElariaEngine {
             g.hp -= 18;
             g.hurtTimer = 0.18;
             this.spawnFloatingText(g.x, g.y - 26, 'Tower -18', '#ffe066');
-            if (g.hp <= 0) this.activeGoblins.splice(gi, 1);
+            if (g.hp <= 0) {
+              const tribeId = g.tribeId;
+              this.activeGoblins.splice(gi, 1);
+              if (this.ecosystem.activeRaidTribeId === tribeId) {
+                const left = this.activeGoblins.some((o) => o.isRaider && o.tribeId === tribeId && !o.fleeing);
+                if (!left) {
+                  this.ecosystem.activeRaidTribeId = null;
+                  this.hudSlowCacheDirty = true;
+                }
+              }
+            }
+            break;
+          }
+        }
+        for (let ei = this.activeElves.length - 1; ei >= 0; ei--) {
+          const e = this.activeElves[ei];
+          if (!e.isRaider || e.isAlliedAid) continue;
+          const dx = e.x - tx;
+          const dy = e.y - ty;
+          if (dx * dx + dy * dy < TOW_RANGE_SQ) {
+            e.hp -= 18;
+            e.hurtTimer = 0.18;
+            this.spawnFloatingText(e.x, e.y - 28, 'Tower -18', '#ffe066');
+            if (e.hp <= 0) {
+              this.activeElves.splice(ei, 1);
+            } else if (e.hp < e.maxHp * 0.4) {
+              e.fleeing = true;
+            }
             break;
           }
         }
@@ -8738,28 +9524,26 @@ export class ElariaEngine {
       }
     }
 
-    const shouldPanic =
-      mythicNearCount > 0 ||
-      Boolean(this.ecosystem.activeRaidTribeId) ||
-      Boolean(this.ecosystem.activeDragonDisasterId);
+    const panicEval = evaluateVillagePanicState({
+      eco: this.ecosystem,
+      villageCenterX: vilX,
+      villageCenterY: vilY,
+      monsters: this.monsters,
+      dragons: this.ecosystem.dragons,
+      stalker: this.stalker,
+      goblinRaiders: this.activeGoblins,
+      darkElfRaiders: this.activeElves.filter((e) => e.faction === 'dark_elf'),
+      dt: stepDt,
+      isMythicKind: (k) => this.isMythicMonsterKind(k),
+    });
 
-    if (shouldPanic !== this.ecosystem.panicMode) {
-      this.ecosystem.panicMode = shouldPanic;
-      this.ecosystem.panicReason = shouldPanic
-        ? 'PERINGATAN! Makhluk kuno terdeteksi di sekitar desa!'
-        : '';
-      if (!shouldPanic && this.ecosystem.mythicEventActive && mythicNearCount === 0) {
-        let anyMythicLeft = false;
-        for (let i = 0; i < this.monsters.length; i++) {
-          if (this.isMythicMonsterKind(this.monsters[i].kind)) {
-            anyMythicLeft = true;
-            break;
-          }
-        }
+    if (panicEval.changed) {
+      if (panicEval.phase === 'calm' && this.ecosystem.mythicEventActive) {
+        const anyMythicLeft = this.monsters.some((m) => m.hp > 0 && this.isMythicMonsterKind(m.kind));
         if (!anyMythicLeft) {
           this.ecosystem.mythicEventActive = false;
           this.ecosystem.activeMythicKinds = [];
-          this.showToast('Desa Elaria aman! Seluruh makhluk mitologi berhasil dikalahkan.');
+          this.showToast('Desa Elaria aman! Seluruh ancaman telah berlalu.');
         }
       }
       this.hudSlowCacheDirty = true;
@@ -8773,6 +9557,381 @@ export class ElariaEngine {
       }
     } else {
       this.panicPulseAccum = 0;
+    }
+  }
+
+  private spawnHighElfAidPatrol(): void {
+    const highElf = this.ecosystem.elfCiv?.settlements.find((s) => s.faction === 'high_elf');
+    if (!highElf) return;
+    const existing = this.activeElves.filter((e) => e.isAlliedAid).length;
+    if (existing >= 2) return;
+    const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    for (let i = existing; i < 2; i++) {
+      this.activeElves.push({
+        id: this.nextElfId++,
+        settlementId: highElf.id,
+        faction: 'high_elf',
+        role: 'guard',
+        x: vilX + (i === 0 ? -72 : 72),
+        y: vilY + 86,
+        vx: 0,
+        vy: 0,
+        hp: 95,
+        maxHp: 95,
+        hurtTimer: 0,
+        attackCooldown: 0.4,
+        phase: Math.random() * 6,
+        facingLeft: false,
+        isRaider: false,
+        fleeing: false,
+        isAlliedAid: true,
+        targetVillagerId: null,
+        diplomacy: 'allied',
+      });
+    }
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'high_elf_aid',
+      title: 'Bantuan Penjaga High Elf Tiba!',
+      detail: `${highElf.name} mengirim penjaga sekutu untuk membantu melindungi Desa Elaria.`,
+      source: 'Sekutu High Elf',
+      tx: this.village.centerTx,
+      ty: this.village.centerTy,
+    });
+  }
+
+  private spawnDarkElfNightRaid(settlementId: string): void {
+    const elfCiv = this.ecosystem.elfCiv;
+    if (!elfCiv) return;
+    const settlement = elfCiv.settlements.find((s) => s.id === settlementId && s.faction === 'dark_elf');
+    if (!settlement) return;
+    const victim = selectLoneAdultTarget(this.village.villagers, this.abductedVillagerIds);
+    if (!victim) return;
+
+    elfCiv.activeRaidSettlementId = settlement.id;
+    elfCiv.lastRaidDay = this.day;
+    settlement.raidCooldownDays = 3;
+
+    const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    const startX = vilX + (settlement.mapTx < this.village.centerTx ? -290 : 290);
+    const startY = vilY + (settlement.mapTy < this.village.centerTy ? -220 : 220);
+    const roles: ActiveElfNpc['role'][] = ['slaver', 'assassin', 'warrior'];
+    for (let i = 0; i < roles.length; i++) {
+      const role = roles[i];
+      const maxHp = role === 'warrior' ? 76 : role === 'slaver' ? 64 : 52;
+      this.activeElves.push({
+        id: this.nextElfId++,
+        settlementId: settlement.id,
+        faction: 'dark_elf',
+        role,
+        x: startX + (Math.random() - 0.5) * 48,
+        y: startY + (Math.random() - 0.5) * 48,
+        vx: 0,
+        vy: 0,
+        hp: maxHp,
+        maxHp,
+        hurtTimer: 0,
+        attackCooldown: 0.5,
+        phase: Math.random() * 6,
+        facingLeft: false,
+        isRaider: true,
+        fleeing: false,
+        isAlliedAid: false,
+        targetVillagerId: victim.id,
+        diplomacy: 'hostile',
+      });
+    }
+    sound.playWarningBell();
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'dark_elf_raid',
+      title: `Penyusupan Malam Dark Elf!`,
+      detail: `Kelompok penculik dari ${settlement.name} mengincar ${victim.name} (dewasa) yang sedang sendirian.`,
+      source: 'Menara Pengawas',
+      tx: this.village.centerTx,
+      ty: this.village.centerTy,
+    });
+    this.showBanner('raid', 'SERANGAN RAHASIA DARK ELF!', `Penculik dari ${settlement.name} menyusup ke desa!`);
+    this.hudSlowCacheDirty = true;
+  }
+
+  private updateActiveElves(dt: number, isNight: boolean): void {
+    const elfCiv = this.ecosystem.elfCiv;
+    if (!elfCiv) return;
+
+    // Trigger pending night stealth raid once night falls
+    if (isNight && this.pendingDarkElfRaidSettlementId && !elfCiv.activeRaidSettlementId) {
+      const sid = this.pendingDarkElfRaidSettlementId;
+      this.pendingDarkElfRaidSettlementId = null;
+      this.spawnDarkElfNightRaid(sid);
+    }
+
+    // Distance-based spawn/despawn for Elf settlement NPCs (0.6s interval)
+    this.elfSpawnAccum += dt;
+    if (this.elfSpawnAccum >= 0.6) {
+      this.elfSpawnAccum = 0;
+      const SPAWN_SQ = (22 * TILE_SIZE) * (22 * TILE_SIZE);
+      const DESPAWN_SQ = (34 * TILE_SIZE) * (34 * TILE_SIZE);
+      for (let si = 0; si < elfCiv.settlements.length; si++) {
+        const s = elfCiv.settlements[si];
+        const sx = (s.mapTx + 0.5) * TILE_SIZE;
+        const sy = (s.mapTy + 0.5) * TILE_SIZE;
+        const dx = sx - this.player.x;
+        const dy = sy - this.player.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < SPAWN_SQ) {
+          if (!s.discovered) {
+            s.discovered = true;
+            this.hudSlowCacheDirty = true;
+            addEcosystemEvent(this.ecosystem, {
+              day: this.day,
+              kind: 'elf_diplomacy',
+              title: `Menemukan ${s.name}`,
+              detail: `Menemukan permukiman ${s.faction === 'dark_elf' ? 'Dark Elf' : 'High Elf'} dipimpin ${s.leaderName}.`,
+              source: 'Penjelajahan',
+              tx: s.mapTx,
+              ty: s.mapTy,
+            });
+            this.showToast(`Menemukan ${s.name} (${s.faction === 'dark_elf' ? 'Dark Elf' : 'High Elf'})!`);
+          }
+          let exist = 0;
+          for (let ei = 0; ei < this.activeElves.length; ei++) {
+            const e = this.activeElves[ei];
+            if (!e.isRaider && !e.isAlliedAid && e.settlementId === s.id) exist++;
+          }
+          const want = s.faction === 'dark_elf' ? 7 : 6;
+          if (exist < want) {
+            const layout = getCachedElfLayout(s);
+            const roles: ActiveElfNpc['role'][] = s.faction === 'dark_elf'
+              ? ['leader', 'guard', 'merchant', 'slaver', 'warrior', 'scout', 'citizen']
+              : ['leader', 'guard', 'merchant', 'warrior', 'scout', 'citizen'];
+            for (let k = exist; k < want; k++) {
+              const role = roles[k % roles.length];
+              const st = role === 'leader' ? layout.stations.palace
+                : role === 'guard' ? layout.stations.gate
+                  : role === 'merchant' ? (layout.stations.blackMarket ?? layout.stations.market)
+                    : role === 'slaver' ? (layout.stations.prison ?? layout.stations.plaza)
+                      : role === 'warrior' ? layout.stations.barracks
+                        : layout.stations.guardPost;
+              const maxHp = role === 'leader' ? 120 : role === 'warrior' || role === 'guard' ? 78 : 54;
+              this.activeElves.push({
+                id: this.nextElfId++,
+                settlementId: s.id,
+                faction: s.faction,
+                role,
+                x: sx + st.dx + (Math.random() - 0.5) * 18,
+                y: sy + st.dy + (Math.random() - 0.5) * 14,
+                vx: 0,
+                vy: 0,
+                hp: maxHp,
+                maxHp,
+                hurtTimer: 0,
+                attackCooldown: 0.6,
+                phase: Math.random() * 6,
+                facingLeft: false,
+                isRaider: false,
+                fleeing: false,
+                isAlliedAid: false,
+                targetVillagerId: null,
+                diplomacy: s.diplomacy,
+              });
+            }
+          }
+        } else if (dSq > DESPAWN_SQ) {
+          for (let ei = this.activeElves.length - 1; ei >= 0; ei--) {
+            const e = this.activeElves[ei];
+            if (!e.isRaider && !e.isAlliedAid && e.settlementId === s.id) {
+              this.activeElves.splice(ei, 1);
+            }
+          }
+        }
+      }
+    }
+
+    if (this.activeElves.length === 0) return;
+
+    const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    const guards = this.village.villagers.filter((v) => v.profession === 'guard' && !this.abductedVillagerIds.has(v.id));
+
+    for (let i = this.activeElves.length - 1; i >= 0; i--) {
+      const e = this.activeElves[i];
+      if (e.hurtTimer > 0) e.hurtTimer = Math.max(0, e.hurtTimer - dt);
+      if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      e.vx *= 0.85;
+      e.vy *= 0.85;
+
+      const s = elfCiv.settlements.find((x) => x.id === e.settlementId);
+      const homeX = s ? (s.mapTx + 0.5) * TILE_SIZE : vilX;
+      const homeY = s ? (s.mapTy + 0.5) * TILE_SIZE : vilY;
+      const pdx = this.player.x - e.x;
+      const pdy = this.player.y - e.y;
+      const pDistSq = pdx * pdx + pdy * pdy;
+
+      let goalX = homeX;
+      let goalY = homeY;
+      let spd = 48;
+
+      if (e.fleeing) {
+        goalX = homeX;
+        goalY = homeY;
+        spd = 86;
+        if (Math.hypot(homeX - e.x, homeY - e.y) < 150) {
+          const sid = e.settlementId;
+          const wasRaider = e.isRaider;
+          this.activeElves.splice(i, 1);
+          if (wasRaider && elfCiv.activeRaidSettlementId === sid) {
+            const left = this.activeElves.some((o) => o.isRaider && o.settlementId === sid && !o.fleeing);
+            if (!left) elfCiv.activeRaidSettlementId = null;
+          }
+          continue;
+        }
+      } else if (e.isAlliedAid) {
+        // High Elf allies patrol Elaria Village & attack hostile raiders/monsters
+        goalX = vilX + Math.cos(this.worldAnimTime * 0.4 + e.id) * 90;
+        goalY = vilY + Math.sin(this.worldAnimTime * 0.4 + e.id) * 72;
+        spd = 66;
+        let hitTarget = false;
+        for (let oi = this.activeElves.length - 1; oi >= 0; oi--) {
+          const o = this.activeElves[oi];
+          if (!o.isRaider || o.hp <= 0) continue;
+          const dSq = (o.x - e.x) * (o.x - e.x) + (o.y - e.y) * (o.y - e.y);
+          if (dSq < 280 * 280) {
+            goalX = o.x;
+            goalY = o.y;
+            hitTarget = true;
+            if (dSq < 36 * 36 && e.attackCooldown <= 0) {
+              e.attackCooldown = 1.0;
+              o.hp -= 18;
+              o.hurtTimer = 0.2;
+              this.spawnFloatingText(o.x, o.y - 28, 'High Elf -18', '#a8fff0');
+              if (o.hp <= 0) this.activeElves.splice(oi, 1);
+              else if (o.hp < o.maxHp * 0.35) o.fleeing = true;
+            }
+            break;
+          }
+        }
+        if (!hitTarget) {
+          for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
+            const m = this.monsters[mi];
+            if (m.hp <= 0) continue;
+            const dSq = (m.x - e.x) * (m.x - e.x) + (m.y - e.y) * (m.y - e.y);
+            if (dSq < 220 * 220) {
+              goalX = m.x;
+              goalY = m.y;
+              if (dSq < 38 * 38 && e.attackCooldown <= 0) {
+                e.attackCooldown = 1.0;
+                m.hp -= 16;
+                m.hurtTimer = 0.18;
+                this.spawnFloatingText(m.x, m.y - 26, 'High Elf -16', '#a8fff0');
+                if (m.hp <= 0) this.monsters.splice(mi, 1);
+              }
+              break;
+            }
+          }
+        }
+      } else if (e.isRaider) {
+        // Dark Elf night stealth raid: flee if village defense is overwhelming, otherwise target lone adult
+        const victim = this.village.villagers.find(
+          (v) => v.id === e.targetVillagerId && !this.abductedVillagerIds.has(v.id)
+        );
+        if (!victim || !isNight) {
+          e.fleeing = true;
+          goalX = homeX;
+          goalY = homeY;
+        } else {
+          goalX = victim.x;
+          goalY = victim.y;
+          spd = e.role === 'assassin' ? 74 : 62;
+          // Village guards intercept Dark Elf raiders!
+          let nearbyGuards = 0;
+          for (let gi = 0; gi < guards.length; gi++) {
+            const g = guards[gi];
+            const gSq = (g.x - e.x) * (g.x - e.x) + (g.y - e.y) * (g.y - e.y);
+            if (gSq < 120 * 120) nearbyGuards++;
+            if (gSq < 64 * 64 && e.attackCooldown <= 0) {
+              e.attackCooldown = 1.25;
+              e.hp -= 15 + this.village.level * 2;
+              e.hurtTimer = 0.2;
+              this.spawnFloatingText(e.x, e.y - 28, 'Guard -15', '#ffd97d');
+            }
+          }
+          if (e.hp <= 0) {
+            const sid = e.settlementId;
+            this.activeElves.splice(i, 1);
+            if (elfCiv.activeRaidSettlementId === sid && !this.activeElves.some((o) => o.isRaider && o.settlementId === sid && !o.fleeing)) {
+              elfCiv.activeRaidSettlementId = null;
+              this.showToast('Penjaga desa menggagalkan penculikan Dark Elf!');
+            }
+            continue;
+          }
+          if (nearbyGuards >= 2 || e.hp < e.maxHp * 0.35) {
+            e.fleeing = true;
+          } else if (e.role === 'slaver' && Math.hypot(victim.x - e.x, victim.y - e.y) < 34) {
+            // Slaver attempts capture — only succeeds if defense isn't overwhelming
+            const cap = captureAdultVillager(elfCiv, e.settlementId, victim, this.village.villagers, this.day);
+            if (cap) {
+              this.abductedVillagerIds.add(victim.id);
+              addEcosystemEvent(this.ecosystem, {
+                day: this.day,
+                kind: 'dark_elf_abduction',
+                title: `${victim.name} Diculik Dark Elf!`,
+                detail: `${victim.name} dibawa ke penjara ${s?.name ?? 'Dark Elf'}. Selamatkan melalui infiltrasi, negosiasi, atau pertempuran!`,
+                source: 'Tangisan Keluarga',
+                tx: s?.mapTx,
+                ty: s?.mapTy,
+              });
+              this.showBanner('raid', `${victim.name} Diculik Dark Elf!`, `Keluarganya berduka & meminta bantuanmu! Cek tab World -> Elves.`);
+              this.hudSlowCacheDirty = true;
+            }
+            // All raiders in this squad retreat after capture attempt
+            for (const o of this.activeElves) {
+              if (o.isRaider && o.settlementId === e.settlementId) o.fleeing = true;
+            }
+            elfCiv.activeRaidSettlementId = null;
+          }
+        }
+      } else if (s) {
+        if ((e.diplomacy === 'hostile' || e.diplomacy === 'at_war') && pDistSq < 185 * 185) {
+          goalX = this.player.x;
+          goalY = this.player.y;
+          spd = 60;
+        } else {
+          const layout = getCachedElfLayout(s);
+          const st = e.role === 'leader' ? layout.stations.palace
+            : e.role === 'guard' ? layout.stations.gate
+              : e.role === 'merchant' ? (layout.stations.blackMarket ?? layout.stations.market)
+                : e.role === 'slaver' ? (layout.stations.prison ?? layout.stations.plaza)
+                  : e.role === 'warrior' ? layout.stations.barracks
+                    : layout.stations.guardPost;
+          goalX = homeX + st.dx + Math.sin(this.worldAnimTime * 0.4 + e.id * 1.5) * 16;
+          goalY = homeY + st.dy + Math.cos(this.worldAnimTime * 0.35 + e.id * 1.9) * 12;
+          spd = 28;
+        }
+      }
+
+      const dx = goalX - e.x;
+      const dy = goalY - e.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq > 36) {
+        const d = Math.sqrt(dSq);
+        e.x += (dx / d) * spd * dt + e.vx * dt;
+        e.y += (dy / d) * spd * dt + e.vy * dt;
+        e.facingLeft = dx < 0;
+        e.phase += dt;
+      }
+
+      if (!e.fleeing && !e.isAlliedAid && (e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war') && pDistSq < 26 * 26 && e.attackCooldown <= 0 && this.player.invulnTimer <= 0) {
+        e.attackCooldown = 1.15;
+        const dmg = Math.max(3, (e.role === 'leader' ? 14 : 9) - Math.floor(this.getDefense() * 0.5));
+        this.player.hp = Math.max(0, this.player.hp - dmg);
+        this.player.invulnTimer = 0.55;
+        sound.playHit();
+        this.spawnFloatingText(this.player.x, this.player.y - 32, `-${dmg}`, '#e3a8ff');
+        if (this.player.hp <= 0) this.handleFaint();
+      }
     }
   }
 
@@ -8960,6 +10119,631 @@ export class ElariaEngine {
       this.showToast('Guards scouted the camp and revealed its position, but need you to lead the assault!');
       if (tribe) this.pinWorldLocation(tribe.mapTx, tribe.mapTy, `Captive: ${cap.villagerName}`, '#ff6b6b');
     }
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public runElfDiplomacyAction(
+    settlementId: string,
+    action: 'trade' | 'aid' | 'alliance' | 'peace' | 'war'
+  ): void {
+    const elfCiv = this.ecosystem.elfCiv;
+    if (!elfCiv) return;
+    const costMap = { trade: 25, aid: 40, alliance: 60, peace: 50, war: 0 };
+    if (this.player.coins < costMap[action]) {
+      this.showToast(`Butuh ${costMap[action]}g untuk tindakan diplomasi Elf.`);
+      return;
+    }
+    const res = adjustElfDiplomacy(elfCiv, settlementId, action);
+    if (!res.ok) {
+      this.showToast(res.message);
+      return;
+    }
+    this.player.coins -= res.goldCost;
+    this.civilization.reputations.highElf = Math.max(-100, Math.min(100, (this.civilization.reputations.highElf ?? 25) + res.highElfRep));
+    this.civilization.reputations.darkElf = Math.max(-100, Math.min(100, (this.civilization.reputations.darkElf ?? -40) + res.darkElfRep));
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'elf_diplomacy',
+      title: action === 'war' ? 'Perang Elf Dimulai!' : 'Diplomasi Elf',
+      detail: res.message,
+      source: 'Kedutaan',
+    });
+    sound.playPickup(true);
+    this.showToast(res.message);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public discoverElfCaptiveClue(captiveId: string): void {
+    const elfCiv = this.ecosystem.elfCiv;
+    if (!elfCiv) return;
+    const cap = elfCiv.captives.find((c) => c.id === captiveId && (c.status === 'imprisoned' || c.status === 'for_sale'));
+    if (!cap) return;
+    if (this.player.coins < 15) {
+      this.showToast('Butuh 15g untuk menyewa pengintai lokasi penjara Dark Elf.');
+      return;
+    }
+    this.player.coins -= 15;
+    cap.clueFound = true;
+    const s = elfCiv.settlements.find((x) => x.id === cap.elfSettlementId);
+    if (s) {
+      s.discovered = true;
+      this.pinWorldLocation(s.mapTx, s.mapTy, `Tahanan: ${cap.villagerName}`, '#c75eff');
+    }
+    this.showToast(`Lokasi ${cap.villagerName} terdeteksi di ${s?.name ?? 'wilayah Dark Elf'}!`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public rescueElfPrisoner(
+    captiveId: string,
+    method: 'infiltrate' | 'negotiate' | 'assault',
+    destination: 'return_village' | 'join_party'
+  ): void {
+    const elfCiv = this.ecosystem.elfCiv;
+    if (!elfCiv) return;
+    const highElfAllied = elfCiv.relations.highElf_village === 'allied';
+    const res = resolveElfCaptiveRescue(elfCiv, captiveId, method, destination, this.day, {
+      playerCoins: this.player.coins,
+      playerStamina: this.player.stamina,
+      highElfAllied,
+    });
+    this.player.coins = Math.max(0, this.player.coins - res.goldCost);
+    this.player.stamina = Math.max(0, this.player.stamina - res.staminaCost);
+    this.player.hp = Math.max(10, this.player.hp - res.hpCost);
+    this.civilization.reputations.highElf = Math.max(-100, Math.min(100, (this.civilization.reputations.highElf ?? 25) + res.highElfRepDelta));
+    this.civilization.reputations.darkElf = Math.max(-100, Math.min(100, (this.civilization.reputations.darkElf ?? -40) + res.darkElfRepDelta));
+    if (!res.ok) {
+      this.showToast(res.message);
+      this.hudSlowCacheDirty = true;
+      this.emitHud();
+      return;
+    }
+    if (res.freedVillagerId) this.abductedVillagerIds.delete(res.freedVillagerId);
+    if (res.freedVillagerName) clearFamilyGriefForVillager(this.village.villagers, res.freedVillagerName);
+    this.village.reputation = Math.min(100, this.village.reputation + res.villageRepDelta);
+    const lwElf = this.ensureLivingWorld();
+    adjustMoralAlignment(lwElf, 12, `Menyelamatkan ${res.freedVillagerName ?? 'tahanan'}`);
+    adjustFactionRelation(lwElf, 'high_elf', res.highElfRepDelta);
+    adjustFactionRelation(lwElf, 'dark_elf', res.darkElfRepDelta);
+    adjustFactionRelation(lwElf, 'village', 8);
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'elf_rescue',
+      title: `Penyelamatan ${res.freedVillagerName ?? 'Tahanan'}`,
+      detail: res.message,
+      source: 'Misi Penyelamatan',
+    });
+    sound.playAchievement();
+    this.showBanner('achievement', `${res.freedVillagerName ?? 'Tahanan'} Bebas!`, res.message);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public requestHighElfAid(): void {
+    const elfCiv = this.ecosystem.elfCiv;
+    if (!elfCiv) return;
+    if (elfCiv.relations.highElf_village === 'hostile' || elfCiv.relations.highElf_village === 'at_war') {
+      this.showToast('High Elf tidak akan membantu selama hubungan masih bermusuhan.');
+      return;
+    }
+    this.spawnHighElfAidPatrol();
+    this.showToast('Penjaga High Elf datang membantu mengamankan Desa Elaria!');
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  public ensureBlackMarket() {
+    if (!this.ecosystem.blackMarket) {
+      this.ecosystem.blackMarket = createInitialBlackMarketState(
+        this.world.width,
+        this.world.height,
+        this.world.seed,
+        this.ecosystem.goblinTribes,
+        this.world.landmarks
+      );
+    }
+    syncCaptivesFromWorld(this.ecosystem.blackMarket, this.ecosystem, this.village.villagers);
+    return this.ecosystem.blackMarket;
+  }
+
+  public getBlackMarketPrice(siteId: string, basePrice: number, demandMult: number, side: 'buy' | 'sell', isRareOrIllegal = true) {
+    const bm = this.ensureBlackMarket();
+    const site = bm.sites.find((s) => s.id === siteId) ?? bm.sites[0];
+    return computeDynamicMarketPrice(basePrice, demandMult, side, {
+      site,
+      bm,
+      eco: this.ecosystem,
+      civ: this.civilization,
+      village: this.village,
+      isRareOrIllegal,
+    });
+  }
+
+  public buyBlackMarketItem(siteId: string, stockId: string): void {
+    const bm = this.ensureBlackMarket();
+    const site = bm.sites.find((s) => s.id === siteId);
+    if (!site || !site.discovered) {
+      this.showToast('Pasar gelap ini belum ditemukan.');
+      return;
+    }
+    if (site.raidedCooldownDays > 0) {
+      this.showToast(`${site.name} sedang ditutup akibat penggerebekan penjaga!`);
+      return;
+    }
+    if (site.merchant.hostile || bm.network.hostileToPlayer) {
+      this.showToast('Pedagang pasar gelap menolak berdagang — jaringan kriminal memusuhimu!');
+      return;
+    }
+    if (site.merchant.fearfulOfGuards) {
+      this.showToast('Pedagang ketakutan! Ada penjaga berpatroli di sekitar pasar gelap.');
+      return;
+    }
+    const entry = site.stock.find((st) => st.id === stockId);
+    if (!entry || entry.quantity <= 0) {
+      this.showToast('Stok barang sudah habis.');
+      return;
+    }
+    const price = computeDynamicMarketPrice(entry.basePrice, entry.demandMultiplier, 'buy', {
+      site,
+      bm,
+      eco: this.ecosystem,
+      civ: this.civilization,
+      village: this.village,
+      isRareOrIllegal: entry.isIllegal || entry.isStolen,
+    }).unitPrice;
+    if (this.player.coins < price) {
+      this.showToast(`Butuh ${price}g untuk membeli ${ITEMS[entry.itemId].name}.`);
+      return;
+    }
+    const added = this.addItem(entry.itemId, 1, false);
+    if (added <= 0) {
+      this.showToast('Tas penuh!');
+      return;
+    }
+    this.player.coins -= price;
+    site.merchant.gold += price;
+    site.merchant.met = true;
+    site.merchant.trust = Math.min(100, site.merchant.trust + 4);
+    entry.quantity -= 1;
+    entry.demandMultiplier = Math.min(1.65, Math.round((entry.demandMultiplier + 0.08) * 100) / 100);
+    if (entry.itemId === 'secret_intel_scroll' || entry.itemId === 'dungeon_map') {
+      bm.network.intelCount += 1;
+      const hiddenSite = bm.sites.find((s) => !s.discovered);
+      if (hiddenSite) {
+        hiddenSite.discovered = true;
+        hiddenSite.unlocked = true;
+        this.pinWorldLocation(hiddenSite.mapTx, hiddenSite.mapTy, hiddenSite.name, '#c77dff');
+        this.showToast(`Intel mengungkap lokasi ${hiddenSite.name}!`);
+      }
+      const hiddenCap = bm.captives.find((c) => c.status === 'held' && !c.clueFound);
+      if (hiddenCap) {
+        hiddenCap.clueFound = true;
+        this.pinWorldLocation(hiddenCap.mapTx, hiddenCap.mapTy, `Tawanan: ${hiddenCap.name}`, '#ff6b6b');
+      }
+    }
+    adjustCriminalNetwork(bm, 3, 2);
+    if (entry.isStolen || entry.isIllegal || ILLEGAL_ITEM_SET.has(entry.itemId)) {
+      site.heat = Math.min(100, site.heat + (entry.isStolen ? 10 : 5));
+      const wit = createWitnessRecord(bm, {
+        crimeType: entry.isStolen ? 'stolen_trade' : 'smuggling',
+        description: `Terlihat membeli ${ITEMS[entry.itemId].name} di ${site.name}.`,
+        severity: entry.isStolen ? 2 : 1,
+        bountyAmount: entry.isStolen ? 65 : 35,
+        day: this.day,
+        witnessChance: entry.isStolen ? 0.55 : 0.28,
+      });
+      if (wit) {
+        this.showToast(`Waspada! ${wit.witnessName} melihat transaksimu! (Suap penjaga atau tunggu laporan)`);
+      } else {
+        this.showToast(`Membeli ${ITEMS[entry.itemId].name} seharga ${price}g tanpa saksi.`);
+      }
+    } else {
+      this.showToast(`Membeli ${ITEMS[entry.itemId].name} seharga ${price}g.`);
+    }
+    sound.playCoin();
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public sellBlackMarketItem(siteId: string, slotIndex: number): void {
+    const bm = this.ensureBlackMarket();
+    const site = bm.sites.find((s) => s.id === siteId);
+    if (!site || !site.discovered) return;
+    if (site.raidedCooldownDays > 0 || site.merchant.hostile || bm.network.hostileToPlayer) {
+      this.showToast('Pasar gelap sedang tidak menerima penjualan.');
+      return;
+    }
+    if (site.merchant.fearfulOfGuards) {
+      this.showToast('Pedagang ketakutan karena penjaga dekat!');
+      return;
+    }
+    const slot = this.inventory[slotIndex];
+    if (!slot || slot.count <= 0) return;
+    const isIllegal = ILLEGAL_ITEM_SET.has(slot.item) || STOLEN_ITEM_SET.has(slot.item);
+    const price = computeDynamicMarketPrice(getItemSellBasePrice(slot.item), 1.05, 'sell', {
+      site,
+      bm,
+      eco: this.ecosystem,
+      civ: this.civilization,
+      village: this.village,
+      isRareOrIllegal: isIllegal || ITEMS[slot.item].rarity === 'rare' || ITEMS[slot.item].rarity === 'epic',
+    }).unitPrice;
+    if (site.merchant.gold < price) {
+      this.showToast(`${site.merchant.name} kehabisan koin (${site.merchant.gold}g).`);
+      return;
+    }
+    const itemName = ITEMS[slot.item].name;
+    this.removeItemAt(slotIndex, 1);
+    site.merchant.gold -= price;
+    this.player.coins += price;
+    adjustCriminalNetwork(bm, 2, 1);
+    if (isIllegal) {
+      site.heat = Math.min(100, site.heat + 6);
+      createWitnessRecord(bm, {
+        crimeType: 'stolen_trade',
+        description: `Terlihat menjual ${itemName} di pasar gelap.`,
+        severity: 1,
+        bountyAmount: 40,
+        day: this.day,
+        witnessChance: 0.32,
+      });
+    }
+    sound.playCoin();
+    this.showToast(`Menjual ${itemName} di pasar gelap (+${price}g).`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public discoverBlackMarketIntel(): void {
+    const bm = this.ensureBlackMarket();
+    if (this.player.coins < 50) {
+      this.showToast('Butuh 50g untuk membeli informasi pasar gelap dari kontak.');
+      return;
+    }
+    this.player.coins -= 50;
+    bm.network.intelCount += 1;
+    const hiddenSite = bm.sites.find((s) => !s.discovered);
+    if (hiddenSite) {
+      hiddenSite.discovered = true;
+      hiddenSite.unlocked = true;
+      this.pinWorldLocation(hiddenSite.mapTx, hiddenSite.mapTy, hiddenSite.name, '#c77dff');
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'black_market_rumor',
+        title: `Lokasi Terungkap: ${hiddenSite.name}`,
+        detail: `Koordinat (${hiddenSite.mapTx}, ${hiddenSite.mapTy}) ditandai di peta dunia.`,
+        source: 'Kontak Rahasia',
+        tx: hiddenSite.mapTx,
+        ty: hiddenSite.mapTy,
+      });
+      this.showToast(`Berhasil! Lokasi ${hiddenSite.name} ditandai di peta.`);
+    } else {
+      const hiddenCap = bm.captives.find((c) => c.status === 'held' && !c.clueFound);
+      if (hiddenCap) {
+        hiddenCap.clueFound = true;
+        this.pinWorldLocation(hiddenCap.mapTx, hiddenCap.mapTy, `Tawanan: ${hiddenCap.name}`, '#ff6b6b');
+        this.showToast(`Lokasi tawanan ${hiddenCap.name} berhasil dilacak!`);
+      } else {
+        this.showToast('Semua lokasi pasar gelap & tawanan sudah diketahui. Jaringan +4 pengaruh.');
+        adjustCriminalNetwork(bm, 2, 4);
+      }
+    }
+    sound.playClick();
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public interactMarketCaptive(
+    captiveId: string,
+    action: 'free' | 'ransom' | 'negotiate' | 'escape' | 'escort' | 'trade_black_market'
+  ): void {
+    const bm = this.ensureBlackMarket();
+    const cap = bm.captives.find((c) => c.id === captiveId);
+    if (!cap || (cap.status !== 'held' && cap.status !== 'escorting')) return;
+
+    const markLinkedResolved = (dest: 'village' | 'freed') => {
+      if (cap.linkedVillagerId) this.abductedVillagerIds.delete(cap.linkedVillagerId);
+      if (dest === 'village') clearFamilyGriefForVillager(this.village.villagers, cap.name);
+      if (cap.linkedEcoCaptiveId) {
+        const gc = this.ecosystem.captives.find((x) => x.id === cap.linkedEcoCaptiveId);
+        if (gc) gc.rescued = true;
+      }
+      if (cap.linkedElfCaptiveId && this.ecosystem.elfCiv) {
+        const ec = this.ecosystem.elfCiv.captives.find((x) => x.id === cap.linkedElfCaptiveId);
+        if (ec) ec.status = 'rescued_village';
+      }
+    };
+
+    if (action === 'free') {
+      if (this.player.stamina < 18) {
+        this.showToast('Butuh minimal 18 stamina untuk membebaskan tawanan.');
+        return;
+      }
+      this.player.stamina -= 18;
+      this.player.hp = Math.max(10, this.player.hp - 10);
+      cap.status = 'escorting';
+      cap.clueFound = true;
+      markLinkedResolved('freed');
+      this.village.reputation = Math.min(100, this.village.reputation + 10);
+      if (cap.linkedTribeId) {
+        const t = this.ecosystem.goblinTribes.find((x) => x.id === cap.linkedTribeId);
+        if (t) adjustGoblinTribeRelation(t, -12);
+      }
+      bm.network.factionRelations.high_elf = Math.min(100, bm.network.factionRelations.high_elf + (cap.originFaction === 'high_elf' ? 14 : 4));
+      this.showToast(`${cap.name} berhasil dibebaskan! Antar kembali ke keluarganya untuk bonus reputasi.`);
+    } else if (action === 'ransom') {
+      if (this.player.coins < cap.ransomGold) {
+        this.showToast(`Butuh ${cap.ransomGold}g untuk membayar tebusan ${cap.name}.`);
+        return;
+      }
+      this.player.coins -= cap.ransomGold;
+      cap.status = 'escorting';
+      markLinkedResolved('freed');
+      this.village.reputation = Math.min(100, this.village.reputation + 8);
+      if (cap.linkedTribeId) {
+        const t = this.ecosystem.goblinTribes.find((x) => x.id === cap.linkedTribeId);
+        if (t) adjustGoblinTribeRelation(t, 12);
+      }
+      sound.playCoin();
+      this.showToast(`Tebusan ${cap.ransomGold}g dibayar! ${cap.name} siap diantar ke keluarga.`);
+    } else if (action === 'negotiate') {
+      const discount = Math.min(0.45, Math.max(0, bm.network.influence * 0.005 + this.village.reputation * 0.003));
+      const cost = Math.max(25, Math.round(cap.ransomGold * (0.65 - discount * 0.5)));
+      if (this.player.coins < cost) {
+        this.showToast(`Negosiasi butuh biaya damai ${cost}g.`);
+        return;
+      }
+      this.player.coins -= cost;
+      cap.status = 'escorting';
+      markLinkedResolved('freed');
+      this.village.reputation = Math.min(100, this.village.reputation + 9);
+      adjustCriminalNetwork(bm, 4, 3);
+      this.showToast(`Negosiasi berhasil (${cost}g)! ${cap.name} diserahkan dengan aman.`);
+    } else if (action === 'escape') {
+      if (this.player.stamina < 24) {
+        this.showToast('Butuh 24 stamina untuk membantu pelarian diam-diam.');
+        return;
+      }
+      this.player.stamina -= 24;
+      cap.status = 'escorting';
+      markLinkedResolved('freed');
+      const wit = createWitnessRecord(bm, {
+        crimeType: 'prison_break',
+        description: `Terlihat membantu ${cap.name} kabur dari tahanan.`,
+        severity: 1,
+        bountyAmount: 45,
+        day: this.day,
+        witnessChance: 0.42,
+      });
+      this.showToast(
+        wit
+          ? `${cap.name} lolos, tapi ${wit.witnessName} melihatmu!`
+          : `${cap.name} berhasil melarikan diri tanpa terdeteksi!`
+      );
+    } else if (action === 'escort') {
+      cap.status = 'returned_family';
+      markLinkedResolved('village');
+      this.village.reputation = Math.min(100, this.village.reputation + 16);
+      this.player.coins += 65;
+      if (cap.originFaction === 'high_elf') {
+        this.civilization.reputations.highElf = Math.min(100, (this.civilization.reputations.highElf ?? 25) + 15);
+      }
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'captive_event',
+        title: `${cap.name} Kembali ke Keluarga`,
+        detail: `Penduduk berterima kasih atas pengawalanmu (+16 Reputasi Desa, +65g).`,
+        source: 'Penyelamatan',
+      });
+      sound.playAchievement();
+      this.showBanner('achievement', `${cap.name} Pulang!`, 'Keluarganya sangat berterima kasih (+16 Rep Desa, +65g).');
+    } else if (action === 'trade_black_market') {
+      if (bm.network.hostileToPlayer) {
+        this.showToast('Jaringan kriminal menolak bertransaksi karena memusuhimu.');
+        return;
+      }
+      cap.status = 'sold_black_market';
+      if (cap.linkedVillagerId) this.abductedVillagerIds.add(cap.linkedVillagerId);
+      const payout = Math.round(cap.blackMarketValue * (1 + bm.network.influence * 0.004));
+      this.player.coins += payout;
+      adjustCriminalNetwork(bm, 12, 10);
+      bm.network.factionRelations.village = Math.max(-100, bm.network.factionRelations.village - 20);
+      bm.network.factionRelations.dark_elf = Math.min(100, bm.network.factionRelations.dark_elf + 10);
+      const lwBm = this.ensureLivingWorld();
+      adjustMoralAlignment(lwBm, -22, `Menjual tawanan ${cap.name}`);
+      adjustFactionRelation(lwBm, 'village', -18);
+      adjustFactionRelation(lwBm, 'empire', -12);
+      adjustFactionRelation(lwBm, 'dark_elf', 10);
+      const wit = createWitnessRecord(bm, {
+        crimeType: 'captive_trade',
+        description: `Terlibat perdagangan tahanan dewasa (${cap.name}) di pasar gelap.`,
+        severity: 3,
+        bountyAmount: 140,
+        day: this.day,
+        witnessChance: 0.72,
+      });
+      addEcosystemEvent(this.ecosystem, {
+        day: this.day,
+        kind: 'captive_event',
+        title: `Transaksi Pasar Gelap: ${cap.name}`,
+        detail: wit
+          ? `Menerima ${payout}g. Waspada: ${wit.witnessName} menyaksikan transaksi!`
+          : `Menerima ${payout}g tanpa saksi langsung.`,
+        source: 'Pasar Gelap',
+      });
+      sound.playCoin();
+      this.showToast(
+        wit
+          ? `Transaksi +${payout}g. Saksi ${wit.witnessName} berlari melapor!`
+          : `Transaksi pasar gelap +${payout}g (Reputasi kriminal +12).`
+      );
+    }
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public bribeGuard(witnessId?: string): void {
+    const bm = this.ensureBlackMarket();
+    if (witnessId) {
+      const w = bm.witnesses.find((x) => x.id === witnessId && !x.reported && !x.silenced);
+      if (!w) return;
+      const cost = 45 + w.severity * 25;
+      if (this.player.coins < cost) {
+        this.showToast(`Butuh ${cost}g untuk membungkam ${w.witnessName}.`);
+        return;
+      }
+      this.player.coins -= cost;
+      w.silenced = true;
+      adjustCriminalNetwork(bm, 3, 2);
+      this.showToast(`${w.witnessName} berhasil dibungkam (${cost}g).`);
+    } else {
+      const cost = Math.max(60, Math.round(bm.bountyGold * 0.85));
+      if (bm.bountyGold <= 0 && bm.crimeHeat <= 0) {
+        this.showToast('Tidak ada status buronan atau catatan kriminal aktif.');
+        return;
+      }
+      if (this.player.coins < cost) {
+        this.showToast(`Butuh ${cost}g untuk menyuap penjaga kota.`);
+        return;
+      }
+      this.player.coins -= cost;
+      bm.bountyGold = 0;
+      bm.crimeHeat = Math.max(0, bm.crimeHeat - 40);
+      this.crimeAlertTimer = 0;
+      bm.witnesses.forEach((w) => {
+        if (!w.reported) w.silenced = true;
+      });
+      this.showToast(`Penjaga disuap (${cost}g)! Buronan & siaga kejahatan dibersihkan.`);
+    }
+    sound.playCoin();
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public handlePlayerArrest(): void {
+    const bm = this.ensureBlackMarket();
+    if (bm.bountyGold <= 0 && bm.crimeHeat < 25) {
+      this.showToast('Tidak ada surat penangkapan aktif terhadapmu.');
+      return;
+    }
+    const fine = Math.min(this.player.coins, Math.max(50, bm.bountyGold));
+    this.player.coins = Math.max(0, this.player.coins - fine);
+    bm.bountyGold = 0;
+    bm.crimeHeat = 0;
+    bm.arrestsCount += 1;
+    this.crimeAlertTimer = 0;
+    this.village.reputation = Math.min(100, this.village.reputation + 8);
+    bm.witnesses.forEach((w) => {
+      w.reported = true;
+    });
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'guard_arrest',
+      title: 'Penangkapan & Denda Kota',
+      detail: `Penjaga menyita denda ${fine}g dan membersihkan surat penangkapan.`,
+      source: 'Penjaga Kota',
+    });
+    this.showBanner('raid', 'Ditangkap Penjaga!', `Membayar denda ${fine}g. Catatan kriminal dibersihkan.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public attackBlackMarketMerchant(siteId: string): void {
+    const bm = this.ensureBlackMarket();
+    const site = bm.sites.find((s) => s.id === siteId);
+    if (!site) return;
+    site.merchant.hostile = true;
+    site.merchant.trust = Math.max(-100, site.merchant.trust - 60);
+    site.heat = Math.min(100, site.heat + 25);
+    adjustCriminalNetwork(bm, -45, -10);
+    this.village.reputation = Math.min(100, this.village.reputation + 10);
+    this.player.coins += 85;
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'black_market_raid',
+      title: `Serangan ke ${site.name}`,
+      detail: `Jaringan kriminal kini memusuhimu! (+85g rampasan, +10 Rep Desa).`,
+      source: 'Tindakan Pemain',
+    });
+    sound.playHit();
+    this.showToast(`Menyerang ${site.merchant.name}! Jaringan kriminal menjadi musuh.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public claimSmugglerRoute(routeId: string): void {
+    const bm = this.ensureBlackMarket();
+    const route = bm.network.smugglerRoutes.find((r) => r.id === routeId);
+    if (!route || route.controlled) return;
+    if (this.player.coins < route.unlockCost) {
+      this.showToast(`Butuh ${route.unlockCost}g untuk menguasai ${route.name}.`);
+      return;
+    }
+    this.player.coins -= route.unlockCost;
+    route.controlled = true;
+    adjustCriminalNetwork(bm, 10, 14);
+    this.pinWorldLocation(route.mapTx, route.mapTy, route.name, '#f5b041');
+    sound.playAchievement();
+    this.showToast(`Menguasai ${route.name}! (+${route.dailyIncome}g/hari).`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public upgradeCriminalHideout(): void {
+    const bm = this.ensureBlackMarket();
+    if (bm.network.hideoutLevel >= 3) {
+      this.showToast('Markas persembunyian sudah level maksimal (Lv 3).');
+      return;
+    }
+    const cost = [180, 320, 520][bm.network.hideoutLevel];
+    if (this.player.coins < cost) {
+      this.showToast(`Butuh ${cost}g untuk mengembangkan markas ke Lv ${bm.network.hideoutLevel + 1}.`);
+      return;
+    }
+    this.player.coins -= cost;
+    bm.network.hideoutLevel += 1;
+    adjustCriminalNetwork(bm, 8, 12);
+    this.pinWorldLocation(bm.network.hideoutTx, bm.network.hideoutTy, `Markas Lv.${bm.network.hideoutLevel}`, '#ffd97d');
+    sound.playAchievement();
+    this.showToast(`Markas ditingkatkan ke Lv ${bm.network.hideoutLevel}! Bonus penghindaran saksi & diskon aktif.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public completeCriminalJob(jobId: string): void {
+    const bm = this.ensureBlackMarket();
+    const job = bm.network.jobs.find((j) => j.id === jobId && !j.completed);
+    if (!job) return;
+    if (job.costItem && job.costCount && this.countItem(job.costItem) < job.costCount) {
+      this.showToast(`Butuh ${job.costCount}x ${ITEMS[job.costItem].name} untuk menyelesaikan kontrak.`);
+      return;
+    }
+    if (job.goldCost && this.player.coins < job.goldCost) {
+      this.showToast(`Butuh ${job.goldCost}g untuk menyelesaikan kontrak.`);
+      return;
+    }
+    if (job.costItem && job.costCount) this.consumeItem(job.costItem, job.costCount);
+    if (job.goldCost) this.player.coins -= job.goldCost;
+    this.player.coins += job.rewardGold;
+    job.completed = true;
+    adjustCriminalNetwork(bm, job.rewardRep, job.rewardInfluence);
+    sound.playCoin();
+    this.showToast(`Kontrak selesai! +${job.rewardGold}g, +${job.rewardInfluence} Pengaruh Kriminal.`);
+    this.hudSlowCacheDirty = true;
     this.saveGame();
     this.emitHud();
   }
@@ -9198,9 +10982,36 @@ export class ElariaEngine {
       this.player.mana = Math.min(this.player.maxMana, this.player.mana + regen * dt);
     }
 
+    // Decay last-attacker timer for Ghost Summon threat prioritization
+    if (this.lastAttackerTimer > 0) {
+      this.lastAttackerTimer = Math.max(0, this.lastAttackerTimer - dt);
+      if (this.lastAttackerTimer <= 0) {
+        this.lastAttackerMonsterId = null;
+        this.lastAttackerStalker = false;
+      }
+    }
+
     // Pause ghost combat when safely indoors (just gently tick durations)
     if (this.activeGhosts.length > 0 && !this.activeInteriorId) {
       let ghostLost = false;
+      const hostileElfTargets = this.activeElves
+        .filter((e) => e.hp > 0 && (e.isRaider || e.faction === 'dark_elf'))
+        .map((e) => {
+          const s = this.ecosystem.elfCiv?.settlements.find((x) => x.id === e.settlementId);
+          const hostile = e.isRaider || s?.diplomacy === 'hostile' || s?.diplomacy === 'at_war';
+          return { id: e.id, x: e.x, y: e.y, hp: e.hp, isRaider: e.isRaider, hostile: Boolean(hostile) };
+        })
+        .filter((e) => e.hostile);
+      const dragonTargets = this.ecosystem.dragons
+        .filter((d) => d.state === 'attacking' && d.hp > 0)
+        .map((d) => ({
+          id: d.id,
+          x: (d.tx + 0.5) * TILE_SIZE,
+          y: (d.ty + 0.5) * TILE_SIZE,
+          hp: d.hp,
+          state: d.state,
+        }));
+
       stepGhostArmy(
         this.activeGhosts,
         dt,
@@ -9214,6 +11025,16 @@ export class ElariaEngine {
           },
           onMeleeHitGoblin: (gb, dmg, _gx, _gy, ghost) => {
             this.applyGhostDamageToGoblin(gb, dmg, ghost.kind);
+          },
+          onMeleeHitStalker: (dmg, _gx, _gy, ghost) => {
+            this.applyGhostDamageToStalker(dmg, ghost.kind);
+          },
+          onMeleeHitElf: (et, dmg, _gx, _gy, ghost) => {
+            const real = this.activeElves.find((e) => e.id === et.id);
+            if (real) this.applyGhostDamageToElf(real, dmg, ghost.kind);
+          },
+          onMeleeHitDragon: (dtgt, dmg, _gx, _gy, ghost) => {
+            this.applyGhostDamageToDragon(dtgt.id, dmg, ghost.kind);
           },
           onSpawnProjectile: (proj) => {
             if (this.ghostProjectiles.length < MAX_GHOST_PROJECTILES) {
@@ -9233,6 +11054,13 @@ export class ElariaEngine {
           onAttackSound: (kind) => {
             sound.playGhostAttack(kind);
           },
+        },
+        {
+          stalker: this.stalker,
+          elves: hostileElfTargets,
+          dragons: dragonTargets,
+          lastAttackerMonsterId: this.lastAttackerMonsterId,
+          lastAttackerStalker: this.lastAttackerStalker,
         }
       );
       if (ghostLost) {
@@ -9255,7 +11083,7 @@ export class ElariaEngine {
       }
     }
 
-    // Step spectral energy projectiles (hostiles ONLY!)
+    // Step spectral energy projectiles (hostiles ONLY — including Stalker & Dark Elf raiders!)
     for (let i = this.ghostProjectiles.length - 1; i >= 0; i--) {
       const p = this.ghostProjectiles[i];
       p.life -= dt;
@@ -9266,17 +11094,23 @@ export class ElariaEngine {
         continue;
       }
       let hit = false;
-      for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
-        const m = this.monsters[mi];
-        if (!m || m.hp <= 0) continue;
-        if (Math.hypot(m.x - p.x, m.y - 10 - p.y) <= 18 + p.radius) {
-          hit = true;
-          if (p.aoeRadius > 0) {
-            this.applyGhostAoeDamage(p.x, p.y, p.aoeRadius, p.damage);
-          } else {
-            this.applyGhostDamageToMonster(m, p.damage, 'archer');
+      if (this.stalker && this.stalker.active && Math.hypot(this.stalker.x - p.x, this.stalker.y - 12 - p.y) <= 24 + p.radius) {
+        hit = true;
+        this.applyGhostDamageToStalker(p.damage, p.kind === 'orb' ? 'mage' : 'archer');
+      }
+      if (!hit) {
+        for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
+          const m = this.monsters[mi];
+          if (!m || m.hp <= 0) continue;
+          if (Math.hypot(m.x - p.x, m.y - 10 - p.y) <= 18 + p.radius) {
+            hit = true;
+            if (p.aoeRadius > 0) {
+              this.applyGhostAoeDamage(p.x, p.y, p.aoeRadius, p.damage);
+            } else {
+              this.applyGhostDamageToMonster(m, p.damage, 'archer');
+            }
+            break;
           }
-          break;
         }
       }
       if (!hit) {
@@ -9290,6 +11124,17 @@ export class ElariaEngine {
             } else {
               this.applyGhostDamageToGoblin(gb, p.damage, 'archer');
             }
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (let ei = this.activeElves.length - 1; ei >= 0; ei--) {
+          const e = this.activeElves[ei];
+          if (!e || e.hp <= 0 || !e.isRaider) continue;
+          if (Math.hypot(e.x - p.x, e.y - 10 - p.y) <= 18 + p.radius) {
+            hit = true;
+            this.applyGhostDamageToElf(e, p.damage, p.kind === 'orb' ? 'mage' : 'archer');
             break;
           }
         }
@@ -9360,6 +11205,641 @@ export class ElariaEngine {
       this.activeGoblins.splice(idx, 1);
       sound.playBreak();
     }
+  }
+
+  private applyGhostDamageToStalker(dmg: number, kind: GhostKind): void {
+    if (!this.stalker || !this.stalker.active) return;
+    this.stalker.hp -= dmg;
+    this.stalker.hurtTimer = 0.2;
+    this.stalker.behavior = 'recoiling';
+    this.spawnFloatingText(this.stalker.x, this.stalker.y - 46, `-${dmg}`, GHOST_DEFS[kind].color);
+    if (!this.lowFx) this.spawnParticles(this.stalker.x, this.stalker.y - 20, '#b88aff', 6, 55);
+    if (this.stalker.hp <= 0) {
+      this.magic.totalKillsByGhosts += 1;
+      this.spawnDrop('shadow_relic', 1, this.stalker.x, this.stalker.y);
+      this.spawnDrop('crystal', 2, this.stalker.x, this.stalker.y);
+      this.stalker = null;
+      this.lastAttackerStalker = false;
+      this.journal.stalkerSurvived += 1;
+      this.unlockAchievement('stalker_survive');
+      this.grantMagicProgression(50);
+      this.showBanner('boss', 'The Stalker Banished!', 'Pasukan Ghost berhasil mengusir bayangan hitam!');
+    }
+  }
+
+  private applyGhostDamageToElf(e: ActiveElfNpc, dmg: number, kind: GhostKind): void {
+    const idx = this.activeElves.indexOf(e);
+    if (idx === -1 || e.hp <= 0) return;
+    e.hp -= dmg;
+    e.hurtTimer = 0.14;
+    this.spawnFloatingText(e.x, e.y - 28, `-${dmg}`, GHOST_DEFS[kind].color);
+    if (e.hp <= 0) {
+      this.magic.totalKillsByGhosts += 1;
+      this.player.coins += 18;
+      this.grantMagicProgression(18);
+      const wasRaider = e.isRaider;
+      const sid = e.settlementId;
+      this.activeElves.splice(idx, 1);
+      if (wasRaider && this.ecosystem.elfCiv?.activeRaidSettlementId === sid) {
+        if (!this.activeElves.some((o) => o.isRaider && o.settlementId === sid)) {
+          this.ecosystem.elfCiv.activeRaidSettlementId = null;
+        }
+      }
+      sound.playBreak();
+    }
+  }
+
+  private applyGhostDamageToDragon(dragonId: string, dmg: number, kind: GhostKind): void {
+    const d = this.ecosystem.dragons.find((x) => x.id === dragonId);
+    if (!d || d.hp <= 0 || d.state === 'dead') return;
+    d.hp -= dmg;
+    this.spawnFloatingText((d.tx + 0.5) * TILE_SIZE, (d.ty + 0.5) * TILE_SIZE - 40, `-${dmg}`, GHOST_DEFS[kind].color);
+    if (d.hp <= 0) {
+      d.hp = 0;
+      d.state = 'dead';
+      d.respawnDay = this.day + 10;
+      if (this.ecosystem.activeDragonDisasterId === d.id) this.ecosystem.activeDragonDisasterId = null;
+      this.magic.totalKillsByGhosts += 1;
+      this.grantMagicProgression(80);
+      const lwGd = this.ensureLivingWorld();
+      const gdHonor = grantImperialHonorAward(lwGd, `${d.id}_g${d.generation}`, d.name, 'dragon', this.day);
+      if (gdHonor.awarded) {
+        this.player.coins += gdHonor.rewardGold;
+        this.addItem(gdHonor.bonusItem, 1, false);
+        this.showBanner('achievement', `${d.name} Dikalahkan!`, `${gdHonor.title} — +${gdHonor.rewardGold}g & Aura Pahlawan 4 Hari!`);
+      }
+      sound.playAchievement();
+    }
+  }
+
+  public ensureLivingWorld(): LivingWorldState {
+    if (!this.ecosystem.livingWorld) {
+      this.ecosystem.livingWorld = createInitialLivingWorldState(this.world.width, this.world.height, this.world.seed);
+    }
+    return this.ecosystem.livingWorld;
+  }
+
+  public talkToRegionalNpc(npcId: string): void {
+    const lw = this.ensureLivingWorld();
+    const npc = lw.npcs.find((n) => n.id === npcId && n.alive);
+    if (!npc) return;
+    const fac = lw.factions.find((f) => f.id === npc.faction);
+    if (fac && fac.playerRelation <= -50) {
+      this.showToast(`${npc.name} menolak bicara karena hubungan dengan ${fac.name} sedang bermusuhan.`);
+      return;
+    }
+    npc.playerAttitude = Math.min(100, npc.playerAttitude + 2);
+    const auraNote = isHeroAuraActive(lw, this.day) ? ' (Terkesan oleh Aura Pahlawanmu!)' : '';
+    const moralNote =
+      lw.moralAlignment.label === 'baik'
+        ? ' "Aku mendengar kebaikanmu terhadap rakyat!"'
+        : lw.moralAlignment.label === 'jahat'
+          ? ' "Hati-hati... kabar buruk tentangmu sudah tersebar."'
+          : '';
+    this.showToast(`${npc.name}: ${npc.scheduleActivity}. Butuh: ${npc.need}.${auraNote}${moralNote}`);
+    sound.playClick();
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  public giftRegionalNpc(npcId: string): void {
+    const lw = this.ensureLivingWorld();
+    const npc = lw.npcs.find((n) => n.id === npcId && n.alive);
+    if (!npc) return;
+    if (this.player.coins < 20) {
+      this.showToast('Butuh 20g untuk memberi hadiah & mempererat hubungan.');
+      return;
+    }
+    this.player.coins -= 20;
+    npc.playerAttitude = Math.min(100, npc.playerAttitude + 10);
+    npc.gold = Math.min(2500, npc.gold + 20);
+    adjustFactionRelation(lw, npc.faction, 5);
+    adjustMoralAlignment(lw, 3, `Hadiah untuk ${npc.name}`);
+    sound.playCoin();
+    this.showToast(`${npc.name} berterima kasih! Sikap +10 & reputasi faksi +5.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public buyFromRegionalNpc(npcId: string, itemId: ItemId): void {
+    const lw = this.ensureLivingWorld();
+    const npc = lw.npcs.find((n) => n.id === npcId && n.alive);
+    if (!npc) return;
+    const fac = lw.factions.find((f) => f.id === npc.faction);
+    if (fac && fac.playerRelation <= -50) {
+      this.showToast(`Perdagangan ditolak! ${fac.name} memusuhimu.`);
+      return;
+    }
+    const entry = npc.inventory.find((it) => it.item === itemId && it.count > 0);
+    if (!entry) {
+      this.showToast('Stok barang sedang habis.');
+      return;
+    }
+    const price = computeLivingTradePrice(itemId, {
+      quality: entry.quality,
+      merchantRelation: npc.playerAttitude,
+      economyScore: fac?.economyScore ?? 75,
+      stockCount: entry.count,
+      heroAura: isHeroAuraActive(lw, this.day),
+      hasTradeIntel: lw.readDocuments.includes('doc_trade_intel'),
+      isBuying: true,
+    });
+    if (this.player.coins < price) {
+      this.showToast(`Butuh ${price}g untuk membeli ${ITEMS[itemId].name}.`);
+      return;
+    }
+    const added = this.addItem(itemId, 1, true);
+    if (added <= 0) return;
+    this.player.coins -= price;
+    npc.gold += price;
+    entry.count -= 1;
+    if (entry.count <= 0) {
+      npc.inventory = npc.inventory.filter((it) => it.count > 0);
+    }
+    npc.playerAttitude = Math.min(100, npc.playerAttitude + 2);
+    adjustFactionRelation(lw, npc.faction, 2);
+    sound.playCoin();
+    this.showToast(`Membeli ${ITEMS[itemId].name} (${price}g) dari ${npc.name}.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public readSecretDocument(docId: SecretDocId): void {
+    const lw = this.ensureLivingWorld();
+    const doc = SECRET_DOCUMENTS[docId];
+    if (!doc) return;
+    if (lw.readDocuments.includes(docId)) {
+      this.showToast(`${doc.title} sudah dipelajari: ${doc.effectLabel}`);
+      return;
+    }
+    if (this.countItem(docId) <= 0) {
+      this.showToast(`Kamu belum memiliki ${doc.title}. Cari di Pasar Gelap!`);
+      return;
+    }
+    lw.readDocuments.push(docId);
+    if (!lw.discoveredIntel.includes(doc.intelNote)) lw.discoveredIntel.push(doc.intelNote);
+    if (doc.corruptionDrop && this.ecosystem.empire) {
+      this.ecosystem.empire.corruptionScore = Math.max(0, this.ecosystem.empire.corruptionScore - doc.corruptionDrop);
+      adjustMoralAlignment(lw, 8, `Membaca ${doc.title}`);
+    }
+    if (docId === 'doc_conflict_intel') {
+      adjustFactionRelation(lw, 'empire', 8);
+      adjustFactionRelation(lw, 'kingdom_crestfall', 8);
+    }
+    sound.playAchievement();
+    this.showBanner('achievement', `Intel Terungkap!`, `${doc.title}: ${doc.effectLabel}`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public attemptTheft(targetId: string): void {
+    const lw = this.ensureLivingWorld();
+    const target = lw.theftTargets.find((t) => t.id === targetId);
+    if (!target) return;
+    if (target.robbedDay !== undefined && this.day - target.robbedDay < target.cooldownDays) {
+      const wait = target.cooldownDays - (this.day - target.robbedDay);
+      this.showToast(`${target.name} masih dijaga ketat. Tunggu ${wait} hari.`);
+      return;
+    }
+    const hasLockpick = this.countItem('lockpick_set') > 0;
+    const hasCloak = this.countItem('infiltration_cloak') > 0 || this.countItem('stealth_armor') > 0;
+    let risk = target.riskPercent;
+    if (hasLockpick) risk -= target.lockLevel * 9;
+    if (hasCloak) risk -= 14;
+    if (lw.readDocuments.includes('doc_defense_map') && target.faction === 'empire') risk -= 12;
+    if (lw.readDocuments.includes('doc_army_plan')) risk -= 10;
+    if (lw.readDocuments.includes('doc_fortress_weakness') && target.faction === 'empire') risk -= 15;
+    risk = Math.max(8, Math.min(92, risk));
+
+    target.robbedDay = this.day;
+    target.locked = false;
+    const caught = Math.random() * 100 < risk;
+
+    if (!caught) {
+      this.addItem(target.lootItem, 1, false);
+      this.player.coins += target.lootGold;
+      lw.totalStolenGold += target.lootGold;
+      lw.totalStolenItems += 1;
+      adjustMoralAlignment(lw, -12, `Mencuri di ${target.name}`);
+      adjustFactionRelation(lw, target.faction, -6);
+      sound.playCoin();
+      this.showBanner('achievement', 'Pembobolan Sukses!', `Dapat ${ITEMS[target.lootItem].name} & +${target.lootGold}g tanpa ketahuan.`);
+    } else {
+      const bm = this.ensureBlackMarket();
+      createWitnessRecord(bm, {
+        crimeType: 'stolen_trade',
+        description: `Kepergok membobol ${target.name} di ${target.locationName}.`,
+        severity: target.lockLevel,
+        bountyAmount: 65 * target.lockLevel,
+        day: this.day,
+        witnessChance: 1,
+      });
+      if (this.ecosystem.empire && (target.faction === 'empire' || target.faction === 'village')) {
+        this.ecosystem.empire.law.wantedLevel = Math.min(5, this.ecosystem.empire.law.wantedLevel + 1);
+      }
+      adjustMoralAlignment(lw, -16, `Tertangkap mencuri di ${target.name}`);
+      adjustFactionRelation(lw, target.faction, -18);
+      this.showBanner('raid', 'Tertangkap Saksi!', `${target.witnessName} melihatmu membobol ${target.name}!`);
+    }
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public useForgedIdentity(): void {
+    if (this.countItem('forged_identity') <= 0) {
+      this.showToast('Kamu tidak memiliki Dokumen Identitas Palsu.');
+      return;
+    }
+    const emp = this.ensureEmpire();
+    if (emp.law.wantedLevel <= 0) {
+      this.showToast('Status buronanmu sudah bersih.');
+      return;
+    }
+    this.consumeItem('forged_identity', 1);
+    emp.law.wantedLevel = Math.max(0, emp.law.wantedLevel - 2);
+    const lw = this.ensureLivingWorld();
+    adjustMoralAlignment(lw, -5, 'Memakai identitas palsu');
+    this.showToast(`Identitas palsu digunakan! Level buronan Kekaisaran turun menjadi ${emp.law.wantedLevel}.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public buildDefenseStructure(defenseId: string): void {
+    const lw = this.ensureLivingWorld();
+    const def = lw.defenses.find((d) => d.id === defenseId);
+    if (!def || def.built) return;
+    if (this.countItem('wood') < def.costWood) {
+      this.showToast(`Butuh ${def.costWood} Wood untuk membangun ${def.name}.`);
+      return;
+    }
+    if (this.countItem('stone') < def.costStone) {
+      this.showToast(`Butuh ${def.costStone} Stone untuk membangun ${def.name}.`);
+      return;
+    }
+    if (this.countItem('iron_ingot') < def.costIron) {
+      this.showToast(`Butuh ${def.costIron} Iron Ingot untuk membangun ${def.name}.`);
+      return;
+    }
+    if (this.player.coins < def.costGold) {
+      this.showToast(`Butuh ${def.costGold}g untuk membangun ${def.name}.`);
+      return;
+    }
+    this.consumeItem('wood', def.costWood);
+    this.consumeItem('stone', def.costStone);
+    if (def.costIron > 0) this.consumeItem('iron_ingot', def.costIron);
+    this.player.coins -= def.costGold;
+    def.built = true;
+    def.hp = def.maxHp;
+    const pwr = getTotalDefensePower(lw);
+    this.ecosystem.villageDefenseScore = Math.max(this.ecosystem.villageDefenseScore, pwr.totalAttack + pwr.totalArmor);
+    sound.playBuildHammer();
+    this.showBanner('levelup', `${def.name} Selesai!`, `Pertahanan desa meningkat (ATK ${pwr.totalAttack} / DEF ${pwr.totalArmor}).`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public repairDefenseStructure(defenseId: string): void {
+    const lw = this.ensureLivingWorld();
+    const def = lw.defenses.find((d) => d.id === defenseId && d.built);
+    if (!def || def.hp >= def.maxHp) return;
+    const hasHammer = this.countItem('builder_hammer') > 0;
+    const goldCost = hasHammer ? 12 : 24;
+    if (this.player.coins < goldCost) {
+      this.showToast(`Butuh ${goldCost}g untuk memperbaiki ${def.name}.`);
+      return;
+    }
+    this.player.coins -= goldCost;
+    def.hp = def.maxHp;
+    sound.playBuildHammer();
+    this.showToast(`${def.name} diperbaiki penuh!${hasHammer ? ' (Diskon Palu Tukang)' : ''}`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  private spawnRareSupernaturalIfDue(): void {
+    const lw = this.ensureLivingWorld();
+    // Strictly capped: at most 1 active supernatural creature in the entire world
+    if (lw.supernatural.some((s) => s.active)) return;
+    if (this.day < 2) return;
+    if (Math.random() > 0.28) return;
+    const ready = lw.supernatural.filter((s) => this.day - s.lastSeenDay >= s.cooldownDays);
+    if (ready.length === 0) return;
+    const picked = ready[Math.floor(Math.random() * ready.length)];
+    const def = MONSTER_DEFS[picked.kind];
+    if (!def) return;
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 420 + Math.random() * 240;
+    const sx = Math.max(96, Math.min((this.world.width - 4) * TILE_SIZE, this.player.x + Math.cos(angle) * dist));
+    const sy = Math.max(96, Math.min((this.world.height - 4) * TILE_SIZE, this.player.y + Math.sin(angle) * dist));
+    this.monsters.push({
+      id: this.nextMonsterId++,
+      kind: picked.kind,
+      x: sx,
+      y: sy,
+      homeX: sx,
+      homeY: sy,
+      vx: 0,
+      vy: 0,
+      hp: def.maxHp,
+      maxHp: def.maxHp,
+      dir: 'down',
+      attackCooldown: 1.0,
+      hurtTimer: 0,
+      aiTimer: 1,
+      phase: 0,
+      aggro: false,
+    });
+    picked.active = true;
+    picked.lastSeenDay = this.day;
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'mythic_omen',
+      title: `Pertanda Gaib: ${picked.name}`,
+      detail: `Sosok supernatural langka (${picked.rarityLabel}) terlihat berkeliaran di ${picked.biomeLabel}.`,
+      source: 'Rumor Penjelajah',
+      tx: Math.floor(sx / TILE_SIZE),
+      ty: Math.floor(sy / TILE_SIZE),
+    });
+    this.showToast(`Pertanda gaib! ${picked.name} terlihat di alam liar.`);
+  }
+
+  public ensureEmpire() {
+    if (!this.ecosystem.empire) {
+      this.ecosystem.empire = createInitialEmpireState(this.world.width, this.world.height, this.world.seed);
+      clearImperialSettlementTerrain(this.world, this.ecosystem.empire);
+      this.rebuildObjectIndex();
+      this.chunks.resetWorld(this.world);
+    }
+    return this.ecosystem.empire;
+  }
+
+  public payImperialTax(): void {
+    const emp = this.ensureEmpire();
+    if (emp.taxDueGold <= 0) {
+      this.showToast('Tidak ada tagihan pajak kekaisaran saat ini.');
+      return;
+    }
+    if (this.player.coins < emp.taxDueGold) {
+      this.showToast(`Butuh ${emp.taxDueGold}g untuk membayar pajak kekaisaran.`);
+      return;
+    }
+    this.player.coins -= emp.taxDueGold;
+    const paid = emp.taxDueGold;
+    emp.taxDueGold = 0;
+    emp.nextTaxDay = this.day + 4;
+    emp.empireRelation = Math.min(100, emp.empireRelation + 10);
+    emp.politics.politicalInfluence = Math.min(100, emp.politics.politicalInfluence + 4);
+    sound.playCoin();
+    this.showToast(`Pajak ${paid}g dibayar! Hubungan kekaisaran +10.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public requestImperialProtection(): void {
+    const emp = this.ensureEmpire();
+    if (this.player.coins < 35) {
+      this.showToast('Butuh 35g untuk meminta patroli perlindungan kekaisaran.');
+      return;
+    }
+    this.player.coins -= 35;
+    emp.militaryProtection = Math.min(100, emp.militaryProtection + 8);
+    emp.empireRelation = Math.min(100, emp.empireRelation + 6);
+    if (emp.patrols[0]) {
+      emp.patrols[0].targetTx = this.village.centerTx;
+      emp.patrols[0].targetTy = this.village.centerTy;
+      emp.patrols[0].mission = 'reinforce';
+    }
+    this.showToast('Legiun Kekaisaran dikirim berpatroli melindungi Desa Elaria!');
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public interactImperialOfficial(officialId: string, action: 'gift' | 'lobby' | 'expose_corruption'): void {
+    const emp = this.ensureEmpire();
+    const off = emp.officials.find((o) => o.id === officialId);
+    if (!off) return;
+    if (action === 'gift') {
+      if (this.player.coins < 45) {
+        this.showToast('Butuh 45g untuk hadiah diplomatik.');
+        return;
+      }
+      this.player.coins -= 45;
+      off.playerRelation = Math.min(100, off.playerRelation + 14);
+      emp.politics.nobleSupport = Math.min(100, emp.politics.nobleSupport + (off.role === 'noble' ? 8 : 4));
+      this.showToast(`Hubungan dengan ${off.name} membaik (+14).`);
+    } else if (action === 'lobby') {
+      if (this.player.coins < 60) {
+        this.showToast('Butuh 60g untuk melobi dukungan politik.');
+        return;
+      }
+      this.player.coins -= 60;
+      emp.politics.politicalInfluence = Math.min(100, emp.politics.politicalInfluence + 8);
+      emp.politics.nobleSupport = Math.min(100, emp.politics.nobleSupport + 7);
+      off.playerRelation = Math.min(100, off.playerRelation + 8);
+      this.showToast(`Melobi ${off.name}: Pengaruh politik +8, Dukungan bangsawan +7.`);
+    } else if (action === 'expose_corruption') {
+      if (off.corruption < 50) {
+        this.showToast(`${off.name} dikenal jujur — tuduhan tanpa bukti merusak reputasimu.`);
+        emp.empireRelation = Math.max(-100, emp.empireRelation - 4);
+      } else {
+        off.corruption = Math.max(10, off.corruption - 20);
+        emp.justiceScore = Math.min(100, emp.justiceScore + 8);
+        this.village.reputation = Math.min(100, this.village.reputation + 10);
+        emp.politics.politicalInfluence = Math.min(100, emp.politics.politicalInfluence + 6);
+        this.showToast(`Korupsi ${off.name} diungkap! Keadilan +8, Reputasi Desa +10.`);
+      }
+    }
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public advancePoliticalRank(): void {
+    const emp = this.ensureEmpire();
+    const req = getNextPoliticalRank(emp.politics.playerRank);
+    if (!req.next) {
+      this.showToast('Kamu sudah mencapai jabatan politik tertinggi!');
+      return;
+    }
+    if (
+      this.village.reputation < req.reqRep ||
+      emp.politics.politicalInfluence < req.reqInfluence ||
+      emp.politics.nobleSupport < req.reqSupport ||
+      this.player.coins < req.reqGold
+    ) {
+      this.showToast(
+        `Syarat ${req.next}: Rep ${req.reqRep}, Pengaruh ${req.reqInfluence}, Dukungan ${req.reqSupport}, ${req.reqGold}g.`
+      );
+      return;
+    }
+    this.player.coins -= req.reqGold;
+    emp.politics.playerRank = req.next;
+    emp.empireRelation = Math.min(100, emp.empireRelation + 15);
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'empire_edict',
+      title: `Promosi Politik: ${req.next}`,
+      detail: `Selamat! Kamu resmi menyandang gelar ${req.next} di ${emp.name}.`,
+      source: 'Istana Aurelia',
+    });
+    sound.playAchievement();
+    this.showBanner('achievement', `Gelar Baru: ${req.next}!`, 'Pengaruhmu di istana kekaisaran semakin kuat.');
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public negotiateEmpirePeace(warId: string): void {
+    const emp = this.ensureEmpire();
+    const idx = emp.politics.activeWars.findIndex((w) => w.id === warId);
+    if (idx === -1) return;
+    if (this.player.coins < 120) {
+      this.showToast('Butuh 120g untuk membiayai perjanjian damai.');
+      return;
+    }
+    this.player.coins -= 120;
+    const war = emp.politics.activeWars.splice(idx, 1)[0];
+    emp.politics.peaceTreaties += 1;
+    if (emp.politics.activeWars.length === 0 && (emp.politics.crisis === 'civil_war' || emp.politics.crisis === 'peasant_rebellion')) {
+      emp.politics.crisis = 'none';
+    }
+    emp.politics.politicalInfluence = Math.min(100, emp.politics.politicalInfluence + 12);
+    this.village.reputation = Math.min(100, this.village.reputation + 12);
+    this.showToast(`Perjanjian damai tercapai dengan ${war.opponent}!`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public triggerImperialTrialOrArrest(action: 'surrender_fine' | 'serve_jail' | 'escape_jail'): void {
+    const emp = this.ensureEmpire();
+    const law = emp.law;
+    const totalFine = law.activeCharges.reduce((s, c) => s + c.fineAmount, 0) || Math.max(50, law.wantedLevel * 60);
+    if (action === 'surrender_fine') {
+      if (law.wantedLevel <= 0 && !law.playerPrison.jailed) {
+        this.showToast('Tidak ada dakwaan hukum aktif.');
+        return;
+      }
+      if (this.player.coins < totalFine) {
+        this.showToast(`Koin tidak cukup (${totalFine}g). Kamu harus menjalani hukuman penjara.`);
+        return;
+      }
+      this.player.coins -= totalFine;
+      law.totalFinesPaid += totalFine;
+      law.wantedLevel = 0;
+      law.activeCharges = [];
+      law.investigationProgress = 0;
+      law.playerPrison.jailed = false;
+      law.courtVerdict = `Denda ${totalFine}g lunas — bebas murni.`;
+      sound.playCoin();
+      this.showToast(law.courtVerdict);
+    } else if (action === 'serve_jail') {
+      const days = Math.max(1, law.activeCharges.reduce((s, c) => s + c.jailDays, 0) || law.wantedLevel);
+      const illegal = getConfiscatableItems(this.inventory.filter((x): x is InventorySlot => Boolean(x)));
+      const confiscated: { itemId: ItemId; count: number }[] = [];
+      for (const id of illegal) {
+        const cnt = this.countItem(id);
+        if (cnt > 0) {
+          this.consumeItem(id, cnt);
+          confiscated.push({ itemId: id, count: cnt });
+        }
+      }
+      law.playerPrison = {
+        jailed: true,
+        sentenceDays: days,
+        remainingDays: days,
+        fineAmount: totalFine,
+        confiscatedItems: confiscated,
+        escapeAttempts: 0,
+      };
+      law.courtVerdict = `Divonis ${days} hari penjara. ${confiscated.length} jenis barang ilegal disita.`;
+      this.village.reputation = Math.max(-100, this.village.reputation - 8);
+      this.showBanner('raid', 'Ditahan di Penjara!', law.courtVerdict);
+    } else if (action === 'escape_jail') {
+      if (!law.playerPrison.jailed) {
+        this.showToast('Kamu tidak sedang di penjara.');
+        return;
+      }
+      law.playerPrison.escapeAttempts += 1;
+      if (Math.random() < 0.55) {
+        law.playerPrison.jailed = false;
+        addImperialCharge(emp, 'prison_escape', 'Melarikan diri dari Penjara Kekaisaran', 3, this.day);
+        this.showBanner('raid', 'Kabur dari Penjara!', 'Wanted Level meningkat drastis akibat pelarian!');
+      } else {
+        law.playerPrison.remainingDays += 1;
+        this.showToast('Percobaan kabur gagal! Hukuman ditambah 1 hari.');
+      }
+    }
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public getRegionalItemPrice(locationId: string, itemId: ItemId) {
+    const emp = this.ensureEmpire();
+    const loc = emp.locations.find((l) => l.id === locationId) ?? emp.locations[0];
+    const entry = emp.economy.markets.find((m) => m.itemId === itemId && m.region === loc.region)
+      ?? emp.economy.markets.find((m) => m.itemId === itemId);
+    if (!entry) return null;
+    return computeRegionalPrice(entry, {
+      playerTx: Math.floor(this.player.x / TILE_SIZE),
+      playerTy: Math.floor(this.player.y / TILE_SIZE),
+      location: loc,
+      season: this.season,
+      empire: emp,
+    });
+  }
+
+  public tradeRegionalCommodity(locationId: string, itemId: ItemId, side: 'buy' | 'sell'): void {
+    const emp = this.ensureEmpire();
+    const loc = emp.locations.find((l) => l.id === locationId) ?? emp.locations[0];
+    const entry = emp.economy.markets.find((m) => m.itemId === itemId && m.region === loc.region)
+      ?? emp.economy.markets.find((m) => m.itemId === itemId);
+    if (!entry) return;
+    const price = computeRegionalPrice(entry, {
+      playerTx: Math.floor(this.player.x / TILE_SIZE),
+      playerTy: Math.floor(this.player.y / TILE_SIZE),
+      location: loc,
+      season: this.season,
+      empire: emp,
+    });
+    if (side === 'buy') {
+      if (this.player.coins < price.buyPrice) {
+        this.showToast(`Butuh ${price.buyPrice}g untuk membeli ${ITEMS[itemId].name}.`);
+        return;
+      }
+      if (this.addItem(itemId, 1, false) <= 0) {
+        this.showToast('Tas penuh!');
+        return;
+      }
+      this.player.coins -= price.buyPrice;
+      entry.supply = Math.max(10, entry.supply - 4);
+      entry.demand = Math.min(100, entry.demand + 4);
+      this.showToast(`Membeli ${ITEMS[itemId].name} di ${loc.name} (-${price.buyPrice}g).`);
+    } else {
+      if (this.countItem(itemId) < 1) {
+        this.showToast(`Kamu tidak memiliki ${ITEMS[itemId].name}.`);
+        return;
+      }
+      this.consumeItem(itemId, 1);
+      this.player.coins += price.sellPrice;
+      entry.supply = Math.min(100, entry.supply + 4);
+      entry.demand = Math.max(10, entry.demand - 3);
+      this.showToast(`Menjual ${ITEMS[itemId].name} di ${loc.name} (+${price.sellPrice}g).`);
+    }
+    sound.playCoin();
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
   }
 
 
@@ -9569,6 +12049,93 @@ export class ElariaEngine {
         ctx.fillText(tribe.name, gx, gy + 10);
       }
     }
+    // Elf Civilizations on World Map
+    const elfMapList = this.ecosystem.elfCiv?.settlements ?? [];
+    for (const s of elfMapList) {
+      const ex = s.mapTx * sx;
+      const ey = s.mapTy * sy;
+      ctx.fillStyle = s.faction === 'dark_elf' ? '#9e47e6' : '#52d6b6';
+      ctx.beginPath();
+      ctx.arc(ex, ey, showFullLabels ? 5 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      if (
+        s.faction === 'dark_elf' &&
+        this.ecosystem.elfCiv?.captives.some((c) => (c.status === 'imprisoned' || c.status === 'for_sale') && c.elfSettlementId === s.id)
+      ) {
+        ctx.strokeStyle = '#ff4a6b';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ex, ey, showFullLabels ? 8 : 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (showFullLabels) {
+        ctx.font = 'bold 7px "Silkscreen", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#1b110a';
+        ctx.fillText(s.name, ex + 1, ey + 11);
+        ctx.fillStyle = s.faction === 'dark_elf' ? '#e3a8ff' : '#a8fff0';
+        ctx.fillText(s.name, ex, ey + 10);
+      }
+    }
+    // Discovered Black Markets & Hideout on World Map
+    const bmMap = this.ecosystem.blackMarket;
+    if (bmMap) {
+      for (const site of bmMap.sites) {
+        if (!site.discovered) continue;
+        const bx = site.mapTx * sx;
+        const by = site.mapTy * sy;
+        ctx.fillStyle = site.raidedCooldownDays > 0 ? '#d94d48' : '#b86bff';
+        ctx.beginPath();
+        ctx.rect(bx - (showFullLabels ? 4 : 2.5), by - (showFullLabels ? 4 : 2.5), showFullLabels ? 8 : 5, showFullLabels ? 8 : 5);
+        ctx.fill();
+        if (showFullLabels) {
+          ctx.font = 'bold 6px "Silkscreen", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#120a1c';
+          ctx.fillText('PG', bx + 1, by + 10);
+          ctx.fillStyle = '#e0b3ff';
+          ctx.fillText('PG', bx, by + 9);
+        }
+      }
+      if (bmMap.network.hideoutLevel > 0) {
+        const hx = bmMap.network.hideoutTx * sx;
+        const hy = bmMap.network.hideoutTy * sy;
+        ctx.fillStyle = '#ffd97d';
+        ctx.beginPath();
+        ctx.arc(hx, hy, showFullLabels ? 4 : 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Imperial Capital, Cities, Fortresses & Traveling Caravans on World Map
+    const empMap = this.ecosystem.empire;
+    if (empMap) {
+      for (const loc of empMap.locations) {
+        const lx = loc.mapTx * sx;
+        const ly = loc.mapTy * sy;
+        const isCap = loc.kind === 'capital';
+        ctx.fillStyle = isCap ? '#ffd97d' : loc.kind === 'border_fortress' ? '#9aa5b1' : '#58b4e8';
+        ctx.beginPath();
+        ctx.arc(lx, ly, isCap ? (showFullLabels ? 7 : 4.2) : (showFullLabels ? 4.5 : 2.8), 0, Math.PI * 2);
+        ctx.fill();
+        if (isCap) {
+          ctx.strokeStyle = '#b8291e';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        if (showFullLabels) {
+          ctx.font = 'bold 6px "Silkscreen", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#140f0a';
+          ctx.fillText(loc.name.split(' ')[0], lx + 1, ly + 11);
+          ctx.fillStyle = isCap ? '#ffe59c' : '#cdeeff';
+          ctx.fillText(loc.name.split(' ')[0], lx, ly + 10);
+        }
+      }
+      for (const c of empMap.economy.caravans) {
+        ctx.fillStyle = '#f5d07a';
+        ctx.fillRect(c.tx * sx - 1.5, c.ty * sy - 1.5, 3, 3);
+      }
+    }
     for (const d of this.ecosystem.dragons) {
       if (d.state === 'dead' || (!d.discovered && this.ecosystem.activeDragonDisasterId !== d.id)) continue;
       const dx = d.tx * sx;
@@ -9660,21 +12227,116 @@ export class ElariaEngine {
         captives: this.ecosystem.captives.map((c) => ({ ...c })),
         dragons: this.ecosystem.dragons.map((d) => ({ ...d })),
         activeMythicKinds: [...this.ecosystem.activeMythicKinds],
+        panicThreatSources: (this.ecosystem.panicThreatSources ?? []).map((s) => ({ ...s })),
         events: this.ecosystem.events.slice(0, 24).map((e) => ({ ...e })),
+        elfCiv: this.ecosystem.elfCiv
+          ? {
+              ...this.ecosystem.elfCiv,
+              settlements: this.ecosystem.elfCiv.settlements.map((s) => ({ ...s })),
+              captives: this.ecosystem.elfCiv.captives.map((c) => ({ ...c })),
+              companions: this.ecosystem.elfCiv.companions.map((c) => ({ ...c })),
+              relations: { ...this.ecosystem.elfCiv.relations },
+            }
+          : undefined,
+        blackMarket: this.ecosystem.blackMarket
+          ? {
+              ...this.ecosystem.blackMarket,
+              sites: this.ecosystem.blackMarket.sites.map((s) => ({
+                ...s,
+                merchant: { ...s.merchant },
+                stock: s.stock.map((st) => ({ ...st })),
+              })),
+              captives: this.ecosystem.blackMarket.captives.map((c) => ({ ...c })),
+              witnesses: this.ecosystem.blackMarket.witnesses.map((w) => ({ ...w })),
+              rumors: [...this.ecosystem.blackMarket.rumors],
+              network: {
+                ...this.ecosystem.blackMarket.network,
+                factionRelations: { ...this.ecosystem.blackMarket.network.factionRelations },
+                smugglerRoutes: this.ecosystem.blackMarket.network.smugglerRoutes.map((r) => ({ ...r })),
+                jobs: this.ecosystem.blackMarket.network.jobs.map((j) => ({ ...j })),
+              },
+            }
+          : undefined,
+        empire: this.ecosystem.empire
+          ? {
+              ...this.ecosystem.empire,
+              capitalDistricts: [...this.ecosystem.empire.capitalDistricts],
+              locations: this.ecosystem.empire.locations.map((l) => ({ ...l })),
+              officials: this.ecosystem.empire.officials.map((o) => ({ ...o })),
+              patrols: this.ecosystem.empire.patrols.map((p) => ({ ...p })),
+              law: {
+                ...this.ecosystem.empire.law,
+                activeCharges: this.ecosystem.empire.law.activeCharges.map((c) => ({ ...c })),
+                npcCases: this.ecosystem.empire.law.npcCases.map((n) => ({ ...n })),
+                playerPrison: {
+                  ...this.ecosystem.empire.law.playerPrison,
+                  confiscatedItems: this.ecosystem.empire.law.playerPrison.confiscatedItems.map((x) => ({ ...x })),
+                },
+              },
+              economy: {
+                ...this.ecosystem.empire.economy,
+                markets: this.ecosystem.empire.economy.markets.map((m) => ({ ...m })),
+                caravans: this.ecosystem.empire.economy.caravans.map((c) => ({ ...c })),
+              },
+              politics: {
+                ...this.ecosystem.empire.politics,
+                activeWars: this.ecosystem.empire.politics.activeWars.map((w) => ({ ...w })),
+                successionHistory: [...this.ecosystem.empire.politics.successionHistory],
+              },
+            }
+          : undefined,
+        livingWorld: this.ecosystem.livingWorld
+          ? {
+              ...this.ecosystem.livingWorld,
+              npcs: this.ecosystem.livingWorld.npcs.map((n) => ({
+                ...n,
+                inventory: n.inventory.map((it) => ({ ...it })),
+                relationships: n.relationships.map((r) => ({ ...r })),
+              })),
+              kingdoms: this.ecosystem.livingWorld.kingdoms.map((k) => ({ ...k })),
+              factions: this.ecosystem.livingWorld.factions.map((f) => ({ ...f })),
+              moralAlignment: { ...this.ecosystem.livingWorld.moralAlignment },
+              honors: {
+                ...this.ecosystem.livingWorld.honors,
+                medals: [...this.ecosystem.livingWorld.honors.medals],
+                titles: [...this.ecosystem.livingWorld.honors.titles],
+                dragonsAwarded: [...this.ecosystem.livingWorld.honors.dragonsAwarded],
+                supernaturalAwarded: [...this.ecosystem.livingWorld.honors.supernaturalAwarded],
+              },
+              readDocuments: [...this.ecosystem.livingWorld.readDocuments],
+              discoveredIntel: [...this.ecosystem.livingWorld.discoveredIntel],
+              theftTargets: this.ecosystem.livingWorld.theftTargets.map((t) => ({ ...t })),
+              defenses: this.ecosystem.livingWorld.defenses.map((d) => ({ ...d })),
+              supernatural: this.ecosystem.livingWorld.supernatural.map((s) => ({ ...s })),
+              worldPopulation: this.ecosystem.livingWorld.worldPopulation
+                ? {
+                    ...this.ecosystem.livingWorld.worldPopulation,
+                    npcs: this.ecosystem.livingWorld.worldPopulation.npcs.map((n) => ({ ...n })),
+                    populatedSettlementIds: [...this.ecosystem.livingWorld.worldPopulation.populatedSettlementIds],
+                    events: this.ecosystem.livingWorld.worldPopulation.events.slice(0, 16).map((e) => ({ ...e })),
+                    stats: { ...this.ecosystem.livingWorld.worldPopulation.stats },
+                  }
+                : undefined,
+            }
+          : undefined,
       };
-      let mythicCnt = 0;
-      for (let mi = 0; mi < this.monsters.length; mi++) {
-        if (this.isMythicMonsterKind(this.monsters[mi].kind)) mythicCnt++;
-      }
-      this.cachedPanicAlertHud = this.ecosystem.panicMode || mythicCnt > 0
-        ? {
-            active: this.ecosystem.panicMode,
-            reason: this.ecosystem.panicReason || 'PERINGATAN! Makhluk kuno terdeteksi di sekitar desa!',
-            threatCount: mythicCnt + (this.ecosystem.activeRaidTribeId ? 1 : 0),
-            defenseScore: this.ecosystem.villageDefenseScore,
-            isOddDay: isOddCalendarDay(this.day),
-          }
-        : null;
+      const panicPhase = this.ecosystem.panicPhase ?? (this.ecosystem.panicMode ? 'alert' : 'calm');
+      const panicSources = this.ecosystem.panicThreatSources ?? [];
+      let realThreatCount = 0;
+      for (let pi = 0; pi < panicSources.length; pi++) realThreatCount += panicSources[pi].count;
+      this.cachedPanicAlertHud =
+        panicPhase !== 'calm'
+          ? {
+              active: this.ecosystem.panicMode,
+              phase: panicPhase,
+              reason: this.ecosystem.panicReason,
+              threatCount: realThreatCount,
+              defenseScore: this.ecosystem.villageDefenseScore,
+              isOddDay: isOddCalendarDay(this.day),
+              recoveryRemaining: Math.ceil(this.ecosystem.panicRecoveryTimer ?? 0),
+              threatSources: panicSources.map((s) => ({ ...s })),
+            }
+          : null;
       this.cachedLandmarksHud = this.world.landmarks.map((l) => ({ ...l }));
       this.cachedVillageSummaryHud = {
         wood: this.village.wood,

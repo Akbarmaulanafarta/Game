@@ -233,6 +233,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       goblin: -15,
       village: 15,
       military: 10,
+      highElf: 25,
+      darkElf: -40,
     },
     captives: [],
     events: [
@@ -266,8 +268,10 @@ export function normalizeCivilizationState(
     return fresh;
   }
   if (!civ.reputations) {
-    civ.reputations = { human: 20, goblin: -15, village: villageRep, military: 10 };
+    civ.reputations = { human: 20, goblin: -15, village: villageRep, military: 10, highElf: 25, darkElf: -40 };
   }
+  if (typeof civ.reputations.highElf !== 'number') civ.reputations.highElf = 25;
+  if (typeof civ.reputations.darkElf !== 'number') civ.reputations.darkElf = -40;
   if (!Array.isArray(civ.captives)) civ.captives = [];
   if (!Array.isArray(civ.events)) civ.events = [];
   if (typeof civ.playerAgeDays !== 'number') civ.playerAgeDays = 0;

@@ -1,3 +1,6 @@
+import { createInitialBlackMarketState, normalizeBlackMarketState } from './blackMarket';
+import { createInitialElfCivilization, normalizeElfCivilizationState } from './elfCivilization';
+import { createInitialEmpireState, normalizeEmpireState } from './empire';
 import { createRng } from './noise';
 import type {
   BiomeType,
@@ -334,9 +337,16 @@ export function createInitialEcosystem(
     activeMythicKinds: [],
     panicMode: false,
     panicReason: '',
+    panicPhase: 'calm',
+    panicRecoveryTimer: 0,
+    panicThreatSources: [],
+    panicLastThreatLabel: '',
     villagersLostToMythic: 0,
     mythicSlainCount: 0,
     villageDefenseScore: 20,
+    elfCiv: createInitialElfCivilization(worldWidth, worldHeight, seed),
+    blackMarket: createInitialBlackMarketState(worldWidth, worldHeight, seed, goblinTribes, landmarks),
+    empire: createInitialEmpireState(worldWidth, worldHeight, seed),
   };
 
   pushEcoEvent(eco, {
@@ -388,9 +398,16 @@ export function normalizeEcosystemState(
     activeMythicKinds: [],
     panicMode: false,
     panicReason: '',
+    panicPhase: 'calm',
+    panicRecoveryTimer: 0,
+    panicThreatSources: [],
+    panicLastThreatLabel: '',
     villagersLostToMythic: raw.villagersLostToMythic ?? 0,
     mythicSlainCount: raw.mythicSlainCount ?? 0,
     villageDefenseScore: raw.villageDefenseScore ?? 20,
+    elfCiv: normalizeElfCivilizationState(raw.elfCiv, worldWidth, worldHeight, seed),
+    blackMarket: normalizeBlackMarketState(raw.blackMarket, worldWidth, worldHeight, seed, raw.goblinTribes, landmarks),
+    empire: normalizeEmpireState(raw.empire, worldWidth, worldHeight, seed),
   };
 }
 
