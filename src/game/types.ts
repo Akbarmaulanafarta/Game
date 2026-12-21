@@ -707,7 +707,12 @@ export type FurnitureKind =
   | 'decoration'
   | 'rug'
   | 'workbench'
-  | 'cooking_station';
+  | 'cooking_station'
+  | 'lamp'
+  | 'banner';
+
+export type InteriorCulture = 'villager' | 'high_elf' | 'dark_elf' | 'goblin' | 'imperial' | 'kingdom';
+export type InteriorSocialTier = 'common' | 'artisan' | 'merchant' | 'noble' | 'royal';
 
 export interface InteriorFurniture {
   id: string;
@@ -717,6 +722,7 @@ export interface InteriorFurniture {
   ownedByVillage: boolean;
   chestId?: string;
   looted?: boolean;
+  lit?: boolean;
 }
 
 export type PlayerHouseType =
@@ -729,10 +735,10 @@ export type PlayerHouseType =
 export interface HouseInterior {
   id: string;
   name: string;
-  ownerType: 'village' | 'player';
+  ownerType: 'village' | 'player' | 'npc';
   ownerId: string | null;
   buildingId?: number;
-  houseType: VillageBuildingType | PlayerHouseType;
+  houseType: VillageBuildingType | PlayerHouseType | string;
   outdoorTx: number;
   outdoorTy: number;
   roomW: number;
@@ -741,6 +747,16 @@ export interface HouseInterior {
   furniture: InteriorFurniture[];
   floorTint: string;
   wallTint: string;
+  culture?: InteriorCulture;
+  socialTier?: InteriorSocialTier;
+  faction?: FactionId;
+  lampLit?: boolean;
+  isTrespassRestricted?: boolean;
+  ownerNpcId?: string;
+  ownerName?: string;
+  exitWorldX?: number;
+  exitWorldY?: number;
+  settlementId?: string;
 }
 
 export type ChildStage = 'baby' | 'toddler' | 'child';
@@ -1899,13 +1915,18 @@ export interface TargetInfo {
     | 'exit_door'
     | 'sleep_bed'
     | 'interior_chest'
-    | 'repair_building';
+    | 'toggle_lamp'
+    | 'repair_building'
+    | 'world_npc';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
+  worldNpcId?: string;
   interiorId?: string;
   furnitureId?: string;
   buildingId?: number;
+  exitWorldX?: number;
+  exitWorldY?: number;
 }
 
 export interface AttackTargetInfo {
@@ -1993,7 +2014,7 @@ export interface HudSnapshot {
   activeInterior: {
     id: string;
     name: string;
-    ownerType: 'village' | 'player';
+    ownerType: 'village' | 'player' | 'npc';
     houseType: string;
     level: number;
     hasSpouse: boolean;
@@ -2050,6 +2071,7 @@ export interface HudSnapshot {
   chestInventory: (InventorySlot | null)[];
   npcDialogue: { name: string; text: string } | null;
   activeVillager: Villager | null;
+  activeWorldNpc: ActiveWorldNpcSnapshot | null;
   villageSummary: {
     wood: number;
     stone: number;
@@ -2201,7 +2223,13 @@ export interface SaveSlotMeta {
 
 export type TradeStatus = 'idle' | 'pending' | 'confirmed' | 'cancelled' | 'failed';
 
-export type PendingTradeKind = 'buy_villager' | 'buy_shop' | 'sell_slot' | 'buy_goblin';
+export type PendingTradeKind =
+  | 'buy_villager'
+  | 'buy_shop'
+  | 'sell_slot'
+  | 'buy_goblin'
+  | 'buy_world_npc'
+  | 'sell_world_npc';
 
 export interface PendingTrade {
   id: string;
@@ -2216,6 +2244,7 @@ export interface PendingTrade {
   inventorySlotIdx?: number;
   remainingItemCount?: number;
   villagerId?: string;
+  worldNpcId?: string;
   tribeId?: string;
   merchantName: string;
   stockAvailable?: number;
@@ -2516,10 +2545,16 @@ export type WorldNpcRole =
   | 'royal'
   | 'noble'
   | 'minister'
+  | 'official'
   | 'soldier'
   | 'guard'
   | 'farmer'
+  | 'hunter'
   | 'merchant'
+  | 'food_seller'
+  | 'weaponsmith'
+  | 'alchemist'
+  | 'wandering_trader'
   | 'blacksmith'
   | 'woodcutter'
   | 'fisherman'
@@ -2528,7 +2563,16 @@ export type WorldNpcRole =
   | 'priest'
   | 'adventurer'
   | 'citizen'
-  | 'child';
+  | 'child'
+  | 'elf_archer'
+  | 'elf_mage'
+  | 'elf_ranger'
+  | 'goblin_trader'
+  | 'goblin_warrior'
+  | 'goblin_thief'
+  | 'goblin_chief';
+
+export type WorldNpcPersonality = 'friendly' | 'greedy' | 'cautious' | 'brave' | 'lazy' | 'curious';
 
 export type WorldNpcActivity =
   | 'walking'
@@ -2541,14 +2585,59 @@ export type WorldNpcActivity =
   | 'sleeping'
   | 'fleeing'
   | 'defending'
-  | 'traveling';
+  | 'traveling'
+  | 'patrolling'
+  | 'gathering'
+  | 'lighting';
+
+export interface NpcQuestState {
+  id: string;
+  title: string;
+  desc: string;
+  itemId: ItemId;
+  needed: number;
+  rewardGold: number;
+  rewardRep: number;
+  accepted: boolean;
+  done: boolean;
+}
+
+export interface NpcMemoryState {
+  timesTalked: number;
+  tradesDone: number;
+  helpedCount: number;
+  giftsReceived: number;
+  lastAction?: string;
+  witnessedTrespass?: boolean;
+  witnessedCrime?: boolean;
+}
+
+export interface ActiveWorldNpcSnapshot {
+  npc: SettlementNpcEntity;
+  roleLabel: string;
+  factionLabel: string;
+  settlementName: string;
+  canTrade: boolean;
+  tradeLockReason: string | null;
+  diplomacyRelation: number;
+  discountPct: number;
+  greeting: string;
+  familyNames: string[];
+  shopEntries: {
+    item: ItemId;
+    count: number;
+    buyPrice: number;
+    sellPrice: number;
+    isSpecialty: boolean;
+  }[];
+}
 
 export interface SettlementNpcEntity {
   id: string;
   name: string;
   role: WorldNpcRole;
   settlementId: string;
-  settlementKind: 'player_village' | 'village' | 'empire' | 'kingdom';
+  settlementKind: 'player_village' | 'village' | 'empire' | 'kingdom' | 'high_elf' | 'dark_elf' | 'goblin';
   faction: FactionId;
   age: number; // in-game years (simulated slowly)
   lifeStage: 'child' | 'adult' | 'elder';
@@ -2583,6 +2672,17 @@ export interface SettlementNpcEntity {
   hairColor: string;
   tunicColor: string;
   accentColor: string;
+  /** Dynamic personality, lighting behavior, trading, social memory & quests */
+  personality?: WorldNpcPersonality;
+  carryingTorch?: boolean;
+  homeLampLit?: boolean;
+  lightingTask?: 'light_lamp' | 'extinguish_lamp' | 'light_torch' | null;
+  friendship?: number;
+  shopStock?: VillagerShopEntry[];
+  restockDay?: number;
+  memory?: NpcMemoryState;
+  activeQuest?: NpcQuestState | null;
+  disposition?: GoblinDisposition;
 }
 
 export interface WorldPopulationEvent {

@@ -50,6 +50,7 @@ import { CustomizeModal } from './components/CustomizeModal';
 import { MagicModal } from './components/MagicModal';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TradeConfirmModal } from './components/TradeConfirmModal';
+import { WorldNpcModal } from './components/WorldNpcModal';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
 import { ItemIcon } from './components/PixelSprite';
@@ -189,6 +190,7 @@ const INITIAL_HUD: HudSnapshot = {
   chestInventory: [],
   npcDialogue: null,
   activeVillager: null,
+  activeWorldNpc: null,
   villageSummary: {
     wood: 18,
     stone: 14,
@@ -1544,6 +1546,17 @@ export default function App() {
           hud={hud}
           engine={engineRef.current}
           onClose={() => setShowMagicModal(false)}
+        />
+      )}
+
+      {/* World Civilization NPC Trade / Social / Quest Modal */}
+      {hud.activeWorldNpc && hud.mode !== 'TITLE' && (
+        <WorldNpcModal
+          data={hud.activeWorldNpc}
+          playerCoins={hud.coins}
+          inventory={hud.inventory}
+          engine={engineRef.current}
+          onClose={() => engineRef.current?.closeWorldNpc()}
         />
       )}
 

@@ -48,6 +48,7 @@ import {
 } from './sprites';
 import {
   FURNITURE_ITEM_TO_KIND,
+  createCulturalInterior,
   createPlayerHouseInterior,
   createVillageInterior,
   expandPlayerInterior,
@@ -62,6 +63,15 @@ import {
   makeDefaultChildAppearance,
   renderHouseInterior,
 } from './interior';
+import {
+  buildActiveWorldNpcSnapshot,
+  computeWorldNpcPrices,
+  ensureNpcShopAndMemory,
+  findNearbyCivilizationDoor,
+  getNpcDiplomacyRelation,
+  getNpcTradeLockReason,
+  type WorldDoorDescriptor,
+} from './npcLife';
 import {
   TileType,
   type AchievementProgress,
@@ -461,6 +471,8 @@ export class ElariaEngine {
   private village: VillageState;
   private civilization: CivilizationState;
   private activeVillagerId: string | null = null;
+  private activeWorldNpcId: string | null = null;
+  private pendingWorldDoorMap = new Map<string, WorldDoorDescriptor>();
   private minimapCacheCanvas: HTMLCanvasElement;
   private minimapDirty = true;
   private discoveredChunks = new Set<string>();
@@ -667,7 +679,9 @@ export class ElariaEngine {
       this.village,
       this.civilization,
       this.ecosystem.empire,
-      initialSeed
+      initialSeed,
+      this.ecosystem.elfCiv,
+      this.ecosystem.goblinTribes
     );
     this.ensureVillageInteriors();
     if (this.ecosystem.elfCiv) {
@@ -1008,7 +1022,9 @@ export class ElariaEngine {
       this.village,
       this.civilization,
       this.ecosystem.empire,
-      this.world.seed
+      this.world.seed,
+      this.ecosystem.elfCiv,
+      this.ecosystem.goblinTribes
     );
     this.lastScheduleHour = -1;
     this.weather = 'clear';
@@ -1162,7 +1178,9 @@ export class ElariaEngine {
         this.village,
         this.civilization,
         this.ecosystem.empire,
-        this.world.seed
+        this.world.seed,
+        this.ecosystem.elfCiv,
+        this.ecosystem.goblinTribes
       );
       this.ecoSimAccum = 0;
       this.activeGoblins = [];
@@ -2014,7 +2032,7 @@ export class ElariaEngine {
     const t = this.pendingTrade;
     const clamped = Math.max(1, Math.min(t.maxQuantity, Math.floor(qty)));
     const total = t.unitPrice * clamped;
-    const isBuy = t.kind !== 'sell_slot';
+    const isBuy = t.kind !== 'sell_slot' && t.kind !== 'sell_world_npc';
     let err: string | undefined = undefined;
     if (isBuy) {
       if (this.player.coins < total) err = 'Gold tidak mencukupi.';
@@ -2064,6 +2082,9 @@ export class ElariaEngine {
     let prevStockCount: number | null = null;
     let prevTribeFood: number | null = null;
     let prevTribeRel: number | null = null;
+    let prevWorldNpcGold: number | null = null;
+    let prevWorldNpcStock: number | null = null;
+    let prevWorldNpcFriend: number | null = null;
 
     try {
       const def = ITEMS[t.itemId];
@@ -2159,6 +2180,61 @@ export class ElariaEngine {
         adjustGoblinTribeRelation(tribe, 5);
         sound.playCoin();
         this.showToast(`Barter berhasil dengan ${tribe.name}: +3 Iron Ore (-${total}g)!`);
+      } else if (t.kind === 'buy_world_npc' && t.worldNpcId) {
+        const wPop = this.ecosystem.livingWorld?.worldPopulation;
+        const npc = wPop?.npcs.find((n) => n.id === t.worldNpcId);
+        if (!npc) throw new Error('Pedagang tidak ditemukan.');
+        ensureNpcShopAndMemory(npc, this.day);
+        const entry = npc.shopStock?.find((s) => s.item === t.itemId);
+        if (!entry || entry.count < t.quantity) throw new Error('Stok barang tidak mencukupi.');
+        const total = t.unitPrice * t.quantity;
+        if (this.player.coins < total) throw new Error('Gold tidak mencukupi.');
+        if (this.getAvailableSpace(t.itemId) < t.quantity) throw new Error('Ruang inventory penuh.');
+
+        prevWorldNpcGold = npc.gold;
+        prevWorldNpcStock = entry.count;
+        prevWorldNpcFriend = npc.friendship ?? 0;
+        const added = this.addItem(t.itemId, t.quantity, false);
+        if (added < t.quantity) {
+          this.inventory = prevInv;
+          throw new Error('Ruang inventory tidak cukup.');
+        }
+        this.player.coins -= total;
+        npc.gold += total;
+        entry.count -= t.quantity;
+        npc.friendship = Math.min(100, (npc.friendship ?? 0) + 3);
+        if (npc.memory) {
+          npc.memory.tradesDone += 1;
+          npc.memory.lastAction = `Menjual ${t.quantity}× ${def.name} kepada pemain`;
+        }
+        this.journal.tradesCompleted += 1;
+        sound.playCoin();
+        this.showToast(`Membeli ${t.quantity}× ${def.name} dari ${npc.name} (-${total}g)!`);
+      } else if (t.kind === 'sell_world_npc' && t.worldNpcId) {
+        const wPop = this.ecosystem.livingWorld?.worldPopulation;
+        const npc = wPop?.npcs.find((n) => n.id === t.worldNpcId);
+        if (!npc) throw new Error('Pedagang tidak ditemukan.');
+        const idx = t.inventorySlotIdx;
+        if (idx === undefined) throw new Error('Slot inventory tidak valid.');
+        const slot = this.inventory[idx];
+        if (!slot || slot.item !== t.itemId || slot.count < t.quantity) {
+          throw new Error('Item sudah berubah.');
+        }
+        const total = t.unitPrice * t.quantity;
+        prevWorldNpcGold = npc.gold;
+        prevWorldNpcFriend = npc.friendship ?? 0;
+        this.player.coins += total;
+        slot.count -= t.quantity;
+        if (slot.count <= 0) this.inventory[idx] = null;
+        npc.gold = Math.max(0, npc.gold - total);
+        npc.friendship = Math.min(100, (npc.friendship ?? 0) + 2);
+        if (npc.memory) {
+          npc.memory.tradesDone += 1;
+          npc.memory.lastAction = `Membeli ${t.quantity}× ${def.name} dari pemain`;
+        }
+        this.journal.tradesCompleted += 1;
+        sound.playCoin();
+        this.showToast(`Menjual ${t.quantity}× ${def.name} ke ${npc.name} (+${total}g)!`);
       }
 
       // Persist immediately and verify save succeeded!
@@ -2190,6 +2266,15 @@ export class ElariaEngine {
         if (tribe) {
           if (prevTribeFood !== null) tribe.food = prevTribeFood;
           if (prevTribeRel !== null) tribe.relationScore = prevTribeRel;
+        }
+      }
+      if ((t.kind === 'buy_world_npc' || t.kind === 'sell_world_npc') && t.worldNpcId) {
+        const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === t.worldNpcId);
+        if (npc) {
+          if (prevWorldNpcGold !== null) npc.gold = prevWorldNpcGold;
+          if (prevWorldNpcFriend !== null) npc.friendship = prevWorldNpcFriend;
+          const entry = npc.shopStock?.find((s) => s.item === t.itemId);
+          if (entry && prevWorldNpcStock !== null) entry.count = prevWorldNpcStock;
         }
       }
       const msg = err instanceof Error ? err.message : 'Transaksi gagal.';
@@ -2846,7 +2931,10 @@ export class ElariaEngine {
     this.sleepPrompt = null;
     this.player.fishingTimer = 0;
     this.player.fishingTarget = null;
-    if (this.outdoorPos && this.isSafeOutdoorPosition(this.outdoorPos.x, this.outdoorPos.y)) {
+    if (intr?.exitWorldX !== undefined && intr?.exitWorldY !== undefined) {
+      this.player.x = intr.exitWorldX;
+      this.player.y = intr.exitWorldY;
+    } else if (this.outdoorPos && this.isSafeOutdoorPosition(this.outdoorPos.x, this.outdoorPos.y)) {
       this.player.x = this.outdoorPos.x;
       this.player.y = this.outdoorPos.y;
     } else if (intr) {
@@ -2857,6 +2945,7 @@ export class ElariaEngine {
       this.player.x = this.world.spawnX;
       this.player.y = this.world.spawnY;
     }
+    this.syncPlayerPrevPos();
     this.outdoorPos = null;
     this.player.isSwimming = false;
     this.player.inShallowWater = false;
@@ -2872,6 +2961,303 @@ export class ElariaEngine {
     this.centerCameraImmediate();
     sound.playClick();
     this.saveGame();
+    this.emitHud();
+  }
+
+  public ensureOrEnterCulturalDoor(interiorId: string): void {
+    let intr = this.interiors.get(interiorId);
+    const door = this.pendingWorldDoorMap.get(interiorId);
+    if (!intr && door) {
+      const initialLit = door.permanentLight || isNightHour(this.minute);
+      intr = createCulturalInterior({
+        id: door.id,
+        name: door.label,
+        culture: door.culture,
+        socialTier: door.socialTier,
+        faction: door.faction,
+        settlementId: door.settlementId,
+        houseType: door.houseType,
+        outdoorTx: door.outdoorTx,
+        outdoorTy: door.outdoorTy,
+        exitWorldX: door.exitX,
+        exitWorldY: door.exitY,
+        ownerName: door.ownerName,
+        isRestricted: door.isRestricted,
+        initialLampLit: initialLit,
+      });
+      this.interiors.set(door.id, intr);
+      const chestFurn = intr.furniture.find((f) => f.kind === 'chest' && f.chestId);
+      if (chestFurn?.chestId && !this.chests.has(chestFurn.chestId)) {
+        const loot: (InventorySlot | null)[] = new Array(CHEST_SIZE).fill(null);
+        loot[0] = {
+          item: door.culture === 'high_elf' ? 'crystal' : door.culture === 'dark_elf' ? 'shadow_fang' : door.culture === 'goblin' ? 'copper_ore' : door.culture === 'imperial' ? 'gold_ore' : 'berry',
+          count: door.socialTier === 'royal' ? 3 : 2,
+        };
+        loot[1] = {
+          item: door.socialTier === 'royal' || door.socialTier === 'noble' ? 'healing_potion' : 'wood_plank',
+          count: 2,
+        };
+        this.chests.set(chestFurn.chestId, loot);
+      }
+    } else if (intr && door) {
+      // Ensure exact door exit coordinates stay synced without recreating the interior
+      intr.exitWorldX = door.exitX;
+      intr.exitWorldY = door.exitY;
+    }
+
+    if (!intr) {
+      this.enterInterior(interiorId);
+      return;
+    }
+
+    // Homeowner reaction when entering private restricted houses uninvited
+    if (intr.isTrespassRestricted && intr.settlementId) {
+      const wPop = this.ecosystem.livingWorld?.worldPopulation;
+      const resident = wPop?.npcs.find((n) => n.alive && n.settlementId === intr.settlementId && n.lifeStage !== 'child');
+      const fac = this.ecosystem.livingWorld?.factions.find((f) => f.id === intr!.faction);
+      const rel = fac?.playerRelation ?? 0;
+      if (resident && isNightHour(this.minute) && (resident.friendship ?? 0) < 35 && rel < 35) {
+        if (!resident.memory) resident.memory = { timesTalked: 0, tradesDone: 0, helpedCount: 0, giftsReceived: 0 };
+        resident.memory.witnessedTrespass = true;
+        resident.friendship = Math.max(-100, (resident.friendship ?? 0) - 8);
+        resident.speechText = 'Hei! Keluar atau jangan sentuh barangku malam-malam!';
+        resident.speechTimer = 4.2;
+        this.showBanner('raid', `${resident.name} Curiga!`, 'Kamu masuk ke rumah warga pada malam hari tanpa izin.');
+      } else if (resident && ((resident.friendship ?? 0) >= 35 || rel >= 35)) {
+        this.showToast(`${resident.name}: "Selamat datang, sahabat! Silakan istirahat."`);
+      }
+    }
+
+    this.enterInterior(interiorId);
+  }
+
+  private getSettlementNameById(settlementId: string): string {
+    if (settlementId === 'player_elaria') return 'Desa Elaria';
+    const vs = this.civilization.settlements.find((s) => s.id === settlementId);
+    if (vs) return vs.name;
+    const imp = this.ecosystem.empire?.locations.find((l) => l.id === settlementId);
+    if (imp) return imp.name;
+    const kd = this.ecosystem.livingWorld?.kingdoms.find((k) => k.id === settlementId);
+    if (kd) return kd.name;
+    const elf = this.ecosystem.elfCiv?.settlements.find((e) => e.id === settlementId);
+    if (elf) return elf.name;
+    const gob = this.ecosystem.goblinTribes.find((t) => t.id === settlementId);
+    if (gob) return gob.name;
+    return 'Wilayah Elaria';
+  }
+
+  private buildCurrentActiveWorldNpcSnapshot() {
+    if (!this.activeWorldNpcId) return null;
+    const wPop = this.ecosystem.livingWorld?.worldPopulation;
+    if (!wPop) return null;
+    const npc = wPop.npcs.find((n) => n.id === this.activeWorldNpcId && n.alive);
+    if (!npc) return null;
+    const familyNames = wPop.npcs
+      .filter((other) => other.alive && other.id !== npc.id && other.familyId === npc.familyId)
+      .map((other) => `${other.name} (${WORLD_NPC_ROLE_LABELS[other.role]})`);
+    return buildActiveWorldNpcSnapshot(npc, {
+      roleLabel: WORLD_NPC_ROLE_LABELS[npc.role],
+      settlementName: this.getSettlementNameById(npc.settlementId),
+      familyNames,
+      lw: this.ecosystem.livingWorld,
+      empire: this.ecosystem.empire,
+      elfCiv: this.ecosystem.elfCiv,
+      goblinTribes: this.ecosystem.goblinTribes,
+      day: this.day,
+      minute: this.minute,
+      season: this.season,
+      weather: this.weather,
+    });
+  }
+
+  public openWorldNpc(worldNpcId: string): void {
+    const wPop = this.ecosystem.livingWorld?.worldPopulation;
+    const npc = wPop?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    if (!npc) return;
+    ensureNpcShopAndMemory(npc, this.day);
+    npc.facingLeft = this.player.x < npc.x;
+    this.activeWorldNpcId = npc.id;
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public closeWorldNpc(): void {
+    this.activeWorldNpcId = null;
+    this.emitHud();
+  }
+
+  public talkWorldNpc(worldNpcId: string): void {
+    const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    if (!npc) return;
+    ensureNpcShopAndMemory(npc, this.day);
+    npc.friendship = Math.min(100, (npc.friendship ?? 0) + 4);
+    if (npc.memory) {
+      npc.memory.timesTalked += 1;
+      npc.memory.lastAction = 'Berbincang ramah dengan pemain';
+    }
+    const fac = this.ecosystem.livingWorld?.factions.find((f) => f.id === npc.faction);
+    if (fac && npc.memory && npc.memory.timesTalked % 2 === 1) {
+      fac.playerRelation = Math.min(100, fac.playerRelation + 1);
+    }
+    sound.playClick();
+    this.showToast(`Hubungan dengan ${npc.name} meningkat (+4 Pertemanan).`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public giftWorldNpc(worldNpcId: string, slotIdx: number): void {
+    const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    const slot = this.inventory[slotIdx];
+    if (!npc || !slot || slot.count <= 0) return;
+    ensureNpcShopAndMemory(npc, this.day);
+    const def = ITEMS[slot.item];
+    const gain = def.rarity === 'epic' ? 22 : def.rarity === 'rare' ? 14 : 8;
+    npc.friendship = Math.min(100, (npc.friendship ?? 0) + gain);
+    if (npc.memory) {
+      npc.memory.giftsReceived += 1;
+      npc.memory.lastAction = `Menerima hadiah ${def.name}`;
+      if (gain >= 14) npc.memory.witnessedTrespass = false;
+    }
+    const fac = this.ecosystem.livingWorld?.factions.find((f) => f.id === npc.faction);
+    if (fac) fac.playerRelation = Math.min(100, fac.playerRelation + 2);
+    this.removeItemAt(slotIdx, 1);
+    sound.playCoin();
+    this.showToast(`${npc.name} menyukai ${def.name}! (+${gain} Pertemanan)`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public acceptWorldNpcQuest(worldNpcId: string): void {
+    const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    if (!npc || !npc.activeQuest || npc.activeQuest.done) return;
+    npc.activeQuest.accepted = true;
+    sound.playClick();
+    this.showToast(`Misi diterima: ${npc.activeQuest.title}`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public completeWorldNpcQuest(worldNpcId: string): void {
+    const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    const q = npc?.activeQuest;
+    if (!npc || !q || q.done) return;
+    if (this.countItem(q.itemId) < q.needed) {
+      this.showToast(`Butuh ${q.needed}× ${ITEMS[q.itemId]?.name ?? q.itemId}.`);
+      return;
+    }
+    this.consumeItem(q.itemId, q.needed);
+    this.player.coins += q.rewardGold;
+    q.done = true;
+    npc.friendship = Math.min(100, (npc.friendship ?? 0) + 18);
+    if (npc.memory) {
+      npc.memory.helpedCount += 1;
+      npc.memory.witnessedTrespass = false;
+      npc.memory.lastAction = `Menyelesaikan misi ${q.title}`;
+    }
+    const fac = this.ecosystem.livingWorld?.factions.find((f) => f.id === npc.faction);
+    if (fac) fac.playerRelation = Math.min(100, fac.playerRelation + q.rewardRep);
+    sound.playFanfare();
+    this.showBanner('achievement', `Misi Selesai!`, `${npc.name} memberimu +${q.rewardGold}g & +${q.rewardRep} Reputasi!`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public requestBuyWorldNpcItem(worldNpcId: string, itemId: ItemId, qty = 1): void {
+    if (this.tradeProcessing) return;
+    const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    if (!npc) return;
+    ensureNpcShopAndMemory(npc, this.day);
+    const rel = getNpcDiplomacyRelation(npc, this.ecosystem.livingWorld, this.ecosystem.empire, this.ecosystem.elfCiv, this.ecosystem.goblinTribes);
+    const lock = getNpcTradeLockReason(npc, rel);
+    if (lock) {
+      this.showToast(lock);
+      return;
+    }
+    const entry = npc.shopStock?.find((s) => s.item === itemId);
+    if (!entry || entry.count <= 0) {
+      this.showToast('Stok barang habis.');
+      return;
+    }
+    const p = computeWorldNpcPrices(npc, itemId, entry.basePrice, entry.count, {
+      lw: this.ecosystem.livingWorld,
+      empire: this.ecosystem.empire,
+      diplomacyRel: rel,
+      day: this.day,
+      season: this.season,
+    });
+    const q = Math.max(1, Math.min(entry.count, Math.floor(qty)));
+    const total = p.buyPrice * q;
+    const err =
+      this.player.coins < total
+        ? 'Gold tidak mencukupi.'
+        : this.getAvailableSpace(itemId) < q
+          ? 'Ruang inventory tidak cukup.'
+          : undefined;
+    this.pendingTrade = {
+      id: `trade_${this.tradeSeq++}`,
+      kind: 'buy_world_npc',
+      itemId,
+      quantity: q,
+      maxQuantity: entry.count,
+      unitPrice: p.buyPrice,
+      totalPrice: total,
+      currentGold: this.player.coins,
+      resultingGold: this.player.coins - total,
+      worldNpcId: npc.id,
+      merchantName: `${npc.name} (${WORLD_NPC_ROLE_LABELS[npc.role]})`,
+      stockAvailable: entry.count,
+      isRareOrImportant: false,
+      requiresExtraConfirm: false,
+      warningReasons: [],
+      status: 'pending',
+      errorMessage: err,
+    };
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public requestSellToWorldNpc(worldNpcId: string, slotIdx: number, qty?: number): void {
+    if (this.tradeProcessing) return;
+    const npc = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.id === worldNpcId && n.alive);
+    const slot = this.inventory[slotIdx];
+    if (!npc || !slot || slot.count <= 0) return;
+    const rel = getNpcDiplomacyRelation(npc, this.ecosystem.livingWorld, this.ecosystem.empire, this.ecosystem.elfCiv, this.ecosystem.goblinTribes);
+    const lock = getNpcTradeLockReason(npc, rel);
+    if (lock) {
+      this.showToast(lock);
+      return;
+    }
+    const def = ITEMS[slot.item];
+    const p = computeWorldNpcPrices(npc, slot.item, def.buyPrice ?? def.sellPrice * 2, 3, {
+      lw: this.ecosystem.livingWorld,
+      empire: this.ecosystem.empire,
+      diplomacyRel: rel,
+      day: this.day,
+      season: this.season,
+    });
+    const q = Math.max(1, Math.min(slot.count, Math.floor(qty ?? slot.count)));
+    const total = p.sellPrice * q;
+    const check = this.isItemImportantOrRare(slot.item);
+    this.pendingTrade = {
+      id: `trade_${this.tradeSeq++}`,
+      kind: 'sell_world_npc',
+      itemId: slot.item,
+      quantity: q,
+      maxQuantity: slot.count,
+      unitPrice: p.sellPrice,
+      totalPrice: total,
+      currentGold: this.player.coins,
+      resultingGold: this.player.coins + total,
+      inventorySlotIdx: slotIdx,
+      remainingItemCount: slot.count - q,
+      worldNpcId: npc.id,
+      merchantName: `${npc.name} (${WORLD_NPC_ROLE_LABELS[npc.role]})`,
+      isRareOrImportant: check.rare,
+      requiresExtraConfirm: check.extraConfirm,
+      warningReasons: check.reasons,
+      status: 'pending',
+    };
+    sound.playClick();
     this.emitHud();
   }
 
@@ -3894,7 +4280,15 @@ export class ElariaEngine {
     for (const msg of lwRes.notices) {
       this.showToast(msg);
     }
-    const popState = ensureWorldPopulation(lw, this.village, this.civilization, this.ecosystem.empire, this.world.seed);
+    const popState = ensureWorldPopulation(
+      lw,
+      this.village,
+      this.civilization,
+      this.ecosystem.empire,
+      this.world.seed,
+      this.ecosystem.elfCiv,
+      this.ecosystem.goblinTribes
+    );
     const popRes = advanceWorldPopulationDay(popState, this.day, this.village, this.civilization, this.ecosystem.empire, lw);
     for (const msg of popRes.notices) {
       this.showToast(msg);
@@ -4389,11 +4783,29 @@ export class ElariaEngine {
     }
 
     if (target.actionType === 'enter_door' && target.interiorId) {
-      this.enterInterior(target.interiorId);
+      this.ensureOrEnterCulturalDoor(target.interiorId);
       return;
     }
     if (target.actionType === 'exit_door') {
       this.exitInterior();
+      return;
+    }
+    if (target.actionType === 'world_npc' && target.worldNpcId) {
+      this.openWorldNpc(target.worldNpcId);
+      return;
+    }
+    if (target.actionType === 'toggle_lamp' && target.interiorId) {
+      const intr = this.interiors.get(target.interiorId);
+      if (intr) {
+        intr.lampLit = !(intr.lampLit ?? true);
+        for (const f of intr.furniture) {
+          if (f.kind === 'lamp') f.lit = intr.lampLit;
+        }
+        sound.playClick();
+        this.showToast(intr.lampLit ? 'Lampu dinyalakan.' : 'Lampu dimatikan.');
+        this.saveGame();
+        this.emitHud();
+      }
       return;
     }
     if (target.actionType === 'sleep_bed' && target.interiorId && target.furnitureId) {
@@ -4405,7 +4817,7 @@ export class ElariaEngine {
     if (target.actionType === 'interior_chest' && target.chestId) {
       const intr = this.activeInteriorId ? this.interiors.get(this.activeInteriorId) : null;
       this.openChestId = target.chestId;
-      this.openChestIsVillage = intr?.ownerType === 'village';
+      this.openChestIsVillage = intr?.ownerType === 'village' || intr?.ownerType === 'npc';
       sound.playClick();
       this.onOpenModal?.('chest');
       this.emitHud();
@@ -5832,6 +6244,9 @@ export class ElariaEngine {
           if (furn.kind === 'cooking_station' || furn.kind === 'fireplace') {
             return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: 'Cook Meals', actionType: 'station', station: 'cooking' });
           }
+          if (furn.kind === 'lamp') {
+            return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: (intr.lampLit ?? true) ? 'Matikan Lampu' : 'Nyalakan Lampu', actionType: 'toggle_lamp', interiorId: intr.id, furnitureId: furn.id });
+          }
         }
         const slot = this.inventory[this.selectedSlot];
         const kind = slot ? FURNITURE_ITEM_TO_KIND[slot.item] : undefined;
@@ -5857,11 +6272,13 @@ export class ElariaEngine {
         if (isBedKind(f.kind)) {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: `Sleep (${getFurnitureLabel(f.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: f.id }), f.tx, f.ty, 42);
         } else if (f.kind === 'chest' && f.chestId) {
-          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: f.ownedByVillage ? 'Inspect Villager Chest' : 'Open Chest', actionType: 'interior_chest', chestId: f.chestId }), f.tx, f.ty, 42);
+          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: f.ownedByVillage ? 'Inspect Chest' : 'Open Chest', actionType: 'interior_chest', chestId: f.chestId }), f.tx, f.ty, 42);
         } else if (f.kind === 'workbench') {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: 'Use Workbench', actionType: 'station', station: 'workbench' }), f.tx, f.ty, 42);
         } else if (f.kind === 'cooking_station' || f.kind === 'fireplace') {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: 'Cook Meals', actionType: 'station', station: 'cooking' }), f.tx, f.ty, 42);
+        } else if (f.kind === 'lamp') {
+          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: (intr.lampLit ?? true) ? 'Matikan Lampu' : 'Nyalakan Lampu', actionType: 'toggle_lamp', interiorId: intr.id, furnitureId: f.id }), f.tx, f.ty, 42);
         }
       }
       if (interiorCandidates.length === 0) return null;
@@ -5938,6 +6355,62 @@ export class ElariaEngine {
           } else if (b.interiorId && isEnterableVillageBuilding(b.type)) {
             pushCandidate(this.makeTarget({ objectId: null, tx: b.tx, ty: b.ty, label: 'Enter House', actionType: 'enter_door', interiorId: b.interiorId }), bd, bx, by);
           }
+        }
+      }
+    }
+
+    // Nearby enterable civilization doors (Villages, Kingdoms, High/Dark Elf, Goblin, Imperial!)
+    const civDoor = findNearbyCivilizationDoor(
+      px,
+      py,
+      this.civilization,
+      this.ecosystem.livingWorld,
+      this.ecosystem.elfCiv,
+      this.ecosystem.goblinTribes,
+      this.ecosystem.empire,
+      54
+    );
+    if (civDoor) {
+      this.pendingWorldDoorMap.set(civDoor.id, civDoor);
+      const dd = Math.hypot(civDoor.doorX - px, civDoor.doorY - py);
+      pushCandidate(
+        this.makeTarget({
+          objectId: null,
+          tx: civDoor.outdoorTx,
+          ty: civDoor.outdoorTy,
+          label: `Masuk: ${civDoor.label}`,
+          actionType: 'enter_door',
+          interiorId: civDoor.id,
+          exitWorldX: civDoor.exitX,
+          exitWorldY: civDoor.exitY,
+        }),
+        dd,
+        civDoor.doorX,
+        civDoor.doorY
+      );
+    }
+
+    // Nearby World Population NPCs across ALL civilizations (trade, talk, quests, social!)
+    const wPopNear = this.ecosystem.livingWorld?.worldPopulation;
+    if (wPopNear) {
+      for (let i = 0; i < wPopNear.npcs.length; i++) {
+        const wn = wPopNear.npcs[i];
+        if (!wn.alive) continue;
+        const wd = Math.hypot(wn.x - px, wn.y - py);
+        if (wd <= 46) {
+          pushCandidate(
+            this.makeTarget({
+              objectId: null,
+              tx: Math.floor(wn.x / TILE_SIZE),
+              ty: Math.floor(wn.y / TILE_SIZE),
+              label: `${wn.name} (${WORLD_NPC_ROLE_LABELS[wn.role]})`,
+              actionType: 'world_npc',
+              worldNpcId: wn.id,
+            }),
+            wd,
+            wn.x,
+            wn.y
+          );
         }
       }
     }
@@ -6903,7 +7376,10 @@ export class ElariaEngine {
           this.village,
           this.civilization,
           this.ecosystem.empire,
-          this.ecosystem.livingWorld
+          this.ecosystem.livingWorld,
+          this.weather,
+          this.ecosystem.elfCiv,
+          this.ecosystem.goblinTribes
         );
       }
       this.updateMythicThreatsAndDefenses(dt, isNight);
@@ -7764,6 +8240,9 @@ export class ElariaEngine {
         const doorHighlight = Math.hypot((door.tx + 0.5) * TILE_SIZE - this.player.x, (door.ty + 0.5) * TILE_SIZE - this.player.y) < 38;
         const interpInX = this.prevPlayerX + (this.player.x - this.prevPlayerX) * this.renderAlpha;
         const interpInY = this.prevPlayerY + (this.player.y - this.prevPlayerY) * this.renderAlpha;
+        const ownerNpc = intr.settlementId && intr.isTrespassRestricted && isNightHour(this.minute)
+          ? this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.alive && n.settlementId === intr.settlementId && n.lifeStage !== 'child') ?? null
+          : null;
         renderHouseInterior(
           ctx,
           this.viewWidth,
@@ -7779,7 +8258,8 @@ export class ElariaEngine {
           this.sleepFade,
           interpInX,
           interpInY,
-          this.dpr
+          this.dpr,
+          ownerNpc
         );
         return;
       }
@@ -8889,6 +9369,87 @@ export class ElariaEngine {
       punch(gx, gy, 155 + flicker, 0.95);
       punch(gx + layout.stations.workshop.dx, gy + layout.stations.workshop.dy - 14, 96 + flicker, 0.85);
       punch(gx + layout.stations.gate.dx, gy + layout.stations.gate.dy, 100 + flicker, 0.82);
+    }
+
+    // Distant villages & Small Kingdoms permanent hall + lit window glow at night (culled!)
+    for (let si = 0; si < this.civilization.settlements.length; si++) {
+      const s = this.civilization.settlements[si];
+      if (s.specialty === 'goblin') continue;
+      const sx = (s.mapTx + 0.5) * TILE_SIZE;
+      const sy = (s.mapTy + 0.5) * TILE_SIZE;
+      if (sx < camX - 220 || sx > camX + viewWWorld + 220 || sy < camY - 200 || sy > camY + viewHWorld + 200) continue;
+      punch(sx, sy - 58, 128, 0.9);
+      punch(sx - 82, sy - 18, 92, 0.78);
+      punch(sx + 82, sy - 18, 92, 0.78);
+      punch(sx - 72, sy + 56, 86, 0.72);
+      punch(sx + 72, sy + 56, 86, 0.72);
+    }
+    if (this.ecosystem.livingWorld) {
+      for (let ki = 0; ki < this.ecosystem.livingWorld.kingdoms.length; ki++) {
+        const kd = this.ecosystem.livingWorld.kingdoms[ki];
+        const kx = (kd.mapTx + 0.5) * TILE_SIZE;
+        const ky = (kd.mapTy + 0.5) * TILE_SIZE;
+        if (kx < camX - 240 || kx > camX + viewWWorld + 240 || ky < camY - 220 || ky > camY + viewHWorld + 220) continue;
+        punch(kx, ky - 68, 160, 0.96);
+        punch(kx - 88, ky - 28, 118, 0.86);
+        punch(kx + 88, ky - 28, 118, 0.86);
+        punch(kx, ky, 130, 0.82);
+      }
+    }
+
+    // High Elf & Dark Elf settlement arcane beacons, palaces, trading halls & gates (culled!)
+    if (this.ecosystem.elfCiv) {
+      for (let ei = 0; ei < this.ecosystem.elfCiv.settlements.length; ei++) {
+        const es = this.ecosystem.elfCiv.settlements[ei];
+        const ex = (es.mapTx + 0.5) * TILE_SIZE;
+        const ey = (es.mapTy + 0.5) * TILE_SIZE;
+        if (ex < camX - 260 || ex > camX + viewWWorld + 260 || ey < camY - 240 || ey > camY + viewHWorld + 240) continue;
+        const elayout = getCachedElfLayout(es);
+        punch(ex, ey, 168 + flicker * 0.5, 0.96);
+        punch(ex + elayout.stations.palace.dx, ey + elayout.stations.palace.dy, 148, 0.94);
+        punch(ex + elayout.stations.gate.dx, ey + elayout.stations.gate.dy, 120 + flicker * 0.5, 0.88);
+        punch(ex + elayout.stations.market.dx, ey + elayout.stations.market.dy, 116, 0.84);
+      }
+    }
+
+    // Imperial Capital & Cities permanent lanterns, palaces, gates & courts (culled!)
+    if (this.ecosystem.empire) {
+      for (let ii = 0; ii < this.ecosystem.empire.locations.length; ii++) {
+        const loc = this.ecosystem.empire.locations[ii];
+        const lx = (loc.mapTx + 0.5) * TILE_SIZE;
+        const ly = (loc.mapTy + 0.5) * TILE_SIZE;
+        const pad = loc.kind === 'capital' ? 430 : 250;
+        if (lx < camX - pad || lx > camX + viewWWorld + pad || ly < camY - pad || ly > camY + viewHWorld + pad) continue;
+        const ilayout = getCachedImperialLayout(loc);
+        for (let si = 0; si < ilayout.structures.length; si++) {
+          const st = ilayout.structures[si];
+          if (
+            st.kind === 'banner_lamp' ||
+            st.kind === 'palace' ||
+            st.kind === 'sanctuary' ||
+            st.kind === 'gate_south' ||
+            st.kind === 'courthouse' ||
+            st.kind === 'government_hall' ||
+            st.kind === 'barracks' ||
+            st.kind.startsWith('keep_') ||
+            st.kind.startsWith('house_')
+          ) {
+            const rad = st.kind === 'palace' || st.kind.startsWith('keep_') ? 168 : st.kind === 'banner_lamp' ? 92 : 112;
+            punch(lx + st.dx, ly + st.dy - 8, rad + (st.kind === 'banner_lamp' ? flicker * 0.5 : 0), st.kind.startsWith('house_') ? 0.78 : 0.94);
+          }
+        }
+      }
+    }
+
+    // Visible NPCs carrying torches or lanterns outdoors at night (fast culled stamp!)
+    const wPopLight = this.ecosystem.livingWorld?.worldPopulation;
+    if (wPopLight) {
+      for (let ni = 0; ni < wPopLight.npcs.length; ni++) {
+        const wn = wPopLight.npcs[ni];
+        if (!wn.alive || !wn.carryingTorch) continue;
+        if (wn.x < camX - 80 || wn.x > camX + viewWWorld + 80 || wn.y < camY - 80 || wn.y > camY + viewHWorld + 80) continue;
+        punch(wn.x, wn.y - 8, 76 + flicker * 0.6, 0.86);
+      }
     }
 
     lctx.globalAlpha = 1;
@@ -12522,6 +13083,7 @@ export class ElariaEngine {
       chestInventory: this.openChestId ? (this.chests.get(this.openChestId) ?? []).map((s) => (s ? { ...s } : null)) : [],
       npcDialogue: this.npcDialogue,
       activeVillager: activeV ? { ...activeV, shopStock: activeV.shopStock.map((e) => ({ ...e })) } : null,
+      activeWorldNpc: this.buildCurrentActiveWorldNpcSnapshot(),
       villageSummary: this.cachedVillageSummaryHud!,
       villagersList: (() => {
         if (

@@ -2,15 +2,20 @@ import { TILE_SIZE } from './constants';
 import { createRng } from './noise';
 import type {
   CivilizationState,
+  ElfCivilizationState,
   EmpireState,
   FactionId,
+  GoblinDisposition,
+  GoblinTribe,
   LivingWorldState,
   Season,
   SettlementNpcEntity,
   SettlementState,
   SmallKingdom,
   VillageState,
+  WeatherType,
   WorldNpcActivity,
+  WorldNpcPersonality,
   WorldNpcRole,
   WorldPopulationEvent,
   WorldPopulationState,
@@ -23,10 +28,16 @@ export const WORLD_NPC_ROLE_LABELS: Record<WorldNpcRole, string> = {
   royal: 'Keluarga Kerajaan',
   noble: 'Bangsawan',
   minister: 'Pejabat',
+  official: 'Pejabat Kekaisaran',
   soldier: 'Prajurit',
   guard: 'Penjaga',
   farmer: 'Petani',
-  merchant: 'Pedagang',
+  hunter: 'Pemburu',
+  merchant: 'Pedagang Umum',
+  food_seller: 'Penjual Makanan',
+  weaponsmith: 'Penjual Senjata',
+  alchemist: 'Alkemis',
+  wandering_trader: 'Pedagang Keliling',
   blacksmith: 'Pandai Besi',
   woodcutter: 'Penebang Kayu',
   fisherman: 'Nelayan',
@@ -36,6 +47,13 @@ export const WORLD_NPC_ROLE_LABELS: Record<WorldNpcRole, string> = {
   adventurer: 'Petualang',
   citizen: 'Penduduk',
   child: 'Anak',
+  elf_archer: 'Pemanah Elf',
+  elf_mage: 'Penyihir Elf',
+  elf_ranger: 'Penjaga Hutan Elf',
+  goblin_trader: 'Pedagang Goblin',
+  goblin_warrior: 'Prajurit Goblin',
+  goblin_thief: 'Pencuri Goblin',
+  goblin_chief: 'Pemimpin Goblin',
 };
 
 const SKINS = ['#f2cbb0', '#e3b08e', '#c98e67', '#a8704a', '#f6dac4'];
@@ -51,6 +69,9 @@ const ADULT_NAMES = [
   'Reno', 'Lestari', 'Zidan', 'Tania', 'Hadi', 'Cinta', 'Rizal', 'Nisa',
 ];
 
+const ELF_NAMES = ['Aelindra', 'Thalios', 'Syra', 'Faelen', 'Lyriel', 'Vaelor', 'Nyxa', 'Orinth', 'Calen', 'Selene'];
+const GOBLIN_NAMES = ['Snag', 'Grit', 'Zog', 'Krik', 'Vex', 'Muck', 'Brug', 'Ratt', 'Skab', 'Trog'];
+
 const CHILD_NAMES = [
   'Lili', 'Tino', 'Kiko', 'Alya', 'Riki', 'Maya', 'Dito', 'Nela',
   'Piko', 'Sasa', 'Bobi', 'Zara', 'Fiko', 'Ina', 'Tomi', 'Caca',
@@ -63,10 +84,16 @@ const ROLE_PALETTE: Record<WorldNpcRole, { tunic: string; accent: string }> = {
   royal: { tunic: '#6b3275', accent: '#f0c858' },
   noble: { tunic: '#4b3b75', accent: '#e3be58' },
   minister: { tunic: '#2f5469', accent: '#d9c27c' },
+  official: { tunic: '#2f4b6e', accent: '#e8c766' },
   soldier: { tunic: '#5d6b78', accent: '#b82522' },
   guard: { tunic: '#4f5d6b', accent: '#d43d39' },
   farmer: { tunic: '#6c8a48', accent: '#c9a653' },
+  hunter: { tunic: '#3e5e3a', accent: '#8c6239' },
   merchant: { tunic: '#8f5d2a', accent: '#f0c24b' },
+  food_seller: { tunic: '#c46c3b', accent: '#f5dca8' },
+  weaponsmith: { tunic: '#4a3d3d', accent: '#d9a441' },
+  alchemist: { tunic: '#4b3b6e', accent: '#7ce8c8' },
+  wandering_trader: { tunic: '#7d4d2f', accent: '#5cc4b8' },
   blacksmith: { tunic: '#3d332d', accent: '#c96f38' },
   woodcutter: { tunic: '#5c462b', accent: '#6b9c49' },
   fisherman: { tunic: '#356b8a', accent: '#9fd4ed' },
@@ -76,6 +103,13 @@ const ROLE_PALETTE: Record<WorldNpcRole, { tunic: string; accent: string }> = {
   adventurer: { tunic: '#45613e', accent: '#b88446' },
   citizen: { tunic: '#56758f', accent: '#d6c39c' },
   child: { tunic: '#e88848', accent: '#ffe599' },
+  elf_archer: { tunic: '#2f6e52', accent: '#d9c578' },
+  elf_mage: { tunic: '#395a8f', accent: '#99ffe0' },
+  elf_ranger: { tunic: '#365c3b', accent: '#a8d98b' },
+  goblin_trader: { tunic: '#6e522e', accent: '#e3b24f' },
+  goblin_warrior: { tunic: '#5e332e', accent: '#b84a3b' },
+  goblin_thief: { tunic: '#36333d', accent: '#9b7ec4' },
+  goblin_chief: { tunic: '#732626', accent: '#f0b84f' },
 };
 
 const ROLE_SPEECH: Record<WorldNpcRole, string[]> = {
@@ -85,10 +119,16 @@ const ROLE_SPEECH: Record<WorldNpcRole, string[]> = {
   royal: ['Istana ramai hari ini.', 'Semoga rakyat hidup sejahtera.'],
   noble: ['Pajak dan perdagangan berjalan baik.', 'Kami membutuhkan dukunganmu.'],
   minister: ['Laporan provinsi sudah masuk.', 'Hukum harus ditegakkan adil.'],
+  official: ['Daftar pajak provinsi diperiksa.', 'Pastikan karavan tercatat rapi.'],
   soldier: ['Formasi siaga! Semua aman.', 'Siap mempertahankan tembok kota.'],
-  guard: ['Tetap waspada saat malam.', 'Tidak ada penjahat lolos di sini!'],
+  guard: ['Tetap waspada saat malam.', 'Obor gerbang harus selalu menyala!'],
   farmer: ['Tanahnya sedang subur!', 'Mari panen sebelum hujan turun.'],
+  hunter: ['Jejak buruan terlihat dekat hutan.', 'Hati-hati saat kabut malam turun.'],
   merchant: ['Stok segar baru datang!', 'Harga bagus untuk sahabat lama.'],
+  food_seller: ['Roti dan sup hangat tersedia!', 'Mampir dulu isi perutmu.'],
+  weaponsmith: ['Pedang & perisai baja asli!', 'Perlengkapan kuat untuk petualang.'],
+  alchemist: ['Ramuan herbal & alkimia segar.', 'Butuh penawar atau tonik?'],
+  wandering_trader: ['Barang langka dari negeri jauh!', 'Karavan kami baru saja tiba.'],
   blacksmith: ['Besi terbaik ditempa di sini!', 'Tungku panas sejak fajar.'],
   woodcutter: ['Kayu ek hari ini sangat kuat.', 'Awas pohon tumbang!'],
   fisherman: ['Ikan di sungai lagi banyak.', 'Angin bagus untuk berlayar.'],
@@ -98,6 +138,13 @@ const ROLE_SPEECH: Record<WorldNpcRole, string[]> = {
   adventurer: ['Ada reruntuhan kuno di luar sana.', 'Dengar kabar soal makhluk gaib?'],
   citizen: ['Hari yang menyenangkan!', 'Sudah mampir ke pasar belum?', 'Cuacanya nyaman sekali.'],
   child: ['Ayo main kejar-kejaran!', 'Lihat ada petualang datang!', 'Kapan festival lagi?'],
+  elf_archer: ['Hutan ini dalam lindungan kami.', 'Panahku tak pernah meleset.'],
+  elf_mage: ['Sihir kuno mengalir di pepohonan.', 'Butuh kristal atau ramuan sihir?'],
+  elf_ranger: ['Angin membawa kabar dari utara.', 'Tetap di jalur cahaya, pengelana.'],
+  goblin_trader: ['Emas berkilau! Mau tukar barang?', 'Barang tambang murah hari ini!'],
+  goblin_warrior: ['Jangan bikin ribut di benteng!', 'Tombakku tajam, awas!'],
+  goblin_thief: ['Hehe... kantongmu berat juga ya.', 'Ssst, jangan bilang penjaga.'],
+  goblin_chief: ['Siapa berani masuk wilayahku?', 'Hormati suku, kami bisa berdagang.'],
 };
 
 const DANGER_SPEECH = ['Lari! Ada monster!', 'Lindungi anak-anak!', 'Penjaga! Tolong!'];
@@ -159,6 +206,10 @@ function makeNpc(
   const wy = (workTy + 0.5 + (opts.rng() - 0.5) * 0.6) * TILE_SIZE;
   const isFighter = opts.role === 'guard' || opts.role === 'soldier' || opts.role === 'adventurer';
   const id = `wnpc_${pop.nextNpcSeq++}`;
+  const personalities: WorldNpcPersonality[] = ['friendly', 'greedy', 'cautious', 'brave', 'lazy', 'curious'];
+  const personality = pick(personalities, opts.rng);
+  const isElf = opts.settlementKind === 'high_elf' || opts.settlementKind === 'dark_elf';
+  const isGoblin = opts.settlementKind === 'goblin';
 
   return {
     id,
@@ -180,14 +231,24 @@ function makeNpc(
     targetY: wy,
     facingLeft: opts.rng() > 0.5,
     animTime: opts.rng() * 10,
-    activity: isFighter ? 'working' : 'walking',
+    activity: isFighter ? 'patrolling' : 'working',
     activityTimer: 1.5 + opts.rng() * 4,
-    gold: isChild ? 0 : 30 + Math.floor(opts.rng() * 120),
+    gold: isChild ? 0 : 40 + Math.floor(opts.rng() * 160),
     hp: isFighter ? 140 : isChild ? 45 : 85,
     maxHp: isFighter ? 140 : isChild ? 45 : 85,
     alive: true,
-    skinColor: pick(SKINS, opts.rng),
-    hairColor: opts.role === 'village_chief' ? '#b8bcc2' : pick(HAIRS, opts.rng),
+    skinColor: isGoblin
+      ? '#6b944b'
+      : opts.settlementKind === 'dark_elf'
+        ? '#73688a'
+        : opts.settlementKind === 'high_elf'
+          ? '#f5ead6'
+          : pick(SKINS, opts.rng),
+    hairColor: isGoblin
+      ? '#24291f'
+      : isElf
+        ? opts.settlementKind === 'dark_elf' ? '#d9d4eb' : '#f0e2a8'
+        : opts.role === 'village_chief' ? '#b8bcc2' : pick(HAIRS, opts.rng),
     tunicColor:
       opts.role === 'citizen'
         ? pick(CITIZEN_TUNICS, opts.rng)
@@ -195,6 +256,12 @@ function makeNpc(
           ? pick(CHILD_TUNICS, opts.rng)
           : pal.tunic,
     accentColor: pal.accent,
+    personality,
+    carryingTorch: false,
+    homeLampLit: false,
+    lightingTask: null,
+    friendship: isGoblin ? -10 : 12,
+    memory: { timesTalked: 0, tradesDone: 0, helpedCount: 0, giftsReceived: 0 },
   };
 }
 
@@ -223,11 +290,12 @@ function populateDistantVillage(pop: WorldPopulationState, s: SettlementState, s
     { role: 'guard', hdx: 3, hdy: 3, wdx: 2, wdy: 3, fam: `${famBase}_3` },
     { role: 'farmer', hdx: -4, hdy: -1, wdx: -3, wdy: 0, fam: `${famBase}_1` },
     { role: 'merchant', hdx: -2, hdy: -1, wdx: -1, wdy: 1, fam: `${famBase}_4` },
+    { role: 'food_seller', hdx: -1, hdy: -1, wdx: 1, wdy: 1, fam: `${famBase}_4` },
     { role: 'blacksmith', hdx: 3, hdy: -1, wdx: 2, wdy: 0, fam: `${famBase}_2` },
+    { role: 'hunter', hdx: 4, hdy: 0, wdx: 4, wdy: -1, fam: `${famBase}_3` },
     { role: 'woodcutter', hdx: 4, hdy: 1, wdx: 3, wdy: 1, fam: `${famBase}_3` },
     { role: 'fisherman', hdx: -3, hdy: 2, wdx: -2, wdy: 2, fam: `${famBase}_4` },
-    { role: 'cook', hdx: 1, hdy: 2, wdx: 0, wdy: 1, fam: `${famBase}_1` },
-    { role: 'citizen', hdx: -1, hdy: 2, wdx: 1, wdy: 0, fam: `${famBase}_4` },
+    { role: 'alchemist', hdx: 2, hdy: 2, wdx: 2, wdy: 1, fam: `${famBase}_2` },
     { role: 'child', hdx: 1, hdy: 2, wdx: 0, wdy: 2, fam: `${famBase}_1` },
     { role: 'child', hdx: -2, hdy: -1, wdx: -1, wdy: 2, fam: `${famBase}_4` },
   ];
@@ -278,8 +346,10 @@ function populatePlayerVillageExtras(pop: WorldPopulationState, village: Village
   const extras: { role: WorldNpcRole; name: string; hdx: number; hdy: number; wdx: number; wdy: number; fam: string }[] = [
     { role: 'village_chief', name: 'Tetua Aldwin', hdx: 3, hdy: -2, wdx: 0, wdy: -1, fam: 'fam_elaria_chief' },
     { role: 'woodcutter', name: 'Joko Penebang', hdx: -4, hdy: 2, wdx: -5, wdy: 1, fam: 'fam_elaria_wood' },
+    { role: 'hunter', name: 'Gara Pemburu', hdx: -5, hdy: -1, wdx: -6, wdy: -2, fam: 'fam_elaria_wood' },
+    { role: 'alchemist', name: 'Sora Alkemis', hdx: 2, hdy: -3, wdx: 2, wdy: -1, fam: 'fam_elaria_chief' },
+    { role: 'wandering_trader', name: 'Zain Keliling', hdx: -2, hdy: 2, wdx: -1, wdy: 2, fam: 'fam_elaria_civ' },
     { role: 'citizen', name: 'Warga Sinta', hdx: 2, hdy: 2, wdx: -2, wdy: 0, fam: 'fam_elaria_civ' },
-    { role: 'citizen', name: 'Warga Bagus', hdx: -3, hdy: -2, wdx: 1, wdy: 1, fam: 'fam_elaria_civ' },
     { role: 'child', name: 'Lili', hdx: 2, hdy: 2, wdx: 1, wdy: 0, fam: 'fam_elaria_civ' },
     { role: 'child', name: 'Tino', hdx: 3, hdy: -2, wdx: -1, wdy: 1, fam: 'fam_elaria_chief' },
   ];
@@ -335,11 +405,15 @@ function populateImperialLocations(pop: WorldPopulationState, empire: EmpireStat
         { role: 'guard', name: 'Penjaga Penjara Garen', hdx: 5, hdy: 8, wdx: 4, wdy: 7, fam: `${fb}_mil` },
         // Market & Crafts
         { role: 'merchant', name: 'Hendrik Koinmas', hdx: -4, hdy: -1, wdx: -5, wdy: 0, fam: `${fb}_merc1` },
-        { role: 'merchant', name: 'Sera Pedagang', hdx: -6, hdy: -1, wdx: -4, wdy: 1, fam: `${fb}_merc2` },
+        { role: 'wandering_trader', name: 'Zain Karavan', hdx: -6, hdy: -1, wdx: -4, wdy: 1, fam: `${fb}_merc2` },
+        { role: 'weaponsmith', name: 'Rendra Senjata', hdx: -5, hdy: 2, wdx: -3, wdy: 0, fam: `${fb}_craft` },
+        { role: 'food_seller', name: 'Bibi Sari', hdx: -3, hdy: 2, wdx: -4, wdy: 1, fam: `${fb}_merc1` },
+        { role: 'alchemist', name: 'Tabib Elena', hdx: 2, hdy: 2, wdx: 2, wdy: 1, fam: `${fb}_shrine` },
         { role: 'blacksmith', name: 'Bram Besitua', hdx: -5, hdy: 3, wdx: -3, wdy: 1, fam: `${fb}_craft` },
         { role: 'artisan', name: 'Talia Perisai', hdx: -4, hdy: 3, wdx: -2, wdy: 0, fam: `${fb}_craft` },
         { role: 'cook', name: 'Koki Mirna', hdx: -3, hdy: 3, wdx: -4, wdy: 2, fam: `${fb}_merc1` },
         { role: 'farmer', name: 'Petani Darma', hdx: -7, hdy: 3, wdx: -5, wdy: 5, fam: `${fb}_civ1` },
+        { role: 'hunter', name: 'Pemburu Tara', hdx: -6, hdy: 5, wdx: -4, wdy: 6, fam: `${fb}_adv` },
         { role: 'fisherman', name: 'Nelayan Oren', hdx: -6, hdy: 7, wdx: -5, wdy: 7, fam: `${fb}_civ2` },
         // Sanctuary (fictional worship) & Adventurers
         { role: 'priest', name: 'Pendeta Caelum', hdx: 2, hdy: 7, wdx: 2, wdy: 6, fam: `${fb}_shrine` },
@@ -462,6 +536,91 @@ function populateSmallKingdoms(pop: WorldPopulationState, kingdoms: SmallKingdom
 }
 
 /**
+ * Populates High Elf & Dark Elf settlements with leaders, archers, mages, rangers, traders, and citizens.
+ */
+function populateElfSettlements(pop: WorldPopulationState, elfCiv: ElfCivilizationState, seed: number): void {
+  for (let i = 0; i < elfCiv.settlements.length; i++) {
+    const s = elfCiv.settlements[i];
+    if (pop.populatedSettlementIds.includes(s.id)) continue;
+    const rng = createRng(seed + s.mapTx * 61 + s.mapTy * 23 + i * 97);
+    const isDark = s.faction === 'dark_elf';
+    const roles: { role: WorldNpcRole; name?: string; hdx: number; hdy: number; wdx: number; wdy: number }[] = [
+      { role: 'monarch', name: s.leaderName, hdx: 0, hdy: -3, wdx: 0, wdy: -2 },
+      { role: 'elf_archer', hdx: -3, hdy: 3, wdx: -2, wdy: 3 },
+      { role: 'elf_archer', hdx: 3, hdy: 3, wdx: 2, wdy: 3 },
+      { role: 'elf_mage', hdx: -2, hdy: -2, wdx: -1, wdy: 0 },
+      { role: 'elf_ranger', hdx: 2, hdy: -2, wdx: 3, wdy: 0 },
+      { role: 'merchant', hdx: -2, hdy: 2, wdx: -2, wdy: 2 },
+      { role: 'alchemist', hdx: 3, hdy: 1, wdx: 2, wdy: 1 },
+      { role: 'guard', hdx: 0, hdy: 4, wdx: 0, wdy: 4 },
+      { role: 'citizen', hdx: -3, hdy: -1, wdx: -1, wdy: 1 },
+    ];
+    for (let ri = 0; ri < roles.length; ri++) {
+      const r = roles[ri];
+      const npc = makeNpc(pop, {
+        name: r.name ?? pick(ELF_NAMES, rng),
+        role: r.role,
+        settlementId: s.id,
+        settlementKind: isDark ? 'dark_elf' : 'high_elf',
+        faction: s.faction,
+        centerTx: s.mapTx,
+        centerTy: s.mapTy,
+        homeDx: r.hdx,
+        homeDy: r.hdy,
+        workDx: r.wdx,
+        workDy: r.wdy,
+        familyId: `fam_${s.id}_${ri % 3}`,
+        rng,
+      });
+      pop.npcs.push(npc);
+    }
+    pop.populatedSettlementIds.push(s.id);
+  }
+}
+
+/**
+ * Populates Goblin Tribes with chiefs, traders, warriors, and thieves reflecting tribe disposition.
+ */
+function populateGoblinTribes(pop: WorldPopulationState, tribes: GoblinTribe[], seed: number): void {
+  for (let i = 0; i < tribes.length; i++) {
+    const t = tribes[i];
+    if (pop.populatedSettlementIds.includes(t.id)) continue;
+    const rng = createRng(seed + t.mapTx * 37 + t.mapTy * 41 + i * 59);
+    const baseDisp: GoblinDisposition =
+      t.relationScore >= 20 ? 'friendly' : t.relationScore <= -25 ? 'aggressive' : 'neutral';
+    const roles: { role: WorldNpcRole; hdx: number; hdy: number; wdx: number; wdy: number; disp?: GoblinDisposition }[] = [
+      { role: 'goblin_chief', hdx: 0, hdy: -2, wdx: 0, wdy: -1, disp: baseDisp },
+      { role: 'goblin_trader', hdx: -2, hdy: 0, wdx: -2, wdy: 0, disp: baseDisp === 'aggressive' ? 'neutral' : 'friendly' },
+      { role: 'goblin_warrior', hdx: -3, hdy: 3, wdx: -2, wdy: 3, disp: baseDisp },
+      { role: 'goblin_warrior', hdx: 3, hdy: 3, wdx: 2, wdy: 3, disp: baseDisp },
+      { role: 'goblin_thief', hdx: 3, hdy: -1, wdx: 2, wdy: 1, disp: 'neutral' },
+      { role: 'woodcutter', hdx: -3, hdy: -2, wdx: -3, wdy: -1, disp: baseDisp === 'aggressive' ? 'neutral' : baseDisp },
+    ];
+    for (let ri = 0; ri < roles.length; ri++) {
+      const r = roles[ri];
+      const npc = makeNpc(pop, {
+        name: pick(GOBLIN_NAMES, rng),
+        role: r.role,
+        settlementId: t.id,
+        settlementKind: 'goblin',
+        faction: 'goblin',
+        centerTx: t.mapTx,
+        centerTy: t.mapTy,
+        homeDx: r.hdx,
+        homeDy: r.hdy,
+        workDx: r.wdx,
+        workDy: r.wdy,
+        familyId: `fam_${t.id}_${ri % 2}`,
+        rng,
+      });
+      npc.disposition = r.disp ?? baseDisp;
+      pop.npcs.push(npc);
+    }
+    pop.populatedSettlementIds.push(t.id);
+  }
+}
+
+/**
  * Ensures EVERY settlement in the world (current save OR new game!) has a complete living NPC population.
  * Safe to call repeatedly — NEVER removes existing saved NPCs.
  */
@@ -470,7 +629,9 @@ export function ensureWorldPopulation(
   village: VillageState,
   civ: CivilizationState,
   empire: EmpireState | undefined,
-  seed: number
+  seed: number,
+  elfCiv?: ElfCivilizationState,
+  goblinTribes?: GoblinTribe[]
 ): WorldPopulationState {
   if (!lw.worldPopulation) {
     lw.worldPopulation = createEmptyWorldPopulationState();
@@ -489,6 +650,12 @@ export function ensureWorldPopulation(
     populateImperialLocations(pop, empire, seed);
   }
   populateSmallKingdoms(pop, lw.kingdoms, seed);
+  if (elfCiv) {
+    populateElfSettlements(pop, elfCiv, seed);
+  }
+  if (goblinTribes && goblinTribes.length > 0) {
+    populateGoblinTribes(pop, goblinTribes, seed);
+  }
   return pop;
 }
 
@@ -500,7 +667,9 @@ export function getSettlementAnchor(
   village: VillageState,
   civ: CivilizationState,
   empire: EmpireState | undefined,
-  lw: LivingWorldState
+  lw: LivingWorldState,
+  elfCiv?: ElfCivilizationState,
+  goblinTribes?: GoblinTribe[]
 ): { tx: number; ty: number; name: string; radiusTiles: number } | null {
   if (settlementId === 'player_elaria') {
     return { tx: village.centerTx, ty: village.centerTy, name: 'Desa Elaria', radiusTiles: 6 };
@@ -518,6 +687,10 @@ export function getSettlementAnchor(
   }
   const kd = lw.kingdoms.find((k) => k.id === settlementId);
   if (kd) return { tx: kd.mapTx, ty: kd.mapTy, name: kd.name, radiusTiles: 5 };
+  const elf = elfCiv?.settlements.find((e) => e.id === settlementId);
+  if (elf) return { tx: elf.mapTx, ty: elf.mapTy, name: elf.name, radiusTiles: 6 };
+  const gob = goblinTribes?.find((t) => t.id === settlementId);
+  if (gob) return { tx: gob.mapTx, ty: gob.mapTy, name: gob.name, radiusTiles: 6 };
   return null;
 }
 
@@ -537,13 +710,19 @@ export function stepWorldPopulation(
   village: VillageState,
   civ: CivilizationState,
   empire: EmpireState | undefined,
-  lw: LivingWorldState
+  lw: LivingWorldState,
+  weather: WeatherType = 'clear',
+  elfCiv?: ElfCivilizationState,
+  goblinTribes?: GoblinTribe[]
 ): void {
   if (!pop || pop.npcs.length === 0) return;
   const ACTIVE_SQ = 980 * 980;
   const DANGER_SQ = 210 * 210;
-  const hour = Math.floor(((minute % 1440) + 1440) % 1440 / 60);
-  const isNight = hour >= 21 || hour < 5;
+  const hour = Math.floor((((minute % 1440) + 1440) % 1440) / 60);
+  const isNight = hour >= 20 || hour < 6;
+  const isEvening = hour >= 16 && hour < 20;
+  const isMorning = hour >= 6 && hour < 11;
+  const isBadWeather = weather === 'rain' || weather === 'storm';
   const isMealHour = (hour >= 12 && hour < 13) || (hour >= 18 && hour < 19);
 
   for (let i = 0; i < pop.npcs.length; i++) {
@@ -551,14 +730,52 @@ export function stepWorldPopulation(
     if (!npc.alive) continue;
     const dxP = npc.x - playerX;
     const dyP = npc.y - playerY;
-    if (dxP * dxP + dyP * dyP > ACTIVE_SQ) continue; // LOD cull: zero CPU for distant NPCs!
+    if (dxP * dxP + dyP * dyP > ACTIVE_SQ) {
+      // Lightweight distant lighting toggle (negligible cost, keeps night windows accurate!)
+      const shouldBeLit = isNight || isEvening;
+      npc.homeLampLit = shouldBeLit;
+      npc.carryingTorch = false;
+      continue;
+    }
 
     if (npc.speechTimer && npc.speechTimer > 0) {
       npc.speechTimer -= dt;
       if (npc.speechTimer <= 0) npc.speechText = undefined;
     }
 
-    const isFighter = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer';
+    const isFighter =
+      npc.role === 'guard' ||
+      npc.role === 'soldier' ||
+      npc.role === 'adventurer' ||
+      npc.role === 'elf_archer' ||
+      npc.role === 'elf_ranger' ||
+      npc.role === 'goblin_warrior';
+    const isNomad = npc.role === 'wandering_trader' || npc.role === 'adventurer';
+    const isShopkeeper =
+      npc.role === 'merchant' ||
+      npc.role === 'food_seller' ||
+      npc.role === 'weaponsmith' ||
+      npc.role === 'blacksmith' ||
+      npc.role === 'alchemist' ||
+      npc.role === 'goblin_trader';
+
+    // Explicit dynamic lighting behavior: NPCs physically light/extinguish lamps & carry torches!
+    if (isNight || isEvening) {
+      if (isFighter || isNomad) {
+        npc.carryingTorch = true;
+        npc.lightingTask = 'light_torch';
+        npc.homeLampLit = true;
+      } else {
+        const homeDist = Math.hypot((npc.homeTx + 0.5) * TILE_SIZE - npc.x, (npc.homeTy + 0.5) * TILE_SIZE - npc.y);
+        npc.carryingTorch = homeDist > 20;
+        npc.homeLampLit = homeDist <= 28 || isNight;
+        npc.lightingTask = npc.homeLampLit ? null : 'light_lamp';
+      }
+    } else {
+      npc.carryingTorch = false;
+      npc.homeLampLit = false;
+      npc.lightingTask = null;
+    }
 
     // Check nearby real danger
     let nearestThreat: { x: number; y: number } | null = null;
@@ -575,7 +792,7 @@ export function stepWorldPopulation(
     }
 
     if (nearestThreat) {
-      if (isFighter) {
+      if (isFighter || npc.personality === 'brave') {
         npc.activity = 'defending';
         npc.targetX = nearestThreat.x;
         npc.targetY = nearestThreat.y;
@@ -595,52 +812,74 @@ export function stepWorldPopulation(
           npc.speechTimer = 2.5;
         }
       }
-    } else if (isNight && !isFighter) {
-      // Return home to sleep at night!
+    } else if ((isNight || (isBadWeather && !isFighter)) && !isFighter && !isNomad) {
+      // Civilians shelter indoors during rain/storm or sleep at night with lamp lit
       npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
       npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
       const hd = Math.hypot(npc.targetX - npc.x, npc.targetY - npc.y);
-      npc.activity = hd < 14 ? 'sleeping' : 'walking';
+      npc.activity = hd < 16 ? (isNight ? 'sleeping' : 'resting') : 'walking';
     } else {
       npc.activityTimer -= dt;
       if (npc.activityTimer <= 0) {
-        const anchor = getSettlementAnchor(npc.settlementId, village, civ, empire, lw);
+        const anchor = getSettlementAnchor(npc.settlementId, village, civ, empire, lw, elfCiv, goblinTribes);
         const radPx = (anchor?.radiusTiles ?? 5) * TILE_SIZE * 0.72;
         const cxPx = ((anchor?.tx ?? npc.workTx) + 0.5) * TILE_SIZE;
         const cyPx = ((anchor?.ty ?? npc.workTy) + 0.5) * TILE_SIZE;
         const roll = Math.random();
 
-        if (isMealHour && !isFighter && roll < 0.45) {
+        if (isFighter) {
+          // Guards & soldiers patrol gates/perimeter and light torches at night
+          npc.activity = isNight ? 'lighting' : 'patrolling';
+          const ang = Math.random() * Math.PI * 2;
+          const dist = radPx * (0.68 + Math.random() * 0.35);
+          npc.targetX = cxPx + Math.cos(ang) * dist;
+          npc.targetY = cyPx + Math.sin(ang) * dist;
+          npc.activityTimer = 4 + Math.random() * 4;
+        } else if (isEvening) {
+          // Evening: shops close, residents head home or gather at plaza
+          if (roll < 0.55 || npc.personality === 'cautious' || npc.personality === 'lazy') {
+            npc.activity = 'lighting';
+            npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
+            npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
+          } else {
+            npc.activity = 'socializing';
+            npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.55;
+            npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.55;
+          }
+          npc.activityTimer = 4.5 + Math.random() * 4;
+        } else if (isMealHour && roll < 0.45) {
           npc.activity = 'eating';
           npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
           npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
           npc.activityTimer = 4 + Math.random() * 4;
-        } else if (npc.role === 'priest' || (roll < 0.14 && npc.settlementId === 'emp_capital')) {
+        } else if (npc.role === 'child') {
+          npc.activity = 'socializing';
+          npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.7;
+          npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.7;
+          npc.activityTimer = 2.6 + Math.random() * 2.5;
+        } else if (npc.role === 'priest' || (roll < 0.1 && npc.settlementId === 'emp_capital')) {
           npc.activity = 'praying';
           npc.targetX = cxPx + 2.35 * TILE_SIZE + (Math.random() - 0.5) * 32;
           npc.targetY = cyPx + 7.2 * TILE_SIZE;
           npc.activityTimer = 5 + Math.random() * 4;
-        } else if (roll < 0.42) {
-          // Work at assigned job station
-          npc.activity = npc.role === 'merchant' ? 'trading' : 'working';
+        } else if (isMorning || (isShopkeeper && roll < 0.65) || roll < 0.48) {
+          npc.activity = isShopkeeper ? 'trading' : npc.role === 'hunter' || npc.role === 'woodcutter' ? 'gathering' : 'working';
           npc.targetX = (npc.workTx + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
           npc.targetY = (npc.workTy + 0.5 + (Math.random() - 0.5) * 1.4) * TILE_SIZE;
           npc.activityTimer = 4 + Math.random() * 5;
-        } else if (roll < 0.68) {
-          // Walk around settlement streets & plaza
-          npc.activity = 'walking';
+        } else if (roll < 0.74) {
+          npc.activity = isNomad ? 'traveling' : 'walking';
           const ang = Math.random() * Math.PI * 2;
           const dist = Math.random() * radPx;
           npc.targetX = cxPx + Math.cos(ang) * dist;
           npc.targetY = cyPx + Math.sin(ang) * dist;
           npc.activityTimer = 3.5 + Math.random() * 4;
         } else {
-          // Socialize & chat with neighbors
           npc.activity = 'socializing';
           npc.targetX = cxPx + (Math.random() - 0.5) * radPx * 0.6;
           npc.targetY = cyPx + (Math.random() - 0.5) * radPx * 0.6;
           npc.activityTimer = 3 + Math.random() * 3.5;
-          if (!npc.speechText && Math.random() < 0.55) {
+          if (!npc.speechText && Math.random() < 0.5) {
             const lines = ROLE_SPEECH[npc.role];
             npc.speechText = lines[Math.floor(Math.random() * lines.length)];
             npc.speechTimer = 3.2;
@@ -1041,6 +1280,19 @@ export function drawSettlementNpcSprite(
   const ex = npc.facingLeft ? x - 2 : x + 1;
   ctx.fillStyle = '#1b1410';
   ctx.fillRect(ex, headTop + 4, 1, 1);
+
+  // Visible handheld torch / lantern when outdoors at night!
+  if (npc.carryingTorch && npc.activity !== 'sleeping') {
+    const tx = npc.facingLeft ? x - 7 : x + 6;
+    const ty = bodyTop + 1;
+    ctx.fillStyle = '#5c3c22';
+    ctx.fillRect(tx, ty, 2, 9);
+    const flick = Math.sin(animTime * 11 + npc.animTime) > 0;
+    ctx.fillStyle = npc.faction === 'high_elf' ? '#7dffd4' : npc.faction === 'dark_elf' ? '#d18cff' : '#ff8c2b';
+    ctx.fillRect(tx - 1, ty - (flick ? 4 : 3), 4, 4);
+    ctx.fillStyle = '#fff3b0';
+    ctx.fillRect(tx, ty - 2, 2, 2);
+  }
 
   // Sleeping indicator
   if (npc.activity === 'sleeping') {

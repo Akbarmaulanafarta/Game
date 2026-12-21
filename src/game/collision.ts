@@ -214,6 +214,10 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
       return 'Open';
     case 'repair_building':
       return 'Repair';
+    case 'world_npc':
+      return 'Talk';
+    case 'toggle_lamp':
+      return fullLabel?.toLowerCase().includes('nyalakan') || fullLabel?.toLowerCase().includes('light') ? 'Light' : 'Dim';
   }
 }
 
@@ -226,6 +230,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
       return 0;
     case 'npc':
     case 'villager':
+    case 'world_npc':
       return 1;
     case 'chest':
     case 'treasure':
@@ -238,6 +243,8 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'watchtower':
     case 'read':
     case 'repair':
+    case 'enter_door':
+    case 'toggle_lamp':
       return 2;
     case 'pick_fruit':
       return 3;

@@ -2,13 +2,17 @@ import { TILE_SIZE, VILLAGE_BUILDING_DEFS } from './constants';
 import {
   type BedQuality,
   type ChildState,
+  type FactionId,
   type FurnitureKind,
   type HouseInterior,
+  type InteriorCulture,
   type InteriorFurniture,
+  type InteriorSocialTier,
   type ItemId,
   type PlayerAppearance,
   type PlayerHouseType,
   type PlayerState,
+  type SettlementNpcEntity,
   type VillageBuilding,
   type Villager,
 } from './types';
@@ -106,6 +110,10 @@ export function getFurnitureLabel(kind: FurnitureKind): string {
       return 'Workbench';
     case 'cooking_station':
       return 'Cooking Station';
+    case 'lamp':
+      return 'Lampu / Obor';
+    case 'banner':
+      return 'Spanduk Budaya';
   }
 }
 
@@ -150,6 +158,8 @@ export function createVillageInterior(
   if (building.type === 'merchant_house' || building.type === 'community_hall') {
     furniture.push({ id: `${id}_bs2`, kind: 'bookshelf', tx: roomW - 2, ty: 1, ownedByVillage: true });
   }
+  furniture.push({ id: `${id}_lamp`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: true });
+  furniture.push({ id: `${id}_lamp2`, kind: 'lamp', tx: roomW - 4, ty: roomH - 3, ownedByVillage: true, lit: true });
 
   return {
     id,
@@ -166,6 +176,160 @@ export function createVillageInterior(
     furniture,
     floorTint: isStone ? '#8a857f' : '#a87d52',
     wallTint: isStone ? '#676468' : '#7b5539',
+    culture: 'villager',
+    socialTier: building.type === 'merchant_house' ? 'merchant' : building.type === 'blacksmith_workshop' ? 'artisan' : 'common',
+    faction: 'village',
+    lampLit: true,
+    isTrespassRestricted: building.type !== 'community_hall' && building.type !== 'blacksmith_workshop',
+    ownerName: owner?.name,
+  };
+}
+
+const CULTURE_PALETTES: Record<
+  InteriorCulture,
+  { floor: string; wall: string; rugA: string; rugB: string; trim: string; lampGlow: string; winDay: string; winNight: string }
+> = {
+  villager: {
+    floor: '#a87d52',
+    wall: '#7b5539',
+    rugA: '#7d4448',
+    rugB: '#a85a5e',
+    trim: '#e6c57a',
+    lampGlow: '#ffd46e',
+    winDay: '#8ed2f2',
+    winNight: '#1b2747',
+  },
+  high_elf: {
+    floor: '#d8d4c8',
+    wall: '#6d8a74',
+    rugA: '#2d6a56',
+    rugB: '#53a588',
+    trim: '#f4e4a1',
+    lampGlow: '#9fffe0',
+    winDay: '#c6f6ff',
+    winNight: '#28466e',
+  },
+  dark_elf: {
+    floor: '#3f384a',
+    wall: '#2c2238',
+    rugA: '#54224f',
+    rugB: '#7d3877',
+    trim: '#c9a3f2',
+    lampGlow: '#cf8cff',
+    winDay: '#7f6d99',
+    winNight: '#1a0f2b',
+  },
+  goblin: {
+    floor: '#6b5842',
+    wall: '#4d3b2c',
+    rugA: '#694227',
+    rugB: '#875736',
+    trim: '#c79a58',
+    lampGlow: '#ff9c42',
+    winDay: '#91876a',
+    winNight: '#241a13',
+  },
+  imperial: {
+    floor: '#b5aa99',
+    wall: '#6f5f58',
+    rugA: '#8f242c',
+    rugB: '#b8353f',
+    trim: '#f5d25c',
+    lampGlow: '#ffe07d',
+    winDay: '#99d6f5',
+    winNight: '#1c2a54',
+  },
+  kingdom: {
+    floor: '#999288',
+    wall: '#525f73',
+    rugA: '#2d4b82',
+    rugB: '#4a6da8',
+    trim: '#f0cc6b',
+    lampGlow: '#ffd870',
+    winDay: '#9ed2f0',
+    winNight: '#192647',
+  },
+};
+
+export function createCulturalInterior(opts: {
+  id: string;
+  name: string;
+  culture: InteriorCulture;
+  socialTier: InteriorSocialTier;
+  faction: FactionId;
+  settlementId: string;
+  houseType: string;
+  outdoorTx: number;
+  outdoorTy: number;
+  exitWorldX: number;
+  exitWorldY: number;
+  ownerName: string;
+  isRestricted: boolean;
+  initialLampLit: boolean;
+}): HouseInterior {
+  const isGrand = opts.socialTier === 'royal' || opts.socialTier === 'noble';
+  const roomW = isGrand ? 13 : opts.socialTier === 'merchant' ? 12 : 11;
+  const roomH = isGrand ? 9 : 8;
+  const pal = CULTURE_PALETTES[opts.culture];
+  const chestId = `cchest_${opts.id}`;
+  const bedKind: FurnitureKind =
+    opts.socialTier === 'royal' || opts.socialTier === 'noble'
+      ? 'bed_luxury'
+      : opts.socialTier === 'merchant' || opts.culture === 'high_elf'
+        ? 'bed_comfortable'
+        : 'bed_simple';
+
+  const cx = Math.floor(roomW / 2);
+  const cy = Math.floor(roomH / 2);
+
+  const furniture: InteriorFurniture[] = [
+    { id: `${opts.id}_rug`, kind: 'rug', tx: cx, ty: cy, ownedByVillage: true },
+    { id: `${opts.id}_fp`, kind: 'fireplace', tx: cx, ty: 1, ownedByVillage: true, lit: opts.initialLampLit },
+    { id: `${opts.id}_bed`, kind: bedKind, tx: 2, ty: 2, ownedByVillage: true },
+    { id: `${opts.id}_chest`, kind: 'chest', tx: roomW - 2, ty: 2, ownedByVillage: true, chestId },
+    { id: `${opts.id}_tbl`, kind: 'table', tx: cx, ty: cy, ownedByVillage: true },
+    { id: `${opts.id}_ch1`, kind: 'chair', tx: cx - 1, ty: cy, ownedByVillage: true },
+    { id: `${opts.id}_ch2`, kind: 'chair', tx: cx + 1, ty: cy, ownedByVillage: true },
+    { id: `${opts.id}_cook`, kind: 'cooking_station', tx: roomW - 2, ty: roomH - 3, ownedByVillage: true },
+    { id: `${opts.id}_lamp1`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: opts.initialLampLit },
+    { id: `${opts.id}_lamp2`, kind: 'lamp', tx: roomW - 4, ty: roomH - 3, ownedByVillage: true, lit: opts.initialLampLit },
+    { id: `${opts.id}_ban`, kind: 'banner', tx: roomW - 3, ty: 1, ownedByVillage: true },
+    { id: `${opts.id}_dec`, kind: 'decoration', tx: 2, ty: roomH - 3, ownedByVillage: true },
+  ];
+
+  if (opts.socialTier === 'artisan' || opts.houseType === 'workshop' || opts.houseType === 'barracks') {
+    furniture.push({ id: `${opts.id}_wb`, kind: 'workbench', tx: 1, ty: 3, ownedByVillage: true });
+  } else {
+    furniture.push({ id: `${opts.id}_bs`, kind: 'bookshelf', tx: 1, ty: 1, ownedByVillage: true });
+  }
+  if (isGrand) {
+    furniture.push({ id: `${opts.id}_bs2`, kind: 'bookshelf', tx: roomW - 2, ty: 1, ownedByVillage: true });
+    furniture.push({ id: `${opts.id}_ban2`, kind: 'banner', tx: 2, ty: 1, ownedByVillage: true });
+  }
+
+  return {
+    id: opts.id,
+    name: opts.name,
+    ownerType: 'npc',
+    ownerId: opts.settlementId,
+    settlementId: opts.settlementId,
+    houseType: opts.houseType,
+    outdoorTx: opts.outdoorTx,
+    outdoorTy: opts.outdoorTy,
+    exitWorldX: opts.exitWorldX,
+    exitWorldY: opts.exitWorldY,
+    roomW,
+    roomH,
+    level: isGrand ? 3 : opts.socialTier === 'merchant' ? 2 : 1,
+    furniture,
+    floorTint: pal.floor,
+    wallTint: pal.wall,
+    culture: opts.culture,
+    socialTier: opts.socialTier,
+    faction: opts.faction,
+    lampLit: opts.initialLampLit,
+    isTrespassRestricted: opts.isRestricted,
+    ownerName: opts.ownerName,
   };
 }
 
@@ -245,21 +409,24 @@ function drawFurniturePiece(
   f: InteriorFurniture,
   animTime: number,
   isNight: boolean,
-  alpha = 1
+  alpha = 1,
+  culture: InteriorCulture = 'villager',
+  roomLampLit = true
 ): void {
   const x = f.tx * TILE_SIZE;
   const y = f.ty * TILE_SIZE;
+  const pal = CULTURE_PALETTES[culture];
   ctx.save();
   ctx.globalAlpha = alpha;
 
   switch (f.kind) {
     case 'rug': {
-      ctx.fillStyle = f.ownedByVillage ? '#7d4448' : '#3d6f8a';
+      ctx.fillStyle = f.ownedByVillage ? pal.rugA : '#3d6f8a';
       ctx.fillRect(x - 16, y - 10, TILE_SIZE * 2, TILE_SIZE * 1.65);
-      ctx.strokeStyle = '#e6c57a';
+      ctx.strokeStyle = pal.trim;
       ctx.lineWidth = 2;
       ctx.strokeRect(x - 12, y - 6, TILE_SIZE * 2 - 8, TILE_SIZE * 1.65 - 8);
-      ctx.fillStyle = f.ownedByVillage ? '#a85a5e' : '#5390ad';
+      ctx.fillStyle = f.ownedByVillage ? pal.rugB : '#5390ad';
       ctx.fillRect(x - 4, y + 2, TILE_SIZE * 2 - 24, TILE_SIZE * 1.65 - 24);
       break;
     }
@@ -397,6 +564,40 @@ function drawFurniturePiece(
       ctx.fillRect(x + 10, y + 10, 12, 3);
       break;
     }
+    case 'lamp': {
+      const lit = (f.lit ?? roomLampLit) && roomLampLit;
+      // Stand / lantern post
+      ctx.fillStyle = '#3b281a';
+      ctx.fillRect(x + 13, y + 12, 6, 16);
+      ctx.fillStyle = '#5c3f26';
+      ctx.fillRect(x + 10, y + 25, 12, 3);
+      // Lantern frame
+      ctx.fillStyle = culture === 'high_elf' ? '#dce8e0' : culture === 'imperial' ? '#d4b04c' : '#2f2926';
+      ctx.fillRect(x + 9, y + 2, 14, 12);
+      ctx.fillStyle = lit ? pal.lampGlow : '#4a4e57';
+      ctx.fillRect(x + 11, y + 4, 10, 8);
+      if (lit) {
+        const flick = Math.sin(animTime * 7 + f.tx) * 6;
+        const glowR = (isNight ? 96 : 54) + flick * 0.4;
+        ctx.save();
+        ctx.globalAlpha = alpha * (isNight ? 0.55 : 0.25);
+        ctx.drawImage(getFireplaceGlowCanvas(), x + 16 - glowR, y + 8 - glowR, glowR * 2, glowR * 2);
+        ctx.restore();
+      }
+      break;
+    }
+    case 'banner': {
+      ctx.fillStyle = '#4f3822';
+      ctx.fillRect(x + 5, y - 4, 22, 3);
+      ctx.fillStyle = pal.rugA;
+      ctx.fillRect(x + 7, y - 1, 18, 22);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(x + 13, y + 4, 6, 10);
+      ctx.fillStyle = pal.rugA;
+      ctx.fillRect(x + 7, y + 21, 6, 4);
+      ctx.fillRect(x + 19, y + 21, 6, 4);
+      break;
+    }
   }
   ctx.restore();
 }
@@ -416,11 +617,16 @@ export function renderHouseInterior(
   sleepFade: number,
   playerRenderX?: number,
   playerRenderY?: number,
-  dpr = 1
+  dpr = 1,
+  ownerNpc?: SettlementNpcEntity | null
 ): void {
   // Deep cozy outer backdrop
   ctx.fillStyle = '#181312';
   ctx.fillRect(0, 0, canvasW, canvasH);
+
+  const culture: InteriorCulture = interior.culture ?? 'villager';
+  const pal = CULTURE_PALETTES[culture];
+  const lampLit = interior.lampLit ?? true;
 
   const { ox, oy, scale } = findInteriorOrigin(canvasW, canvasH, interior);
   const roomWpx = interior.roomW * TILE_SIZE;
@@ -466,18 +672,18 @@ export function renderHouseInterior(
   ctx.fillStyle = 'rgba(255,255,255,0.08)';
   ctx.fillRect(0, 0, roomWpx, 4);
 
-  // Two glowing windows on north wall
+  // Two cultural windows on north wall
   const winXs = [2.5 * TILE_SIZE, (interior.roomW - 3.5) * TILE_SIZE];
   for (const wx of winXs) {
-    ctx.fillStyle = '#3d281a';
+    ctx.fillStyle = culture === 'imperial' ? '#d4b04c' : culture === 'high_elf' ? '#e8ede8' : '#3d281a';
     ctx.fillRect(wx, 6, 30, 22);
-    ctx.fillStyle = isNight ? '#1b2747' : '#8ed2f2';
+    ctx.fillStyle = isNight ? pal.winNight : pal.winDay;
     ctx.fillRect(wx + 3, 9, 24, 16);
-    ctx.fillStyle = '#3d281a';
+    ctx.fillStyle = culture === 'goblin' ? '#2e2218' : '#3d281a';
     ctx.fillRect(wx + 14, 9, 2, 16);
     ctx.fillRect(wx + 3, 16, 24, 2);
     if (isNight) {
-      ctx.fillStyle = '#ffe999';
+      ctx.fillStyle = pal.lampGlow;
       ctx.fillRect(wx + 20, 12, 2, 2);
     }
   }
@@ -496,7 +702,7 @@ export function renderHouseInterior(
 
   // Rugs rendered first under everything
   for (const f of interior.furniture) {
-    if (f.kind === 'rug') drawFurniturePiece(ctx, f, animTime, isNight);
+    if (f.kind === 'rug') drawFurniturePiece(ctx, f, animTime, isNight, 1, culture, lampLit);
   }
 
   // Tile selection highlight + furniture ghost preview
@@ -530,7 +736,34 @@ export function renderHouseInterior(
     if (f.kind === 'rug') continue;
     drawables.push({
       y: f.ty * TILE_SIZE + (f.kind === 'fireplace' ? 8 : 20),
-      draw: () => drawFurniturePiece(ctx, f, animTime, isNight),
+      draw: () => drawFurniturePiece(ctx, f, animTime, isNight, 1, culture, lampLit),
+    });
+  }
+
+  // Render NPC homeowner inside their home when appropriate
+  if (ownerNpc) {
+    const oxNpc = (interior.roomW - 3.2) * TILE_SIZE;
+    const oyNpc = 4.2 * TILE_SIZE;
+    drawables.push({
+      y: oyNpc,
+      draw: () => {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(oxNpc - 6, oyNpc + 3, 12, 4);
+        ctx.fillStyle = ownerNpc.tunicColor;
+        ctx.fillRect(oxNpc - 5, oyNpc - 12, 10, 14);
+        ctx.fillStyle = ownerNpc.skinColor;
+        ctx.fillRect(oxNpc - 4, oyNpc - 20, 8, 8);
+        ctx.fillStyle = ownerNpc.hairColor;
+        ctx.fillRect(oxNpc - 4, oyNpc - 21, 8, 3);
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffe9a8';
+        ctx.fillText(ownerNpc.name, oxNpc, oyNpc - 26);
+        if (isNight) {
+          ctx.fillStyle = '#b8e0ff';
+          ctx.fillText('zZ', oxNpc + 8, oyNpc - 20 - Math.round((animTime * 4) % 5));
+        }
+      },
     });
   }
 
@@ -593,9 +826,12 @@ export function renderHouseInterior(
   drawables.sort((a, b) => a.y - b.y);
   for (const d of drawables) d.draw();
 
-  // Gentle night interior dimming
+  // Dynamic night interior dimming driven by lamp state!
   if (isNight) {
-    ctx.fillStyle = 'rgba(18, 22, 48, 0.22)';
+    ctx.fillStyle = lampLit ? 'rgba(18, 22, 48, 0.16)' : 'rgba(8, 12, 32, 0.62)';
+    ctx.fillRect(0, 0, roomWpx, roomHpx);
+  } else if (!lampLit) {
+    ctx.fillStyle = 'rgba(16, 18, 28, 0.08)';
     ctx.fillRect(0, 0, roomWpx, roomHpx);
   }
 

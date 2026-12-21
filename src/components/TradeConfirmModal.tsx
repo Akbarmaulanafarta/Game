@@ -15,7 +15,7 @@ export function TradeConfirmModal({ trade, processing, engine }: TradeConfirmMod
   const [extraAck, setExtraAck] = useState(false);
 
   const def = ITEMS[trade.itemId];
-  const isBuy = trade.kind !== 'sell_slot';
+  const isBuy = trade.kind !== 'sell_slot' && trade.kind !== 'sell_world_npc';
   const canConfirm =
     !processing &&
     trade.status === 'pending' &&
