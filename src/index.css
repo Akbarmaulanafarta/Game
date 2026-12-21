@@ -114,7 +114,10 @@
   bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
 }
 .hud-controls-bottom-mobile {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 68px);
+}
+.hud-controls-bottom-barn {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 114px);
 }
 
 @media (min-width: 640px) {
@@ -131,7 +134,10 @@
     bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
   }
   .hud-controls-bottom-mobile {
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  }
+  .hud-controls-bottom-barn {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 124px);
   }
 }
 

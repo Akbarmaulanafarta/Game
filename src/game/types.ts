@@ -77,6 +77,7 @@ export type ObjectType =
   | 'cooking_station'
   | 'wooden_house'
   | 'stone_house'
+  | 'abandoned_house'
   | 'wooden_fence'
   | 'wooden_wall'
   | 'stone_wall'
@@ -90,7 +91,8 @@ export type ObjectType =
   | 'underwater_kelp'
   | 'underwater_coral'
   | 'underwater_pearl'
-  | 'sunken_chest';
+  | 'sunken_chest'
+  | 'livestock_barn';
 
 export type ItemCategory =
   | 'resource'
@@ -341,7 +343,24 @@ export type ItemId =
   | 'ogre_warhorn'
   | 'abyssal_elixir'
   | 'blood_totem'
-  | 'human_flesh';
+  | 'human_flesh'
+  // Swamp, Arson & Utility Items
+  | 'inferno_flask'
+  | 'swamp_boots'
+  | 'crowbar'
+  | 'swamp_moss'
+  | 'sulfur_tar'
+  | 'bog_lotus'
+  // Bangunan Ternak, Daun & Daging
+  | 'leaf'
+  | 'chicken_meat'
+  | 'beef'
+  | 'mutton'
+  | 'egg'
+  | 'milk'
+  | 'wool'
+  | 'animal_feed'
+  | 'livestock_barn_kit';
 
 export interface ItemDef {
   id: ItemId;
@@ -425,6 +444,9 @@ export interface WorldObject {
   flashTimer: number;
   regrowDay?: number;
   chestId?: string;
+  locked?: boolean;
+  burningTimer?: number;
+  burnDps?: number;
 }
 
 export type HairStyle = 'short' | 'bob' | 'long' | 'spiky';
@@ -740,7 +762,7 @@ export type FurnitureKind =
   | 'lamp'
   | 'banner';
 
-export type InteriorCulture = 'villager' | 'high_elf' | 'dark_elf' | 'goblin' | 'imperial' | 'kingdom';
+export type InteriorCulture = 'villager' | 'high_elf' | 'dark_elf' | 'goblin' | 'imperial' | 'kingdom' | 'abandoned';
 export type InteriorSocialTier = 'common' | 'artisan' | 'merchant' | 'noble' | 'royal';
 
 export interface InteriorFurniture {
@@ -751,6 +773,7 @@ export interface InteriorFurniture {
   ownedByVillage: boolean;
   chestId?: string;
   looted?: boolean;
+  locked?: boolean;
   lit?: boolean;
 }
 
@@ -787,6 +810,8 @@ export interface HouseInterior {
   exitWorldY?: number;
   settlementId?: string;
   isPrisonCell?: boolean;
+  isAbandoned?: boolean;
+  isLivestockBarn?: boolean;
 }
 
 export type ChildStage = 'baby' | 'toddler' | 'child' | 'adult' | 'elder';
@@ -1590,6 +1615,8 @@ export interface OgreUnit {
   id: string;
   name: string;
   role: 'king' | 'guard' | 'raider';
+  villageId?: string;
+  trained?: boolean;
   x: number;
   y: number;
   homeX: number;
@@ -1600,6 +1627,35 @@ export interface OgreUnit {
   attackCd: number;
   alive: boolean;
   facing: 1 | -1;
+}
+
+export interface OgreVillageEntry {
+  id: string;
+  name: string;
+  chiefName: string;
+  x: number;
+  y: number;
+  radius: number;
+  hostileToEmpire: boolean;
+  coalitionActive: boolean;
+  kingAlive: boolean;
+  playerIsKing: boolean;
+  captives: number;
+  fleshStock: number;
+  barracksBuilt: boolean;
+  trainingLevel: number;
+  regularTroops: number;
+  trainedTroops: number;
+  morale: number;
+  defeated?: boolean;
+  rivalryTargets: string[];
+  warWins: number;
+}
+
+export interface OgreRivalryWarState {
+  attackerId: string;
+  defenderId: string;
+  progress: number;
 }
 
 export interface OgreVillageState {
@@ -1621,6 +1677,11 @@ export interface OgreVillageState {
     timer: number;
     ended: boolean;
   };
+  villages?: OgreVillageEntry[];
+  selectedVillageId?: string;
+  activeRivalryWar?: OgreRivalryWarState | null;
+  lastWarResult?: string | null;
+  empireDefensePower?: number;
 }
 
 export interface FiveGodDuelUnit {
@@ -2921,6 +2982,8 @@ export interface HudSnapshot {
   ogreCoalition?: boolean;
   conqueredTerritories?: string[];
   nearOgreVillage?: boolean;
+  hasSwampBoots?: boolean;
+  inSwampMud?: boolean;
   royalGuardsActiveCount?: number;
   restoreEnergyBlockCount?: number;
   hasRelicDevil?: boolean;
@@ -2929,6 +2992,7 @@ export interface HudSnapshot {
   ghostDemonHp?: number;
   ghostDemonMaxHp?: number;
   demonEndingState?: DemonEndingState;
+  activeBarn?: ActiveBarnSnapshot | null;
 }
 
 export interface PerfSnapshot {
@@ -3200,6 +3264,10 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   conqueredTerritories?: string[];
   ogreVillageState?: OgreVillageState;
   elderDead?: boolean;
+  buildingDamages?: { tx: number; ty: number; hp: number; maxHp: number; burningTimer?: number }[];
+  unlockedInteriorChests?: string[];
+  ranch?: unknown; // kept optional for backward compatibility with old saves
+  livestockBarns?: Record<string, BarnAnimal[]>;
 }
 
 // ============================================================
@@ -3599,5 +3667,30 @@ export interface WorldRumorEntry {
   kind: 'economy' | 'grudge' | 'politics' | 'weather';
 }
 
+// ============================================================
+// Simple Enterable Bangunan Ternak (Ayam, Sapi, Domba)
+// ============================================================
 
+export type BarnAnimalSpecies = 'chicken' | 'cow' | 'sheep';
+export type BarnFeedItemId = 'leaf' | 'wildflower' | 'animal_feed';
+export type BarnMeatItemId = 'chicken_meat' | 'beef' | 'mutton' | 'raw_meat';
 
+export interface BarnAnimal {
+  id: string;
+  species: BarnAnimalSpecies;
+  name: string;
+  fed: number; // how many feed points accumulated
+  feedsNeeded: number; // ready to harvest when fed >= feedsNeeded
+  ready: boolean;
+  addedDay: number;
+  seed: number;
+}
+
+export interface ActiveBarnSnapshot {
+  interiorId: string;
+  name: string;
+  animals: BarnAnimal[];
+  leafCount: number;
+  flowerCount: number;
+  feedCount: number;
+}

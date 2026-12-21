@@ -36,6 +36,7 @@ interface TouchControlsProps {
   onCastMagicBolt?: () => void;
   onShootVillager?: () => void;
   contractSkillCooldown?: boolean;
+  inBarn?: boolean;
 }
 
 export function TouchControls({
@@ -72,6 +73,7 @@ export function TouchControls({
   onCastMagicBolt,
   onShootVillager,
   contractSkillCooldown = false,
+  inBarn = false,
 }: TouchControlsProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -147,7 +149,7 @@ export function TouchControls({
     <>
       {/* Left-Bottom Analog Joystick — strictly clear of hotbar */}
       <div
-        className="hud-controls-bottom-mobile hud-safe-left pointer-events-none fixed z-20 origin-bottom-left"
+        className={`${inBarn ? 'hud-controls-bottom-barn' : 'hud-controls-bottom-mobile'} hud-safe-left pointer-events-none fixed z-20 origin-bottom-left`}
         style={{ transform: `scale(${uiScale})` }}
       >
         <div
@@ -191,7 +193,7 @@ export function TouchControls({
 
       {/* Right-Bottom Action Cluster — clean non-overlapping arc */}
       <div
-        className="hud-controls-bottom-mobile hud-safe-right pointer-events-none fixed z-20 flex origin-bottom-right flex-col items-end gap-2"
+        className={`${inBarn ? 'hud-controls-bottom-barn' : 'hud-controls-bottom-mobile'} hud-safe-right pointer-events-none fixed z-20 flex origin-bottom-right flex-col items-end ${inBarn ? 'gap-1.5' : 'gap-2'}`}
         style={{ transform: `scale(${uiScale})` }}
       >
         {/* Contextual Water / Cancel Row (strictly isolated from canvas clicks & separated hit-box) */}
@@ -422,9 +424,9 @@ export function TouchControls({
           </button>
         </div>
 
-        {/* Primary Action Row: ATK (left) + USE (right thumb corner) */}
+        {/* Primary Action Row: ATK (above/left) + USE (right thumb corner) */}
         <div
-          className="pointer-events-auto flex items-end gap-3"
+          className={`pointer-events-auto flex items-end ${inBarn ? 'flex-col gap-2 sm:flex-row sm:gap-2.5' : 'gap-3'}`}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >

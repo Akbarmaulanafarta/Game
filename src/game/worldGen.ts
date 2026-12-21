@@ -51,6 +51,8 @@ function makeObject(
     type === 'cooking_station' ||
     type === 'wooden_house' ||
     type === 'stone_house' ||
+    type === 'abandoned_house' ||
+    type === 'livestock_barn' ||
     type === 'wooden_fence' ||
     type === 'wooden_wall' ||
     type === 'stone_wall' ||
@@ -80,9 +82,15 @@ function makeObject(
                       ? 70
                       : type === 'wooden_fence'
                         ? 50
-                        : type === 'defensive_spikes' || type === 'bench'
-                          ? 40
-                          : 2;
+                        : type === 'stone_house'
+                          ? 360
+                          : type === 'wooden_house' || type === 'livestock_barn'
+                            ? 220
+                            : type === 'abandoned_house'
+                              ? 180
+                              : type === 'defensive_spikes' || type === 'bench'
+                                ? 40
+                                : 2;
 
   return {
     id,
@@ -288,9 +296,9 @@ export function generateWorld(seed: number): WorldData {
       } else if (dDesert < 48) {
         biome = 'desert';
         tile = dDesert < 42 || blend > 0.4 ? TileType.DESERT_SAND : TileType.SAND;
-      } else if (dSwamp < 40) {
+      } else if (dSwamp < 46) {
         biome = 'swamp';
-        tile = dSwamp < 28 && moist > 0.62 && blend > 0.66 ? TileType.WATER : TileType.SWAMP_MUD;
+        tile = dSwamp < 36 && moist > 0.56 && blend > 0.62 ? TileType.WATER : TileType.SWAMP_MUD;
       } else if (dDarkForest < 40) {
         biome = 'dark_forest';
         tile = dDarkForest < 32 || blend > 0.38 ? TileType.DARK_FLOOR : TileType.FOREST_FLOOR;
@@ -440,6 +448,7 @@ export function generateWorld(seed: number): WorldData {
       { id: 'dragon_nest', kind: 'dragon_nest', tx: dragonNestX, ty: dragonNestY, label: 'Caldera Dragon Nest', color: '#ff6d3d', biome: 'volcanic', discovered: false, description: 'Scorched crater ruled by Ignis the Caldera King.' },
       { id: 'ancient_battlefield', kind: 'ancient_battlefield', tx: battlefieldX, ty: battlefieldY, label: 'Ancient Battlefield', color: '#f0946c', biome: 'dragon_territory', discovered: false, description: 'War-scarred plain littered with iron, bone, and relics.' },
       { id: 'mysterious_tower', kind: 'mysterious_tower', tx: mysteriousTowerX, ty: mysteriousTowerY, label: 'Mysterious Tower', color: '#80e5ff', biome: 'crystal_forest', discovered: false, description: 'Arcane spire humming with crystal energy.' },
+      { id: 'swamp_marsh', tx: swampX, ty: swampY, label: 'Rawa Becek', color: '#7ea358', biome: 'swamp', discovered: false, description: 'Rawa berlumpur penuh Tar Belerang, Lumut Rawa, dan Rumah Terbengkalai.' },
     ],
   };
 
@@ -490,6 +499,30 @@ export function generateWorld(seed: number): WorldData {
   placeWorldObject(world, 'treasure_chest', goblinFortX + 3, goblinFortY + 2, 0);
   placeWorldObject(world, 'treasure_chest', cx - 22, cy + 16, 0);
   placeWorldObject(world, 'treasure_chest', cx + 28, cy + 18, 0);
+
+  // Place enterable Abandoned Houses (primarily inside Rawa Becek & outer borders)
+  const abandonedSpots: [number, number][] = [
+    [swampX - 10, swampY - 6],
+    [swampX + 12, swampY + 8],
+    [swampX - 3, swampY + 18],
+    [swampX + 6, swampY - 14],
+    [forgottenVillageX + 8, forgottenVillageY + 12],
+    [darkForestX + 14, darkForestY - 18],
+    [cx - 30, cy + 52],
+    [cx + 68, cy + 56],
+  ];
+  for (const [ax, ay] of abandonedSpots) {
+    if (ax > 10 && ay > 10 && ax < w - 10 && ay < h - 10) {
+      const idx = ay * w + ax;
+      if (isWaterTile(world.tiles[idx])) world.tiles[idx] = TileType.SWAMP_MUD;
+      world.objectGrid[idx] = -1;
+      const ah = placeWorldObject(world, 'abandoned_house', ax, ay, 0);
+      if (ah) ah.locked = true;
+      // Ensure walkable doorway tile south of abandoned house
+      const southIdx = (ay + 1) * w + ax;
+      if (isWaterTile(world.tiles[southIdx])) world.tiles[southIdx] = TileType.DIRT;
+    }
+  }
 
   // Populate procedural biome resources (lean density on far regions so 384×384 stays fast!)
   for (let y = 7; y < h - 7; y++) {

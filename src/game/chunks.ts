@@ -245,7 +245,8 @@ export class ChunkManager {
 
   private bakeChunk(c: TerrainChunk): void {
     const ctx = this.ensureChunkCanvas(c);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'low';
     const startTx = c.cx * CHUNK_TILES;
     const startTy = c.cy * CHUNK_TILES;
     const waterCoords = c.waterCoords;

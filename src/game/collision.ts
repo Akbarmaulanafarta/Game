@@ -63,6 +63,8 @@ export const OBJECT_COLLIDERS: Record<ObjectType, ColliderOffset | null> = {
   // Buildings, walls, fences & gates
   wooden_house: { ox: -8, oy: -4, w: 48, h: 28 },
   stone_house: { ox: -8, oy: -4, w: 48, h: 28 },
+  abandoned_house: { ox: -8, oy: -4, w: 48, h: 28 },
+  livestock_barn: { ox: -12, oy: -6, w: 56, h: 32 },
   watchtower: { ox: 5, oy: 10, w: 22, h: 18 },
   wooden_fence: { ox: 2, oy: 15, w: 28, h: 8 },
   wooden_wall: { ox: 0, oy: 10, w: 32, h: 16 },

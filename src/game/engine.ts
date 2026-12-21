@@ -19,7 +19,6 @@ import {
   DAYS_PER_SEASON,
   DEFAULT_APPEARANCE,
   GAME_MINUTES_PER_SECOND,
-  HOTBAR_SIZE,
   INVENTORY_SIZE,
   ITEMS,
   LEGACY_SAVE_KEYS,
@@ -50,7 +49,9 @@ import {
 } from './sprites';
 import {
   FURNITURE_ITEM_TO_KIND,
+  createAbandonedHouseInterior,
   createCulturalInterior,
+  createLivestockBarnInterior,
   createPlayerHouseInterior,
   createVillageInterior,
   expandPlayerInterior,
@@ -150,7 +151,11 @@ import {
   type OgreVillageState,
 } from './types';
 import {
+  CAULDRON_CUTSCENE_DURATION,
+  OGRE_TARGET_DEFENSE,
   OGRE_WAR_TARGETS,
+  computeOgreVillagePower,
+  computeTotalPlayerOgrePower,
   createInitialDemonRealmState,
   createInitialOgreVillageState,
   drawCauldronCookingCutscene,
@@ -159,10 +164,28 @@ import {
   drawOgreUnitSprite,
   drawOgreVillageStructures,
   drawReturnPortal,
+  getSelectedOgreVillage,
   normalizeDemonRealmState,
   normalizeOgreVillageState,
+  resetCauldronCutsceneParticles,
   spawnOgreUnits,
+  syncOgreLegacyFields,
 } from './ogreAndDemonRealm';
+import {
+  BARN_FEED_META,
+  BARN_SPECIES_META,
+  OGRE_MEAT_PRICES,
+  createBarnAnimal,
+  drawLivestockBarnExterior,
+  normalizeBarnAnimalsMap,
+  serializeBarnAnimalsMap,
+} from './livestockBarn';
+import type {
+  BarnAnimal,
+  BarnAnimalSpecies,
+  BarnFeedItemId,
+  BarnMeatItemId,
+} from './types';
 import {
   KINGDOM_STAGE_ORDER,
   KINGDOM_STAGE_REQUIREMENTS,
@@ -877,6 +900,13 @@ export class ElariaEngine {
   private ogreUnits: OgreUnit[] = [];
   private elderDead = false;
   private ogreAiAccum = 0;
+  private ogreRivalryCooldown = 28;
+  private burningObjects = new Set<WorldObject>();
+  private unlockedInteriorChests = new Set<string>();
+  private buildingDamageMap = new Map<string, { tx: number; ty: number; hp: number; maxHp: number; burningTimer?: number }>();
+  private inSwampMud = false;
+  private swampParticleTimer = 0;
+  private livestockBarns = new Map<string, BarnAnimal[]>();
   private royalGreetingCooldown = 0;
   private royalGreetingNpcCooldowns = new Map<string, number>();
   private guardAngryKingCooldown = 0;
@@ -916,6 +946,25 @@ export class ElariaEngine {
   private carcasses: { x: number; y: number; timer: number; meat: number; kind: Animal['kind'] }[] = [];
   private threatPtsPool: { x: number; y: number }[] = [];
   private visNpcsPool: NonNullable<NonNullable<EcosystemState['livingWorld']>['worldPopulation']>['npcs'] = [];
+  // Pre-allocated seasonal ambient particle pool (zero per-frame GC allocations)
+  private readonly seasonalParticlePool: {
+    u: number;
+    v: number;
+    vu: number;
+    vv: number;
+    size: number;
+    phase: number;
+    tone: number;
+  }[] = Array.from({ length: 40 }, (_, i) => ({
+    u: ((i * 197 + 31) % 1000) / 1000,
+    v: ((i * 131 + 59) % 1000) / 1000,
+    vu: 0.012 + (i % 5) * 0.005,
+    vv: 0.018 + (i % 4) * 0.007,
+    size: 2.0 + (i % 3) * 0.85,
+    phase: i * 1.17,
+    tone: i % 3,
+  }));
+  private lastSeasonalParticleTime = -1;
 
   private removedObjectKeys = new Set<string>();
   private addedObjectMap = new Map<
@@ -1232,7 +1281,7 @@ export class ElariaEngine {
     const parent = this.canvas.parentElement;
     const w = parent ? parent.clientWidth : window.innerWidth;
     const h = parent ? parent.clientHeight : window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.lowFx ? 1.0 : 1.5);
     this.dpr = dpr;
     this.viewWidth = w;
     this.viewHeight = h;
@@ -1241,7 +1290,8 @@ export class ElariaEngine {
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'low';
     // Quarter-resolution light buffer for smooth low-spec Android FPS
     this.lightCanvas.width = Math.max(1, Math.floor(w / 4));
     this.lightCanvas.height = Math.max(1, Math.floor(h / 4));
@@ -1320,6 +1370,13 @@ export class ElariaEngine {
     this.floatingTextCount = 0;
     this.regrowObjects.clear();
     this.shakingObjects.clear();
+    this.burningObjects.clear();
+    this.unlockedInteriorChests.clear();
+    this.buildingDamageMap.clear();
+    this.inSwampMud = false;
+    this.swampParticleTimer = 0;
+    this.ogreRivalryCooldown = 28;
+    resetCauldronCutsceneParticles();
     this.villagersHudDirty = true;
     this.cachedSelectedTileInfo = null;
 
@@ -1360,6 +1417,7 @@ export class ElariaEngine {
     this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
     this.elderDead = false;
     this.ogreAiAccum = 0;
+    this.livestockBarns.clear();
     this.royalGuardUnits = [];
     for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
     this.heroSkillVfx = [];
@@ -1393,6 +1451,7 @@ export class ElariaEngine {
     if (this.ecosystem.empire) {
       clearImperialSettlementTerrain(this.world, this.ecosystem.empire);
     }
+    this.ensureStarterLivestockBarn();
     this.rebuildObjectIndex();
     this.chunks.resetWorld(this.world);
     this.critters = spawnCritters(this.world);
@@ -1621,6 +1680,10 @@ export class ElariaEngine {
       this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
       this.elderDead = Boolean(data.elderDead ?? data.civilization?.elderDead);
       this.ogreAiAccum = 0;
+      this.ogreRivalryCooldown = 28;
+      resetCauldronCutsceneParticles();
+      this.livestockBarns = normalizeBarnAnimalsMap(data.livestockBarns);
+      this.ensureStarterLivestockBarn();
       this.resetDemonEndingCutscene();
       this.resetDemonAbductionCutscene();
       if (this.demonEndingState.endingSequenceState === 'ending_dialog') {
@@ -1775,6 +1838,18 @@ export class ElariaEngine {
       this.chunks.resetWorld(this.world);
       this.regrowObjects.clear();
       this.shakingObjects.clear();
+      this.burningObjects.clear();
+      this.buildingDamageMap.clear();
+      this.unlockedInteriorChests = new Set(Array.isArray(data.unlockedInteriorChests) ? data.unlockedInteriorChests : []);
+      if (this.unlockedInteriorChests.size > 0) {
+        for (const intr of this.interiors.values()) {
+          for (const f of intr.furniture) {
+            if (f.chestId && this.unlockedInteriorChests.has(f.chestId)) {
+              f.locked = false;
+            }
+          }
+        }
+      }
       this.particleCount = 0;
       this.floatingTextCount = 0;
       this.villagersHudDirty = true;
@@ -1850,6 +1925,24 @@ export class ElariaEngine {
       if (data.chests) {
         for (const [cid, slots] of Object.entries(data.chests)) {
           this.chests.set(cid, Array.isArray(slots) ? slots.slice(0, CHEST_SIZE) : new Array(CHEST_SIZE).fill(null));
+        }
+      }
+      for (const bd of data.buildingDamages ?? []) {
+        const key = `${bd.tx},${bd.ty}`;
+        this.buildingDamageMap.set(key, { ...bd });
+        const idx = bd.ty * this.world.width + bd.tx;
+        if (idx >= 0 && idx < this.world.objectGrid.length) {
+          const objId = this.world.objectGrid[idx];
+          const obj = this.objectById.get(objId);
+          if (obj) {
+            obj.hp = Math.max(1, Math.min(bd.maxHp, bd.hp));
+            obj.maxHp = Math.max(obj.maxHp, bd.maxHp);
+            if (bd.burningTimer && bd.burningTimer > 0) {
+              obj.burningTimer = bd.burningTimer;
+              obj.burnDps = 28;
+              this.burningObjects.add(obj);
+            }
+          }
         }
       }
 
@@ -1959,12 +2052,13 @@ export class ElariaEngine {
       }
       this.timeSpeed = typeof data.timeSpeed === 'number' ? data.timeSpeed : 1;
       this.lowFx = Boolean(data.lowFx);
+      this.resize();
       this.player.hasBoat = Boolean(data.hasBoat);
       this.achievements = { ...initialAchievements(), ...(data.achievements ?? {}) };
       this.skills = data.skills ? { ...emptySkills(), ...data.skills } : emptySkills();
       this.quests = { ...initialQuests(), ...(data.quests ?? {}) };
       this.journal = data.journal ? { ...emptyJournal(), ...data.journal } : emptyJournal();
-      this.selectedSlot = Math.max(0, Math.min(HOTBAR_SIZE - 1, data.selectedSlot ?? 0));
+      this.selectedSlot = Math.max(0, Math.min(this.inventory.length - 1, data.selectedSlot ?? 0));
       this.lastWasNight = isNightHour(this.minute);
       this.stalker = null;
       this.chunks.resetWorld(this.world);
@@ -2114,6 +2208,9 @@ export class ElariaEngine {
       conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
       ogreVillageState: normalizeOgreVillageState(this.ogreVillageState, this.world.width, this.world.height),
       elderDead: Boolean(this.elderDead),
+      buildingDamages: Array.from(this.buildingDamageMap.values()).map((b) => ({ ...b })),
+      unlockedInteriorChests: Array.from(this.unlockedInteriorChests),
+      livestockBarns: serializeBarnAnimalsMap(this.livestockBarns),
     };
   }
 
@@ -2201,6 +2298,7 @@ export class ElariaEngine {
 
   public setLowFx(enabled: boolean): void {
     this.lowFx = enabled;
+    this.resize();
     this.saveGame();
     this.emitHud();
   }
@@ -2382,7 +2480,10 @@ export class ElariaEngine {
   }
 
   public setSelectedSlot(idx: number): void {
-    if (idx < 0 || idx >= HOTBAR_SIZE) return;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= this.inventory.length) {
+      console.warn(`[Hotbar] Selected slot index out of bounds: ${idx} (valid: 0..${this.inventory.length - 1})`);
+      return;
+    }
     sound.unlock();
     sound.playClick();
     this.selectedSlot = idx;
@@ -2892,6 +2993,10 @@ export class ElariaEngine {
   }
 
   public useSlot(index: number): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.inventory.length) {
+      console.warn(`[Hotbar] Use slot index out of bounds: ${index} (valid: 0..${this.inventory.length - 1})`);
+      return false;
+    }
     const slot = this.inventory[index];
     if (!slot) return false;
     const def = ITEMS[slot.item];
@@ -3408,10 +3513,121 @@ export class ElariaEngine {
       this.player.stamina = this.player.maxStamina;
       this.shakeTimer = Math.max(this.shakeTimer, 0.35);
       this.shakeStrength = Math.max(this.shakeStrength, 4.5);
+      const ov = this.ogreVillageState;
+      const selV = getSelectedOgreVillage(ov);
+      let warNote = '';
+      if (selV) {
+        selV.morale = Math.min(100, selV.morale + 15);
+      }
+      if (ov.warActive && ov.warTarget) {
+        ov.warProgress = Math.min(100, ov.warProgress + 20);
+        warNote = ` Serbuan ke ${ov.warTarget} +20%!`;
+      } else if (ov.activeRivalryWar) {
+        ov.activeRivalryWar.progress = Math.min(100, ov.activeRivalryWar.progress + 20);
+        warNote = ' Perang antar-desa Ogre +20%!';
+      }
       sound.playThunder();
       this.spawnParticles(this.player.x, this.player.y - 12, '#f97316', 20, 88);
       this.spawnFloatingText(this.player.x, this.player.y - 38, 'AUMAN OGRE!', '#fdba74');
-      this.showToast('Terompet Perang Ogre dibunyikan! ATK +45% (45d) & lari cepat (30d).');
+      this.showToast(`Terompet Perang Ogre dibunyikan! ATK +45% (45d), moral +15.${warNote}`);
+      this.emitHud();
+      return true;
+    }
+
+    if (slotItem === 'inferno_flask') {
+      if (this.activeInteriorId) {
+        this.showToast('Bom Api Alkimia terlalu berbahaya untuk dilempar di dalam ruangan!');
+        return false;
+      }
+      this.removeItemAt(index, 1);
+      const { dx: fx, dy: fy } = this.dirOffset();
+      const bx = this.player.x + fx * 38;
+      const by = this.player.y + fy * 38;
+      const btx = Math.floor(bx / TILE_SIZE);
+      const bty = Math.floor(by / TILE_SIZE);
+      let ignited = 0;
+      const burnTypes = new Set<string>([
+        'wooden_house',
+        'stone_house',
+        'abandoned_house',
+        'livestock_barn',
+        'wooden_wall',
+        'stone_wall',
+        'wooden_fence',
+        'wooden_gate',
+        'watchtower',
+        'workbench',
+        'chest',
+      ]);
+      for (let ty = bty - 4; ty <= bty + 4; ty++) {
+        for (let tx = btx - 4; tx <= btx + 4; tx++) {
+          if (tx < 0 || ty < 0 || tx >= this.world.width || ty >= this.world.height) continue;
+          const oid = this.world.objectGrid[ty * this.world.width + tx];
+          if (oid === -1) continue;
+          const obj = this.objectById.get(oid);
+          if (!obj || !burnTypes.has(obj.type)) continue;
+          const d = Math.hypot((tx + 0.5) * TILE_SIZE - bx, (ty + 0.5) * TILE_SIZE - by);
+          if (d <= 116) {
+            obj.hp = Math.max(1, obj.hp - 65);
+            obj.burningTimer = Math.max(obj.burningTimer ?? 0, 12);
+            obj.burnDps = 28;
+            obj.shakeTimer = 0.55;
+            this.burningObjects.add(obj);
+            this.shakingObjects.add(obj);
+            this.buildingDamageMap.set(`${obj.tx},${obj.ty}`, {
+              tx: obj.tx,
+              ty: obj.ty,
+              hp: Math.round(obj.hp),
+              maxHp: obj.maxHp,
+              burningTimer: obj.burningTimer,
+            });
+            ignited++;
+          }
+        }
+      }
+      // Also scorch nearby village buildings
+      for (const vb of this.village.buildings) {
+        const vx = (vb.tx + 0.5) * TILE_SIZE;
+        const vy = (vb.ty + 0.5) * TILE_SIZE;
+        if (Math.hypot(vx - bx, vy - by) <= 120) {
+          vb.hp = Math.max(0, vb.hp - 120);
+          ignited++;
+          this.spawnFloatingText(vx, vy - 28, '-120 API!', '#fb923c');
+        }
+      }
+      // Scorch monsters & hostile ogres in blast radius
+      for (let i = this.monsters.length - 1; i >= 0; i--) {
+        const m = this.monsters[i];
+        if (Math.hypot(m.x - bx, m.y - by) <= 120) {
+          m.hp -= 120;
+          m.hurtTimer = 0.3;
+          this.spawnFloatingText(m.x, m.y - 26, '-120 API!', '#fb923c');
+          if (m.hp <= 0) {
+            this.journal.totalSlain += 1;
+            this.monsters.splice(i, 1);
+          }
+        }
+      }
+      for (const og of this.ogreUnits) {
+        if (!og.alive) continue;
+        if (Math.hypot(og.x - bx, og.y - by) <= 120) {
+          this.damageOgreUnit(og, 130);
+        }
+      }
+      this.shakeTimer = Math.max(this.shakeTimer, 0.75);
+      this.shakeStrength = Math.max(this.shakeStrength, 8.5);
+      sound.playThunder();
+      this.spawnParticles(bx, by, '#ff6b1a', 36, 135);
+      this.spawnParticles(bx, by, '#ffd166', 24, 95);
+      this.spawnParticles(bx, by, '#4a352e', 18, 65);
+      this.spawnFloatingText(bx, by - 36, 'LEDAKAN INFERNO!', '#ff923b');
+      this.checkIllegalItemUseNearGuards(def.name, 4);
+      this.showToast(
+        ignited > 0
+          ? `Bom Api Alkimia meledak! ${ignited} bangunan/struktur terbakar hebat!`
+          : 'Bom Api Alkimia meledak hebat!'
+      );
+      void this.saveGame();
       this.emitHud();
       return true;
     }
@@ -3564,6 +3780,7 @@ export class ElariaEngine {
   }
 
   private getHeldItemUseLabel(): string | null {
+    if (this.selectedSlot < 0 || this.selectedSlot >= this.inventory.length) return null;
     const slot = this.inventory[this.selectedSlot];
     if (!slot) return null;
     switch (slot.item) {
@@ -3594,6 +3811,7 @@ export class ElariaEngine {
       case 'restore_energy_block': return 'Pasang';
       case 'relic_devil': return 'Panggil';
       case 'ogre_warhorn': return 'Tiup';
+      case 'inferno_flask': return 'Lempar';
       case 'abyssal_elixir': return 'Minum';
       case 'blood_totem': return 'Aktif';
       case 'human_flesh': return 'Makan';
@@ -3606,8 +3824,10 @@ export class ElariaEngine {
       case 'rowboat_kit': return 'Boat';
       default: {
         const def = ITEMS[slot.item];
+        if (!def) return null;
         if (def.category === 'food') return 'Eat';
         if (def.category === 'potion') return 'Drink';
+        if (def.placesTile !== undefined || def.placesObject) return 'Place';
         return null;
       }
     }
@@ -3765,6 +3985,16 @@ export class ElariaEngine {
         this.advanceQuest('build', 'wooden_house_kit', 1);
         this.unlockAchievement('first_shelter');
         this.showToast(`Built ${def.name}! Tap the door to enter & sleep in your Bed.`);
+      }
+      if (def.placesObject === 'livestock_barn') {
+        const hid = `barn_${tx}_${ty}`;
+        if (!this.interiors.has(hid)) {
+          this.interiors.set(hid, createLivestockBarnInterior(hid, tx, ty));
+        }
+        if (!this.livestockBarns.has(hid)) {
+          this.livestockBarns.set(hid, []);
+        }
+        this.showToast('Bangunan Ternak dibangun! Masuk ke pintu untuk memelihara Ayam, Sapi, dan Domba.');
       }
       this.saveGame();
       this.emitHud();
@@ -6337,6 +6567,7 @@ export class ElariaEngine {
 
     // Ogre defeat strictly overrides normal death routing -> giant iron cauldron cooking cutscene
     if (killerType === 'ogre') {
+      resetCauldronCutsceneParticles();
       this.ogreVillageState.cauldronCutscene = { active: true, timer: 0, ended: false };
       this.player.hp = 1;
       this.player.vx = 0;
@@ -7828,6 +8059,29 @@ export class ElariaEngine {
     }
     if (target.actionType === 'interior_chest' && target.chestId) {
       const intr = this.activeInteriorId ? this.interiors.get(this.activeInteriorId) : null;
+      const furn = intr?.furniture.find((f) => f.chestId === target.chestId);
+      if (furn?.locked && !this.unlockedInteriorChests.has(target.chestId)) {
+        if (this.countItem('crowbar') <= 0) {
+          this.showToast('Peti terkunci rapat! Bawa Linggis (Crowbar) untuk membongkarnya.');
+          sound.playClick();
+          return;
+        }
+        furn.locked = false;
+        this.unlockedInteriorChests.add(target.chestId);
+        const lootSlots: (InventorySlot | null)[] = new Array(CHEST_SIZE).fill(null);
+        lootSlots[0] = { item: 'sulfur_tar', count: 3 };
+        lootSlots[1] = { item: 'swamp_moss', count: 4 };
+        lootSlots[2] = { item: 'bog_lotus', count: 2 };
+        lootSlots[3] = { item: 'crystal', count: 3 };
+        lootSlots[4] = { item: 'healing_potion', count: 2 };
+        lootSlots[5] = { item: 'iron_ingot', count: 3 };
+        this.chests.set(target.chestId, lootSlots);
+        this.player.coins += 120;
+        sound.playAchievement();
+        this.spawnFloatingText(this.player.x, this.player.y - 32, 'TERBONGKAR! +120g', '#facc15');
+        this.showToast('Peti terbengkalai dibuka dengan Linggis! (+120g & bahan langka rawa)');
+        void this.saveGame();
+      }
       this.openChestId = target.chestId;
       this.openChestIsVillage = intr?.ownerType === 'village' || intr?.ownerType === 'npc';
       sound.playClick();
@@ -8231,6 +8485,34 @@ export class ElariaEngine {
       this.enterInterior(hid);
       return;
     }
+    if (obj.type === 'abandoned_house') {
+      const hid = `abandoned_h_${obj.tx}_${obj.ty}`;
+      if (!this.interiors.has(hid)) {
+        const intr = createAbandonedHouseInterior(hid, obj.tx, obj.ty);
+        for (const f of intr.furniture) {
+          if (f.chestId && this.unlockedInteriorChests.has(f.chestId)) {
+            f.locked = false;
+          }
+          if (f.kind === 'chest' && f.chestId && !this.chests.has(f.chestId)) {
+            this.chests.set(f.chestId, new Array(CHEST_SIZE).fill(null));
+          }
+        }
+        this.interiors.set(hid, intr);
+      }
+      this.enterInterior(hid);
+      return;
+    }
+    if (obj.type === 'livestock_barn') {
+      const hid = `barn_${obj.tx}_${obj.ty}`;
+      if (!this.interiors.has(hid)) {
+        this.interiors.set(hid, createLivestockBarnInterior(hid, obj.tx, obj.ty));
+      }
+      if (!this.livestockBarns.has(hid)) {
+        this.livestockBarns.set(hid, []);
+      }
+      this.enterInterior(hid);
+      return;
+    }
     if (obj.type === 'workbench') {
       this.openCraftingStation('workbench');
       return;
@@ -8312,6 +8594,9 @@ export class ElariaEngine {
         this.selectedTile = null;
         const bonus = this.skills.woodcutting.level >= 2 && Math.random() < 0.4 ? 1 : 0;
         this.spawnDrop('wood', (obj.type === 'log' ? 2 : 4) + bonus, objCx, objCy);
+        if (obj.type === 'oak_tree' || obj.type === 'pine_tree') {
+          this.spawnDrop('leaf', 2 + Math.floor(Math.random() * 3), objCx, objCy);
+        }
         if (obj.type === 'oak_tree' && (obj.variant === 2 || Math.random() < 0.3)) {
           this.spawnDrop('apple', 1, objCx, objCy);
         }
@@ -8365,16 +8650,27 @@ export class ElariaEngine {
       this.selectedTile = null;
       this.spawnDrop('fiber', 2, objCx, objCy);
       if (Math.random() < 0.22) this.spawnDrop('wheat_seed', 1, objCx, objCy);
+      const bm = biomeAt(this.world, obj.tx, obj.ty);
+      if (bm === 'swamp') {
+        this.spawnDrop('swamp_moss', 1 + (Math.random() < 0.5 ? 1 : 0), objCx, objCy);
+        if (Math.random() < 0.4) this.spawnDrop('sulfur_tar', 1, objCx, objCy);
+      }
     } else if (obj.type === 'wildflower') {
       sound.playForage();
       this.destroyObject(obj);
       this.selectedTile = null;
       this.spawnDrop('wildflower', 1, objCx, objCy);
+      if (biomeAt(this.world, obj.tx, obj.ty) === 'swamp' && Math.random() < 0.55) {
+        this.spawnDrop('bog_lotus', 1, objCx, objCy);
+      }
     } else if (obj.type === 'mushroom') {
       sound.playForage();
       this.destroyObject(obj);
       this.selectedTile = null;
       this.spawnDrop('mushroom', 1, objCx, objCy);
+      if (biomeAt(this.world, obj.tx, obj.ty) === 'swamp') {
+        this.spawnDrop('sulfur_tar', 1, objCx, objCy);
+      }
     }
 
     this.emitHud();
@@ -8574,11 +8870,17 @@ export class ElariaEngine {
       }
     }
 
-    // Attack Ogre Village Units
-    if (!this.activeInteriorId && !this.demonRealmState.active && !this.ogreVillageState.coalitionActive && !this.ogreVillageState.playerIsKing) {
+    // Attack Ogre Village Units (from any hostile village)
+    if (!this.activeInteriorId && !this.demonRealmState.active) {
+      const ovVillages = this.ogreVillageState.villages ?? [];
       for (let oi = 0; oi < this.ogreUnits.length; oi++) {
         const og = this.ogreUnits[oi];
         if (!og.alive) continue;
+        const vEntry = ovVillages.find((v) => v.id === og.villageId);
+        const unitFriendly = vEntry
+          ? vEntry.coalitionActive || vEntry.playerIsKing
+          : this.ogreVillageState.coalitionActive || this.ogreVillageState.playerIsKing;
+        if (unitFriendly) continue;
         if (Math.hypot(og.x - this.player.x, og.y - this.player.y) <= (og.role === 'king' ? 76 : 64)) {
           hit = true;
           hitHostile = true;
@@ -8979,6 +9281,46 @@ export class ElariaEngine {
       }
     }
 
+    // Physical attacks against buildings deal very tiny damage (use Inferno Flask / fire!)
+    if (!hitHostile && !this.activeInteriorId) {
+      const htx = Math.floor(reachX / TILE_SIZE);
+      const hty = Math.floor(reachY / TILE_SIZE);
+      const bTypes = new Set<string>(['wooden_house', 'stone_house', 'abandoned_house', 'livestock_barn', 'wooden_wall', 'stone_wall', 'watchtower']);
+      let hitBuilding = false;
+      for (let ty = hty - 1; ty <= hty + 1 && !hitBuilding; ty++) {
+        for (let tx = htx - 1; tx <= htx + 1 && !hitBuilding; tx++) {
+          if (tx < 0 || ty < 0 || tx >= this.world.width || ty >= this.world.height) continue;
+          const oid = this.world.objectGrid[ty * this.world.width + tx];
+          if (oid === -1) continue;
+          const obj = this.objectById.get(oid);
+          if (!obj || !bTypes.has(obj.type)) continue;
+          const cx = (tx + 0.5) * TILE_SIZE;
+          const cy = (ty + 0.5) * TILE_SIZE;
+          if (Math.hypot(cx - reachX, cy - reachY) <= 44) {
+            const tinyDmg = Math.max(1, Math.min(3, Math.round(baseDmg * 0.08)));
+            obj.hp = Math.max(0, obj.hp - tinyDmg);
+            obj.shakeTimer = 0.16;
+            this.shakingObjects.add(obj);
+            this.spawnFloatingText(cx, cy - 30, `-${tinyDmg} (Keras!)`, '#d6d3d1');
+            this.spawnParticles(cx, cy - 8, '#c2a679', 4, 42);
+            if (obj.hp <= 0) {
+              this.collapseBurnedBuilding(obj);
+            } else {
+              this.buildingDamageMap.set(`${obj.tx},${obj.ty}`, {
+                tx: obj.tx,
+                ty: obj.ty,
+                hp: Math.round(obj.hp),
+                maxHp: obj.maxHp,
+                burningTimer: obj.burningTimer,
+              });
+            }
+            hit = true;
+            hitBuilding = true;
+          }
+        }
+      }
+    }
+
     if (hit) {
       this.player.swingKind = 'sword';
       this.player.swingTimer = this.player.swingDuration;
@@ -9002,11 +9344,34 @@ export class ElariaEngine {
     this.chunks.removeObject(obj);
     this.regrowObjects.delete(obj);
     this.shakingObjects.delete(obj);
+    this.burningObjects.delete(obj);
     removeWorldObject(this.world, obj.id);
     this.objectById.delete(obj.id);
     const key = `${obj.tx},${obj.ty}`;
+    this.buildingDamageMap.delete(key);
     if (this.addedObjectMap.has(key)) this.addedObjectMap.delete(key);
     else this.removedObjectKeys.add(key);
+  }
+
+  private collapseBurnedBuilding(obj: WorldObject): void {
+    const cx = (obj.tx + 0.5) * TILE_SIZE;
+    const cy = (obj.ty + 0.5) * TILE_SIZE;
+    this.spawnParticles(cx, cy - 10, '#ff6b1a', 26, 110);
+    this.spawnParticles(cx, cy - 6, '#3b2b26', 20, 75);
+    this.spawnFloatingText(cx, cy - 36, 'RUNTUH!', '#fca5a5');
+    this.spawnDrop('wood', 3, cx, cy);
+    this.spawnDrop('stone', 2, cx, cy);
+    this.spawnDrop('coal', 2, cx, cy);
+    if (obj.type === 'abandoned_house') {
+      this.spawnDrop('sulfur_tar', 1, cx, cy);
+    }
+    const hid1 = `player_h_${obj.tx}_${obj.ty}`;
+    const hid2 = `abandoned_h_${obj.tx}_${obj.ty}`;
+    this.interiors.delete(hid1);
+    this.interiors.delete(hid2);
+    sound.playBreak();
+    this.destroyObject(obj);
+    this.showToast('Sebuah bangunan terbakar habis dan runtuh!');
   }
 
   private spawnDrop(item: ItemId, count: number, x: number, y: number, initialCooldown = 0): void {
@@ -9181,6 +9546,24 @@ export class ElariaEngine {
           label: 'Enter House',
           actionType: 'enter_door',
           interiorId: `player_h_${tx}_${ty}`,
+        });
+      case 'abandoned_house':
+        return this.makeTarget({
+          objectId: obj.id,
+          tx,
+          ty,
+          label: 'Masuki Rumah Terbengkalai',
+          actionType: 'enter_door',
+          interiorId: `abandoned_h_${tx}_${ty}`,
+        });
+      case 'livestock_barn':
+        return this.makeTarget({
+          objectId: obj.id,
+          tx,
+          ty,
+          label: 'Masuki Bangunan Ternak',
+          actionType: 'enter_door',
+          interiorId: `barn_${tx}_${ty}`,
         });
       case 'workbench':
         return this.makeTarget({ objectId: obj.id, tx, ty, label: 'Use Workbench', actionType: 'station', station: 'workbench' });
@@ -9448,7 +9831,15 @@ export class ElariaEngine {
             return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: `Sleep (${getFurnitureLabel(furn.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: furn.id });
           }
           if (furn.kind === 'chest' && furn.chestId) {
-            return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: furn.ownedByVillage ? 'Inspect Villager Chest' : 'Open Chest', actionType: 'interior_chest', chestId: furn.chestId });
+            const isLocked = Boolean(furn.locked && !this.unlockedInteriorChests.has(furn.chestId));
+            return this.makeTarget({
+              objectId: null,
+              tx: furn.tx,
+              ty: furn.ty,
+              label: isLocked ? 'Buka Peti Terkunci (Linggis)' : furn.ownedByVillage ? 'Inspect Villager Chest' : 'Open Chest',
+              actionType: 'interior_chest',
+              chestId: furn.chestId,
+            });
           }
           if (furn.kind === 'workbench') {
             return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: 'Use Workbench', actionType: 'station', station: 'workbench' });
@@ -9484,7 +9875,20 @@ export class ElariaEngine {
         if (isBedKind(f.kind)) {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: `Sleep (${getFurnitureLabel(f.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: f.id }), f.tx, f.ty, 42);
         } else if (f.kind === 'chest' && f.chestId) {
-          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: f.ownedByVillage ? 'Inspect Chest' : 'Open Chest', actionType: 'interior_chest', chestId: f.chestId }), f.tx, f.ty, 42);
+          const isLocked = Boolean(f.locked && !this.unlockedInteriorChests.has(f.chestId));
+          pushInterior(
+            this.makeTarget({
+              objectId: null,
+              tx: f.tx,
+              ty: f.ty,
+              label: isLocked ? 'Buka Peti Terkunci (Linggis)' : f.ownedByVillage ? 'Inspect Chest' : 'Open Chest',
+              actionType: 'interior_chest',
+              chestId: f.chestId,
+            }),
+            f.tx,
+            f.ty,
+            42
+          );
         } else if (f.kind === 'workbench') {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: 'Use Workbench', actionType: 'station', station: 'workbench' }), f.tx, f.ty, 42);
         } else if (f.kind === 'cooking_station' || f.kind === 'fireplace') {
@@ -9903,7 +10307,10 @@ export class ElariaEngine {
       else if (code === 'KeyQ') this.triggerDodge();
       else if (code.startsWith('Digit')) {
         const num = parseInt(code.slice(5), 10);
-        if (num >= 1 && num <= HOTBAR_SIZE) this.setSelectedSlot(num - 1);
+        if (!Number.isNaN(num)) {
+          const idx = num === 0 ? 9 : num - 1;
+          if (idx >= 0 && idx < this.inventory.length) this.setSelectedSlot(idx);
+        }
       } else if (code === 'KeyI' || code === 'Tab' || code === 'KeyB') this.onOpenModal?.('inventory');
       else if (code === 'KeyK') this.openCraftingStation('hand');
       else if (code === 'KeyV') this.onOpenModal?.('village');
@@ -10291,6 +10698,33 @@ export class ElariaEngine {
         }
       }
     }
+    if (this.burningObjects.size > 0) {
+      for (const obj of Array.from(this.burningObjects)) {
+        if ((obj.burningTimer ?? 0) <= 0) {
+          this.burningObjects.delete(obj);
+          continue;
+        }
+        obj.burningTimer = Math.max(0, (obj.burningTimer ?? 0) - dt);
+        const dps = obj.burnDps ?? 28;
+        obj.hp = Math.max(0, obj.hp - dps * dt);
+        if (Math.random() < dt * 6) {
+          const ox = (obj.tx + 0.5) * TILE_SIZE + (Math.random() - 0.5) * 18;
+          const oy = (obj.ty + 0.35) * TILE_SIZE;
+          this.spawnParticles(ox, oy, Math.random() < 0.5 ? '#ff7b1a' : '#ffd166', 1, 38);
+        }
+        if (obj.hp <= 0) {
+          this.collapseBurnedBuilding(obj);
+        } else {
+          this.buildingDamageMap.set(`${obj.tx},${obj.ty}`, {
+            tx: obj.tx,
+            ty: obj.ty,
+            hp: Math.round(obj.hp),
+            maxHp: obj.maxHp,
+            burningTimer: obj.burningTimer,
+          });
+        }
+      }
+    }
     if (this.fireCrackleTimer <= 0) {
       let playedCrackle = false;
       this.chunks.forEachNearbyLight(this.player.x, this.player.y, 170, (obj) => {
@@ -10514,10 +10948,20 @@ export class ElariaEngine {
       if (this.player.inBoat) speed = this.speedBuffTimer > 0 ? 185 : 152;
       else if (this.player.isSwimming) speed = 64;
       else if (this.player.inShallowWater) speed = 78;
-      else if (this.weather === 'rain' || this.weather === 'storm') {
-        const ptx = Math.max(0, Math.min(this.world.width - 1, Math.floor(this.player.x / TILE_SIZE)));
-        const pty = Math.max(0, Math.min(this.world.height - 1, Math.floor(this.player.y / TILE_SIZE)));
-        const footTile = this.world.tiles[pty * this.world.width + ptx];
+      const hasSwampBoots = this.countItem('swamp_boots') > 0;
+      const ptx = Math.max(0, Math.min(this.world.width - 1, Math.floor(this.player.x / TILE_SIZE)));
+      const pty = Math.max(0, Math.min(this.world.height - 1, Math.floor(this.player.y / TILE_SIZE)));
+      const footTile = this.world.tiles[pty * this.world.width + ptx];
+      const footBiome = biomeAt(this.world, ptx, pty);
+      const inSwamp =
+        !this.activeInteriorId &&
+        !this.player.inBoat &&
+        !this.player.isSwimming &&
+        (footTile === TileType.SWAMP_MUD || footBiome === 'swamp');
+      this.inSwampMud = inSwamp;
+      if (inSwamp) {
+        speed *= hasSwampBoots ? 0.88 : 0.66;
+      } else if (this.weather === 'rain' || this.weather === 'storm') {
         speed *= getMudSpeedFactor(
           this.weather,
           footTile,
@@ -10550,7 +10994,15 @@ export class ElariaEngine {
         }
       } else if (canSprint) {
         const sMods = getSeasonalModifiers(this.season);
-        this.player.stamina = Math.max(0, this.player.stamina - dt * 4.8 * sMods.staminaDrainMult);
+        const swampSprintExtra = inSwamp ? (hasSwampBoots ? 1.05 : 1.45) : 1;
+        this.player.stamina = Math.max(0, this.player.stamina - dt * 4.8 * sMods.staminaDrainMult * swampSprintExtra);
+      } else if (inSwamp && this.player.moving) {
+        this.player.stamina = Math.max(0, this.player.stamina - dt * (hasSwampBoots ? 0.9 : 3.6));
+        this.swampParticleTimer += dt;
+        if (this.swampParticleTimer > 0.45) {
+          this.swampParticleTimer = 0;
+          this.spawnParticles(this.player.x, this.player.y + 5, '#594a36', 2, 18);
+        }
       } else if (!this.player.moving || this.player.inBoat) {
         const hungerFactor = this.player.hunger < 20 ? 0.35 : 1;
         const thirstFactor = this.player.thirst < 20 ? 0.45 : 1;
@@ -11811,7 +12263,9 @@ export class ElariaEngine {
         ((obj.type === 'campfire' || obj.type === 'large_bonfire') && (obj.fuel ?? 0) > 0) ||
         obj.type === 'shrine' ||
         obj.type === 'wooden_house' ||
-        obj.type === 'stone_house'
+        obj.type === 'stone_house' ||
+        obj.type === 'abandoned_house' ||
+        obj.type === 'livestock_barn'
       ) {
         const rad = obj.type === 'large_bonfire' ? BONFIRE_SAFE_RADIUS_TILES : 3.8;
         const dx = obj.tx + 0.5 - ptx;
@@ -12004,7 +12458,8 @@ export class ElariaEngine {
 
   private render(): void {
     const ctx = this.ctx;
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'low';
     if (this.civilization.skyRealm?.active) {
       this.renderSkyRealm(ctx);
       return;
@@ -12055,7 +12510,8 @@ export class ElariaEngine {
           interpInX,
           interpInY,
           this.dpr,
-          ownerNpc
+          ownerNpc,
+          intr.isLivestockBarn ? this.livestockBarns.get(intr.id) ?? [] : undefined
         );
         if (intr.isPrisonCell) {
           // Subtle iron cell bars along top wall & HUD reminder
@@ -12589,7 +13045,7 @@ export class ElariaEngine {
           const isBoss = m.kind === 'ruin_guardian';
           const mx = snapRelX(m.x);
           const my = snapRelY(m.y);
-          drawMonsterSprite(ctx, m.kind, mx, my + 4, m.phase, m.hurtTimer > 0, false);
+          drawMonsterSprite(ctx, m.kind, mx, my + 4, m.phase, m.hurtTimer > 0, false, this.season);
           if (m.hp < m.maxHp || isBoss) {
             const bw = isBoss ? 40 : 24;
             const by = isBoss ? my - 52 : my - 30;
@@ -12880,7 +13336,7 @@ export class ElariaEngine {
         const snx = snapRelX(n.x);
         const sny = snapRelY(n.y);
         // Always draw sprite without inline label — unified pass renders rock-steady sorted labels above all sprites
-        drawSettlementNpcSprite(ctx, n, snx, sny, this.worldAnimTime, isWinNpc, false, distLod, 0);
+        drawSettlementNpcSprite(ctx, n, snx, sny, this.worldAnimTime, isWinNpc, false, distLod, 0, this.season);
         const nInViewport =
           snx >= camX + 20 &&
           snx <= camX + viewWWorld - 20 &&
@@ -13014,7 +13470,21 @@ export class ElariaEngine {
     }
     if (!this.demonRealmState.active) {
       const ov = this.ogreVillageState;
-      if (
+      const villages = ov.villages && ov.villages.length > 0 ? ov.villages : undefined;
+      if (villages) {
+        for (let vi = 0; vi < villages.length; vi++) {
+          const v = villages[vi];
+          if (v.defeated) continue;
+          if (
+            v.x >= camX - 240 &&
+            v.x <= camX + viewWWorld + 240 &&
+            v.y >= camY - 220 &&
+            v.y <= camY + viewHWorld + 220
+          ) {
+            drawOgreVillageStructures(ctx, ov, snapRelX, snapRelY, this.worldAnimTime, v);
+          }
+        }
+      } else if (
         ov.x >= camX - 240 &&
         ov.x <= camX + viewWWorld + 240 &&
         ov.y >= camY - 220 &&
@@ -13394,41 +13864,72 @@ export class ElariaEngine {
 
     ctx.restore();
 
-    // Subtle seasonal atmosphere tint & ambient seasonal particles (Spring petals, Summer sun, Autumn leaves, Winter snow)
+    // Subtle seasonal atmosphere tint & object-pooled ambient particles (calm on eyes, zero per-frame allocations)
+    const sDt =
+      this.lastSeasonalParticleTime < 0
+        ? 0.016
+        : Math.max(0, Math.min(0.08, this.worldAnimTime - this.lastSeasonalParticleTime));
+    this.lastSeasonalParticleTime = this.worldAnimTime;
+    const vw = Math.max(1, this.viewWidth);
+    const vh = Math.max(1, this.viewHeight);
+    const pool = this.seasonalParticlePool;
+
     if (this.season === 'Spring') {
+      ctx.fillStyle = 'rgba(255, 246, 224, 0.035)';
+      ctx.fillRect(0, 0, vw, vh);
       if (!this.lowFx) {
-        ctx.fillStyle = 'rgba(255, 212, 232, 0.72)';
-        for (let i = 0; i < 16; i++) {
-          const px = ((i * 157 + this.worldAnimTime * 18 + Math.sin(this.worldAnimTime * 1.4 + i) * 20) % this.viewWidth + this.viewWidth) % this.viewWidth;
-          const py = (i * 113 + this.worldAnimTime * (14 + (i % 3) * 5)) % this.viewHeight;
-          ctx.fillRect(px, py, 3, 2);
+        for (let i = 0; i < 14; i++) {
+          const p = pool[i];
+          p.u = (p.u + (p.vu * 0.72 + Math.sin(this.worldAnimTime * 1.1 + p.phase) * 0.008) * sDt + 1) % 1;
+          p.v = (p.v + p.vv * 0.65 * sDt) % 1;
+          const px = p.u * vw;
+          const py = p.v * vh;
+          const ang = Math.sin(this.worldAnimTime * 1.8 + p.phase) * 0.9;
+          ctx.fillStyle = p.tone === 0 ? 'rgba(244, 198, 210, 0.72)' : p.tone === 1 ? 'rgba(250, 236, 230, 0.68)' : 'rgba(232, 184, 198, 0.66)';
+          ctx.beginPath();
+          ctx.ellipse(px, py, p.size * 1.25, p.size * 0.65, ang, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     } else if (this.season === 'Summer') {
-      ctx.fillStyle = 'rgba(255, 218, 128, 0.05)';
-      ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+      ctx.fillStyle = 'rgba(255, 224, 152, 0.035)';
+      ctx.fillRect(0, 0, vw, vh);
     } else if (this.season === 'Autumn') {
-      ctx.fillStyle = 'rgba(214, 138, 56, 0.09)';
-      ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+      ctx.fillStyle = 'rgba(202, 132, 66, 0.075)';
+      ctx.fillRect(0, 0, vw, vh);
       if (!this.lowFx) {
-        for (let i = 0; i < 20; i++) {
-          const lx = ((i * 139 + this.worldAnimTime * 28 + Math.sin(this.worldAnimTime * 2.1 + i) * 26) % this.viewWidth + this.viewWidth) % this.viewWidth;
-          const ly = (i * 97 + this.worldAnimTime * (24 + (i % 4) * 6)) % this.viewHeight;
-          ctx.fillStyle = i % 3 === 0 ? 'rgba(214, 92, 42, 0.8)' : i % 3 === 1 ? 'rgba(232, 160, 48, 0.8)' : 'rgba(176, 66, 38, 0.8)';
-          ctx.fillRect(lx, ly, 4, 2);
+        for (let i = 0; i < 16; i++) {
+          const p = pool[i];
+          p.u = (p.u + (p.vu + Math.sin(this.worldAnimTime * 1.6 + p.phase) * 0.012) * sDt + 1) % 1;
+          p.v = (p.v + p.vv * 0.82 * sDt) % 1;
+          const px = p.u * vw;
+          const py = p.v * vh;
+          const ang = this.worldAnimTime * 0.85 + p.phase;
+          ctx.fillStyle = p.tone === 0 ? 'rgba(204, 98, 52, 0.78)' : p.tone === 1 ? 'rgba(218, 156, 62, 0.78)' : 'rgba(168, 86, 48, 0.76)';
+          ctx.beginPath();
+          ctx.ellipse(px, py, p.size * 1.45, p.size * 0.62, ang, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     } else if (this.season === 'Winter') {
-      ctx.fillStyle = 'rgba(176, 214, 245, 0.14)';
-      ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
+      // Calm slate-blue tint (never blinding white)
+      ctx.fillStyle = 'rgba(128, 162, 196, 0.11)';
+      ctx.fillRect(0, 0, vw, vh);
       if (this.weather !== 'snow') {
-        ctx.fillStyle = 'rgba(240, 248, 255, 0.65)';
-        const sc = this.lowFx ? 18 : 42;
+        const sc = this.lowFx ? 16 : 36;
+        ctx.fillStyle = 'rgba(224, 236, 246, 0.62)';
+        ctx.beginPath();
         for (let i = 0; i < sc; i++) {
-          const sx = ((i * 119 + Math.sin(this.worldAnimTime + i) * 24 + this.worldAnimTime * 18) % this.viewWidth + this.viewWidth) % this.viewWidth;
-          const sy = (i * 83 + this.worldAnimTime * (30 + (i % 3) * 8)) % this.viewHeight;
-          ctx.fillRect(sx, sy, i % 3 === 0 ? 3 : 2, 2);
+          const p = pool[i];
+          p.u = (p.u + (p.vu * 0.48 + Math.sin(this.worldAnimTime * 0.9 + p.phase) * 0.006) * sDt + 1) % 1;
+          p.v = (p.v + p.vv * 0.9 * sDt) % 1;
+          const sx = p.u * vw;
+          const sy = p.v * vh;
+          const r = p.tone === 0 ? p.size * 0.85 : p.size * 0.62;
+          ctx.moveTo(sx + r, sy);
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
         }
+        ctx.fill();
       }
     }
 
@@ -13514,14 +14015,24 @@ export class ElariaEngine {
         }
       }
     } else if (this.weather === 'snow') {
-      ctx.fillStyle = 'rgba(235, 245, 255, 0.72)';
-      const snowCount = this.lowFx ? 28 : 65;
+      ctx.fillStyle = 'rgba(222, 234, 244, 0.64)';
+      const snowCount = this.lowFx ? 22 : 40;
+      const pool = this.seasonalParticlePool;
+      const sw = Math.max(1, w);
+      const sh = Math.max(1, h);
+      const wDt = 0.016;
+      ctx.beginPath();
       for (let i = 0; i < snowCount; i++) {
-        const sx = ((i * 113 + Math.sin(this.worldAnimTime + i) * 28 + this.worldAnimTime * 22) % w + w) % w;
-        const sy = (i * 89 + this.worldAnimTime * (42 + (i % 4) * 10)) % h;
-        const sz = i % 3 === 0 ? 3 : 2;
-        ctx.fillRect(sx, sy, sz, sz);
+        const p = pool[i];
+        p.u = (p.u + (p.vu * 0.62 + Math.sin(this.worldAnimTime * 1.1 + p.phase) * 0.008) * wDt + 1) % 1;
+        p.v = (p.v + p.vv * 1.35 * wDt) % 1;
+        const sx = p.u * sw;
+        const sy = p.v * sh;
+        const r = p.tone === 0 ? p.size * 0.95 : p.size * 0.68;
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
       }
+      ctx.fill();
     }
     if (this.demonEndingState.worldDestroyed) {
       drawWorldDestroyedOverlay(ctx, w, h, this.worldAnimTime);
@@ -13555,7 +14066,7 @@ export class ElariaEngine {
         ctx,
         w,
         h,
-        Math.min(1, this.ogreVillageState.cauldronCutscene.timer / 3.6),
+        Math.min(1, this.ogreVillageState.cauldronCutscene.timer / CAULDRON_CUTSCENE_DURATION),
         this.worldAnimTime
       );
     }
@@ -13664,10 +14175,55 @@ export class ElariaEngine {
         ctx.drawImage(this.atlas.cookingStation, Math.round(baseX), Math.round(baseY));
         break;
       case 'wooden_house':
-        ctx.drawImage(this.atlas.woodenHouse, Math.round(baseX - 16), Math.round(baseY - 36));
-        break;
       case 'stone_house':
-        ctx.drawImage(this.atlas.stoneHouse, Math.round(baseX - 16), Math.round(baseY - 36));
+      case 'abandoned_house': {
+        const hx = Math.round(baseX - 16);
+        const hy = Math.round(baseY - 36);
+        const img =
+          obj.type === 'wooden_house'
+            ? this.atlas.woodenHouse
+            : obj.type === 'stone_house'
+              ? this.atlas.stoneHouse
+              : this.atlas.abandonedHouse;
+        ctx.drawImage(img, hx, hy);
+        if (this.season === 'Winter') {
+          const isAbandoned = obj.type === 'abandoned_house';
+          ctx.strokeStyle = 'rgba(218, 232, 244, 0.9)';
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(hx + (isAbandoned ? 5 : 4), hy + 30);
+          ctx.lineTo(hx + (isAbandoned ? 31 : 32), hy + (isAbandoned ? 6.5 : 4.5));
+          ctx.lineTo(hx + (isAbandoned ? 59 : 60), hy + 30);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(238, 245, 250, 0.65)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(hx + 7, hy + 28.5);
+          ctx.lineTo(hx + (isAbandoned ? 31 : 32), hy + (isAbandoned ? 6.2 : 4.2));
+          ctx.stroke();
+        } else if (this.season === 'Autumn') {
+          ctx.fillStyle = '#c87236';
+          ctx.beginPath();
+          ctx.ellipse(hx + 11, hy + 59, 2.4, 1.3, 0.3, 0, Math.PI * 2);
+          ctx.ellipse(hx + 52, hy + 58, 2.2, 1.2, -0.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#d99a44';
+          ctx.beginPath();
+          ctx.ellipse(hx + 16, hy + 60, 1.8, 1.0, -0.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (this.season === 'Spring') {
+          ctx.fillStyle = '#e8b6c2';
+          ctx.beginPath();
+          ctx.arc(hx + 10, hy + 58, 1.6, 0, Math.PI * 2);
+          ctx.arc(hx + 53, hy + 58.5, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'livestock_barn':
+        drawLivestockBarnExterior(ctx, baseX, baseY, this.worldAnimTime, this.season);
         break;
       case 'wooden_fence':
         ctx.drawImage(this.atlas.woodenFence, Math.round(baseX), Math.round(baseY));
@@ -13711,6 +14267,32 @@ export class ElariaEngine {
       case 'signpost':
         ctx.drawImage(this.atlas.signpost, Math.round(baseX), Math.round(baseY));
         break;
+    }
+    if ((obj.burningTimer ?? 0) > 0) {
+      const fPulse = 0.75 + Math.sin(this.worldAnimTime * 16 + obj.tx * 2 + obj.ty) * 0.25;
+      ctx.save();
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = `rgba(255, 110, 20, ${0.42 * fPulse})`;
+      ctx.beginPath();
+      ctx.arc(baseX + 16, baseY + 6, 18 * fPulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff6b1a';
+      ctx.fillRect(Math.round(baseX + 6), Math.round(baseY - 10 * fPulse), 7, Math.round(14 * fPulse));
+      ctx.fillRect(Math.round(baseX + 18), Math.round(baseY - 14 * fPulse), 8, Math.round(18 * fPulse));
+      ctx.fillStyle = '#ffe066';
+      ctx.fillRect(Math.round(baseX + 11), Math.round(baseY - 6 * fPulse), 5, Math.round(9 * fPulse));
+      ctx.fillRect(Math.round(baseX + 20), Math.round(baseY - 9 * fPulse), 5, Math.round(11 * fPulse));
+      ctx.restore();
+    }
+    if (
+      (obj.type === 'wooden_house' || obj.type === 'stone_house' || obj.type === 'abandoned_house' || obj.type === 'livestock_barn' || obj.type === 'watchtower') &&
+      obj.hp < obj.maxHp
+    ) {
+      const pct = Math.max(0, Math.min(1, obj.hp / Math.max(1, obj.maxHp)));
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(Math.round(baseX - 2), Math.round(baseY - 40), 36, 4);
+      ctx.fillStyle = pct > 0.45 ? '#f59e0b' : '#ef4444';
+      ctx.fillRect(Math.round(baseX - 1), Math.round(baseY - 39), Math.round(34 * pct), 2);
     }
   }
 
@@ -13780,6 +14362,7 @@ export class ElariaEngine {
         else if (obj.type === 'torch') punch((obj.tx + 0.5) * TILE_SIZE, (obj.ty + 0.45) * TILE_SIZE, 96 + flicker, 0.95);
         else if (obj.type === 'furnace') punch((obj.tx + 0.5) * TILE_SIZE, (obj.ty + 0.45) * TILE_SIZE, 118 + flicker, 1);
         else if (obj.type === 'lamp' || obj.type === 'wooden_house' || obj.type === 'stone_house') punch((obj.tx + 0.5) * TILE_SIZE, (obj.ty + 0.35) * TILE_SIZE, 130, 1);
+        else if ((obj.burningTimer ?? 0) > 0) punch((obj.tx + 0.5) * TILE_SIZE, (obj.ty + 0.35) * TILE_SIZE, 155 + flicker, 1);
         else if (obj.type === 'shrine') punch((obj.tx + 0.5) * TILE_SIZE, (obj.ty + 0.2) * TILE_SIZE, 96, 0.95);
       }
     );
@@ -20498,11 +21081,36 @@ export class ElariaEngine {
         ...this.ogreVillageState,
         conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
         cauldronCutscene: { ...this.ogreVillageState.cauldronCutscene },
+        villages: this.ogreVillageState.villages?.map((v) => ({
+          ...v,
+          rivalryTargets: [...v.rivalryTargets],
+        })),
+        activeRivalryWar: this.ogreVillageState.activeRivalryWar
+          ? { ...this.ogreVillageState.activeRivalryWar }
+          : null,
+        empireDefensePower: this.computeLiveEmpireDefense(),
       },
       isOgreKing: Boolean(this.ogreVillageState.playerIsKing),
       ogreCoalition: Boolean(this.ogreVillageState.coalitionActive),
       conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
-      nearOgreVillage: Math.hypot(this.player.x - this.ogreVillageState.x, this.player.y - this.ogreVillageState.y) <= this.ogreVillageState.radius,
+      nearOgreVillage: (this.ogreVillageState.villages ?? []).some(
+        (v) => !v.defeated && Math.hypot(this.player.x - v.x, this.player.y - v.y) <= v.radius
+      ),
+      hasSwampBoots: this.countItem('swamp_boots') > 0,
+      inSwampMud: this.inSwampMud,
+      activeBarn: (() => {
+        if (!this.activeInteriorId) return null;
+        const intr = this.interiors.get(this.activeInteriorId);
+        if (!intr || !intr.isLivestockBarn) return null;
+        return {
+          interiorId: intr.id,
+          name: intr.name,
+          animals: (this.livestockBarns.get(intr.id) ?? []).map((a) => ({ ...a })),
+          leafCount: this.countItem('leaf'),
+          flowerCount: this.countItem('wildflower'),
+          feedCount: this.countItem('animal_feed'),
+        };
+      })(),
       showPerfOverlay: this.showPerfOverlay,
       perf: this.showPerfOverlay
         ? (() => {
@@ -21885,7 +22493,7 @@ export class ElariaEngine {
     // Ogre Cauldron cooking cutscene timer
     if (this.ogreVillageState.cauldronCutscene.active && !this.ogreVillageState.cauldronCutscene.ended) {
       this.ogreVillageState.cauldronCutscene.timer += Math.min(0.1, dt);
-      if (this.ogreVillageState.cauldronCutscene.timer >= 3.6) {
+      if (this.ogreVillageState.cauldronCutscene.timer >= CAULDRON_CUTSCENE_DURATION) {
         this.ogreVillageState.cauldronCutscene.ended = true;
         void this.saveGame();
         this.emitHud();
@@ -22930,6 +23538,8 @@ export class ElariaEngine {
   public rebirthFromDemonEnding(): void {
     this.demonEndingState = createInitialDemonEndingState();
     this.demonRealmState = createInitialDemonRealmState();
+    this.ogreVillageState.cauldronCutscene = { active: false, timer: 0, ended: false };
+    resetCauldronCutsceneParticles();
     this.resetDemonEndingCutscene();
     this.resetDemonAbductionCutscene();
     this.demonGodContractState.fiveGodsDuelState = 'idle';
@@ -22975,6 +23585,7 @@ export class ElariaEngine {
     this.demonRealmState = createInitialDemonRealmState();
     this.ogreVillageState = createInitialOgreVillageState(this.world.width, this.world.height);
     this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
+    resetCauldronCutsceneParticles();
     this.elderDead = false;
     this.resetDemonEndingCutscene();
     this.resetDemonAbductionCutscene();
@@ -23016,6 +23627,20 @@ export class ElariaEngine {
     return true;
   }
 
+  private computeLiveEmpireDefense(): number {
+    const locs = this.ecosystem.empire?.locations ?? [];
+    if (locs.length > 0) {
+      const garrisonSum = locs.reduce((acc, l) => acc + (l.garrison ?? 0), 0);
+      return Math.max(OGRE_TARGET_DEFENSE['Kekaisaran Pusat'], Math.round(720 + garrisonSum * 6));
+    }
+    return OGRE_TARGET_DEFENSE['Kekaisaran Pusat'];
+  }
+
+  private resolveTargetDefense(targetName: string): number {
+    if (targetName === 'Kekaisaran Pusat') return this.computeLiveEmpireDefense();
+    return OGRE_TARGET_DEFENSE[targetName] ?? 480;
+  }
+
   private damageOgreUnit(og: OgreUnit, dmg: number): void {
     if (!og.alive) return;
     og.hp = Math.max(0, og.hp - dmg);
@@ -23026,14 +23651,22 @@ export class ElariaEngine {
       og.alive = false;
       this.journal.totalSlain += 1;
       this.addItem('human_flesh', og.role === 'king' ? 3 : 1, false);
+      const ov = this.ogreVillageState;
+      const v = ov.villages?.find((x) => x.id === og.villageId) ?? getSelectedOgreVillage(ov);
       if (og.role === 'king') {
-        this.ogreVillageState.kingAlive = false;
+        if (v) v.kingAlive = false;
+        syncOgreLegacyFields(ov);
         this.addItem('ogre_warhorn', 1, false);
         this.player.coins += 320;
         sound.playAchievement();
         this.spawnParticles(og.x, og.y - 14, '#facc15', 30, 110);
-        this.showBanner('boss', 'RAJA OGRE TUMBANG!', 'Kamu kini dapat mengklaim Takhta Desa Ogre (+Terompet Perang Ogre & 320g)!');
+        this.showBanner(
+          'boss',
+          `${og.name.toUpperCase()} TUMBANG!`,
+          `Kamu kini dapat mengklaim Takhta ${v?.name ?? 'Desa Ogre'} (+Terompet Perang Ogre & 320g)!`
+        );
       } else {
+        if (v && v.regularTroops > 0) v.regularTroops -= 1;
         this.showToast(`${og.name} tumbang (+Daging Manusia).`);
       }
       this.hudSlowCacheDirty = true;
@@ -23050,21 +23683,113 @@ export class ElariaEngine {
     this.ogreAiAccum = 0;
 
     const ov = this.ogreVillageState;
-    // Active war march progression
-    if (ov.warActive && ov.warTarget) {
-      ov.warProgress = Math.min(100, ov.warProgress + stepDt * 9);
-      if (ov.warProgress >= 100) {
-        const conquered = ov.warTarget;
-        if (!ov.conqueredTerritories.includes(conquered)) {
-          ov.conqueredTerritories.push(conquered);
+    ov.empireDefensePower = this.computeLiveEmpireDefense();
+
+    // Active rivalry war between two Ogre villages
+    if (ov.activeRivalryWar) {
+      const rw = ov.activeRivalryWar;
+      const att = ov.villages?.find((x) => x.id === rw.attackerId);
+      const def = ov.villages?.find((x) => x.id === rw.defenderId);
+      if (!att || !def || att.defeated || def.defeated) {
+        ov.activeRivalryWar = null;
+      } else {
+        rw.progress = Math.min(100, rw.progress + stepDt * 8.5);
+        if (rw.progress >= 100) {
+          const attPow = computeOgreVillagePower(att);
+          const defPow = computeOgreVillagePower(def) * 1.05;
+          if (attPow >= defPow) {
+            att.warWins += 1;
+            att.morale = Math.min(100, att.morale + 12);
+            att.fleshStock += 4;
+            att.regularTroops = Math.max(1, att.regularTroops - 2);
+            def.regularTroops = Math.max(0, Math.floor(def.regularTroops * 0.45));
+            def.trainedTroops = Math.max(0, Math.floor(def.trainedTroops * 0.5));
+            def.morale = Math.max(15, def.morale - 22);
+            if (def.regularTroops + def.trainedTroops <= 2 && !def.playerIsKing) {
+              def.defeated = true;
+              ov.lastWarResult = `${att.name} MENGHANCURKAN ${def.name} dalam perang rivalitas!`;
+            } else {
+              ov.lastWarResult = `${att.name} menang atas ${def.name}! (+4 daging, moral naik)`;
+            }
+            if (att.playerIsKing || att.coalitionActive) {
+              this.player.coins += 180;
+              sound.playAchievement();
+            }
+            this.showBanner('rare', 'PERANG RIVAL OGRE USAI!', ov.lastWarResult);
+          } else {
+            def.warWins += 1;
+            def.morale = Math.min(100, def.morale + 10);
+            att.regularTroops = Math.max(2, Math.floor(att.regularTroops * 0.65));
+            att.trainedTroops = Math.max(0, Math.floor(att.trainedTroops * 0.75));
+            att.morale = Math.max(20, att.morale - 15);
+            ov.lastWarResult = `${def.name} berhasil memukul mundur serbuan ${att.name}!`;
+            this.showToast(ov.lastWarResult);
+          }
+          ov.activeRivalryWar = null;
+          this.ogreUnits = spawnOgreUnits(ov);
+          void this.saveGame();
+          this.emitHud();
         }
+      }
+    } else if (ov.villages && ov.villages.length >= 2) {
+      // Autonomous AI rivalry skirmishes between hostile rival Ogre villages
+      this.ogreRivalryCooldown -= stepDt;
+      if (this.ogreRivalryCooldown <= 0) {
+        this.ogreRivalryCooldown = 55;
+        const alive = ov.villages.filter((v) => !v.defeated && !v.playerIsKing);
+        if (alive.length >= 2) {
+          const a = alive[Math.floor(Math.random() * alive.length)];
+          const others = alive.filter((b) => b.id !== a.id);
+          const b = others[Math.floor(Math.random() * others.length)];
+          ov.activeRivalryWar = { attackerId: a.id, defenderId: b.id, progress: 0 };
+          this.showToast(`Perang rival meletus: ${a.name} menyerbu ${b.name}!`);
+        }
+      }
+    }
+
+    // Active Empire war march progression with realistic military balancing
+    if (ov.warActive && ov.warTarget) {
+      ov.warProgress = Math.min(100, ov.warProgress + stepDt * 8.5);
+      if (ov.warProgress >= 100) {
+        const target = ov.warTarget;
+        const playerPow = computeTotalPlayerOgrePower(ov);
+        const enemyDef = this.resolveTargetDefense(target);
         ov.warActive = false;
         ov.warTarget = null;
         ov.warProgress = 0;
-        this.player.coins += 250;
-        ov.fleshStock += 4;
-        sound.playAchievement();
-        this.showBanner('boss', `WILAYAH DITAKLUKKAN: ${conquered}!`, 'Pasukan Ogre kembali membawa rampasan (+250g & +4 stok daging).');
+
+        if (playerPow >= enemyDef) {
+          if (!ov.conqueredTerritories.includes(target)) {
+            ov.conqueredTerritories.push(target);
+          }
+          const sel = getSelectedOgreVillage(ov);
+          if (sel) {
+            sel.warWins += 1;
+            sel.morale = Math.min(100, sel.morale + 15);
+            sel.fleshStock += 5;
+            sel.regularTroops = Math.max(2, Math.floor(sel.regularTroops * 0.85));
+            sel.trainedTroops = Math.max(1, Math.floor(sel.trainedTroops * 0.9));
+          }
+          this.player.coins += 360;
+          syncOgreLegacyFields(ov);
+          ov.lastWarResult = `MENANG! Pasukan Ogre Terlatih (${playerPow}) menaklukkan ${target} (${enemyDef})! (+360g)`;
+          sound.playAchievement();
+          this.showBanner('boss', `WILAYAH DITAKLUKKAN: ${target}!`, ov.lastWarResult);
+        } else {
+          // Realistic defeat when invading Empire without Barracks & trained armies!
+          for (const v of ov.villages ?? []) {
+            if (v.playerIsKing || v.coalitionActive) {
+              v.regularTroops = Math.max(2, Math.floor(v.regularTroops * 0.5));
+              v.trainedTroops = Math.max(0, Math.floor(v.trainedTroops * 0.6));
+              v.morale = Math.max(20, v.morale - 18);
+            }
+          }
+          syncOgreLegacyFields(ov);
+          ov.lastWarResult = `KALAH! Pasukan Ogre (${playerPow}) tidak sanggup menembus pertahanan ${target} (${enemyDef}). Bangun Barak & latih Tentara Ogre Terlatih!`;
+          sound.playBreak();
+          this.showBanner('boss', `SERBUAN KE ${target} GAGAL!`, 'Militer Kekaisaran jauh lebih kuat! Bangun Barak & latih pasukan dulu.');
+        }
+        this.ogreUnits = spawnOgreUnits(ov);
         void this.saveGame();
         this.emitHud();
       }
@@ -23074,19 +23799,26 @@ export class ElariaEngine {
 
     const px = this.player.x;
     const py = this.player.y;
-    const playerFriendly = ov.coalitionActive || ov.playerIsKing;
+    const villages = ov.villages ?? [];
+
+    // Rival Ogre unit skirmishing & hostile aggression toward player
     for (let i = 0; i < this.ogreUnits.length; i++) {
       const og = this.ogreUnits[i];
       if (!og.alive) continue;
       if (og.attackCd > 0) og.attackCd -= stepDt;
+      const vEntry = villages.find((v) => v.id === og.villageId);
+      const playerFriendly = vEntry
+        ? vEntry.coalitionActive || vEntry.playerIsKing
+        : ov.coalitionActive || ov.playerIsKing;
+
       const dist = Math.hypot(px - og.x, py - og.y);
       if (!playerFriendly && dist < 210) {
         const dx = px - og.x;
         const dy = py - og.y;
         og.facing = dx < 0 ? -1 : 1;
         if (dist > 34) {
-          og.x += (dx / dist) * (og.role === 'king' ? 74 : 62) * stepDt;
-          og.y += (dy / dist) * (og.role === 'king' ? 74 : 62) * stepDt;
+          og.x += (dx / dist) * (og.role === 'king' ? 74 : og.trained ? 68 : 60) * stepDt;
+          og.y += (dy / dist) * (og.role === 'king' ? 74 : og.trained ? 68 : 60) * stepDt;
         } else if (og.attackCd <= 0) {
           og.attackCd = 1.45;
           this.applyDamageToPlayer(og.atk, {
@@ -23113,10 +23845,27 @@ export class ElariaEngine {
     }
   }
 
-  public visitOgreVillage(): void {
+  public selectOgreVillage(villageId: string): void {
+    const ov = this.ogreVillageState;
+    if (!ov.villages?.some((v) => v.id === villageId)) return;
+    ov.selectedVillageId = villageId;
+    syncOgreLegacyFields(ov);
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public visitOgreVillage(villageId?: string): void {
     if (this.demonRealmState.active) return;
+    const ov = this.ogreVillageState;
+    if (villageId && ov.villages?.some((v) => v.id === villageId)) {
+      ov.selectedVillageId = villageId;
+      syncOgreLegacyFields(ov);
+    }
+    const v = getSelectedOgreVillage(ov);
+    const tx = v ? v.x : ov.x;
+    const ty = v ? v.y : ov.y;
     this.activeInteriorId = null;
-    const dest = this.findSafeTeleportSpot(this.ogreVillageState.x, this.ogreVillageState.y + 110);
+    const dest = this.findSafeTeleportSpot(tx, ty + 110);
     this.player.x = dest.x;
     this.player.y = dest.y;
     this.player.vx = 0;
@@ -23124,56 +23873,178 @@ export class ElariaEngine {
     this.syncPlayerPrevPos();
     this.centerCameraImmediate();
     sound.playClick();
-    this.showToast('Kamu tiba di wilayah Desa Ogre!');
+    this.showToast(`Kamu tiba di wilayah ${v?.name ?? 'Desa Ogre'}!`);
     this.emitHud();
   }
 
-  public joinOgreCoalition(): boolean {
+  public joinOgreCoalition(villageId?: string): boolean {
     const ov = this.ogreVillageState;
-    if (ov.coalitionActive) return true;
+    if (villageId) ov.selectedVillageId = villageId;
+    const v = getSelectedOgreVillage(ov);
+    if (!v || v.defeated) return false;
+    if (v.coalitionActive) return true;
     const cost = 150;
     if (this.player.coins < cost) {
-      this.showToast(`Butuh ${cost}g untuk perjanjian koalisi dengan Desa Ogre.`);
+      this.showToast(`Butuh ${cost}g untuk perjanjian koalisi dengan ${v.name}.`);
       return false;
     }
     this.player.coins -= cost;
-    ov.coalitionActive = true;
+    v.coalitionActive = true;
+    syncOgreLegacyFields(ov);
     this.village.reputation = Math.max(-100, this.village.reputation - 20);
     sound.playAchievement();
-    this.showBanner('rare', 'KOALISI DESA OGRE!', 'Suku Ogre kini menjadi sekutumu dan siap berdagang.');
+    this.showBanner('rare', `KOALISI ${v.name.toUpperCase()}!`, 'Suku Ogre ini kini menjadi sekutumu dan siap dilatih/berdagang.');
     void this.saveGame();
     this.emitHud();
     return true;
   }
 
-  public attackOgreKing(): boolean {
-    const king = this.ogreUnits.find((u) => u.role === 'king' && u.alive);
+  public attackOgreKing(villageId?: string): boolean {
+    const ov = this.ogreVillageState;
+    if (villageId) ov.selectedVillageId = villageId;
+    const v = getSelectedOgreVillage(ov);
+    const king = this.ogreUnits.find((u) => u.role === 'king' && u.alive && (!v || u.villageId === v.id));
     if (!king) {
-      this.showToast('Raja Ogre sudah tumbang!');
+      this.showToast('Raja Ogre desa ini sudah tumbang!');
       return false;
     }
-    this.ogreVillageState.coalitionActive = false;
+    if (v) v.coalitionActive = false;
+    syncOgreLegacyFields(ov);
     const dest = this.findSafeTeleportSpot(king.x, king.y + 42);
     this.activeInteriorId = null;
     this.player.x = dest.x;
     this.player.y = dest.y;
     this.syncPlayerPrevPos();
     this.centerCameraImmediate();
-    this.showBanner('boss', 'DUEL RAJA OGRE!', 'Kalahkan Raja Ogre Grog untuk merebut takhtanya!');
+    this.showBanner('boss', `DUEL ${king.name.toUpperCase()}!`, `Kalahkan ${king.name} untuk merebut takhta ${v?.name ?? 'Desa Ogre'}!`);
     this.emitHud();
     return true;
   }
 
-  public claimOgreThrone(): boolean {
+  public claimOgreThrone(villageId?: string): boolean {
     const ov = this.ogreVillageState;
-    if (ov.kingAlive) {
-      this.showToast('Kalahkan Raja Ogre Grog terlebih dahulu!');
+    if (villageId) ov.selectedVillageId = villageId;
+    const v = getSelectedOgreVillage(ov);
+    if (!v) return false;
+    if (v.kingAlive) {
+      this.showToast(`Kalahkan ${v.chiefName} terlebih dahulu!`);
       return false;
     }
-    ov.playerIsKing = true;
-    ov.coalitionActive = true;
+    v.playerIsKing = true;
+    v.coalitionActive = true;
+    syncOgreLegacyFields(ov);
     sound.playAchievement();
-    this.showBanner('boss', 'RAJA OGRE BARU!', 'Seluruh pasukan Ogre tunduk di bawah perintahmu!');
+    this.showBanner('boss', `RAJA ${v.name.toUpperCase()}!`, `Seluruh pasukan ${v.name} tunduk di bawah perintahmu!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public buildOgreBarracks(villageId?: string): boolean {
+    const ov = this.ogreVillageState;
+    if (villageId) ov.selectedVillageId = villageId;
+    const v = getSelectedOgreVillage(ov);
+    if (!v || v.defeated) return false;
+    if (!v.coalitionActive && !v.playerIsKing) {
+      this.showToast('Bentuk koalisi atau rebut takhta desa ini dulu!');
+      return false;
+    }
+    if (v.barracksBuilt) {
+      this.showToast(`Barak & Arena Latihan di ${v.name} sudah berdiri.`);
+      return false;
+    }
+    const goldCost = 220;
+    const woodCost = 12;
+    const stoneCost = 8;
+    if (this.player.coins < goldCost || this.countItem('wood') < woodCost || this.countItem('stone') < stoneCost) {
+      this.showToast(`Butuh ${goldCost}g, ${woodCost} Wood, dan ${stoneCost} Stone untuk membangun Barak Ogre.`);
+      return false;
+    }
+    this.player.coins -= goldCost;
+    this.consumeItem('wood', woodCost);
+    this.consumeItem('stone', stoneCost);
+    v.barracksBuilt = true;
+    v.trainingLevel = Math.max(1, v.trainingLevel);
+    v.morale = Math.min(100, v.morale + 10);
+    sound.playBuildHammer();
+    this.showBanner('rare', 'BARAK OGRE BERDIRI!', `Arena Latihan di ${v.name} siap melatih Tentara Ogre Terlatih!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public recruitOgreTroops(villageId?: string): boolean {
+    const ov = this.ogreVillageState;
+    if (villageId) ov.selectedVillageId = villageId;
+    const v = getSelectedOgreVillage(ov);
+    if (!v || v.defeated) return false;
+    if (!v.coalitionActive && !v.playerIsKing) {
+      this.showToast('Bentuk koalisi atau jadilah Raja Ogre desa ini dulu!');
+      return false;
+    }
+    const goldCost = 120;
+    if (this.player.coins < goldCost) {
+      this.showToast(`Butuh ${goldCost}g untuk merekrut 4 Ogre Baru.`);
+      return false;
+    }
+    this.player.coins -= goldCost;
+    v.regularTroops += 4;
+    v.morale = Math.min(100, v.morale + 4);
+    this.ogreUnits = spawnOgreUnits(ov);
+    sound.playCoin();
+    this.showToast(`Berhasil merekrut +4 Ogre baru di ${v.name}!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public trainOgreTroops(villageId?: string): boolean {
+    const ov = this.ogreVillageState;
+    if (villageId) ov.selectedVillageId = villageId;
+    const v = getSelectedOgreVillage(ov);
+    if (!v || v.defeated) return false;
+    if (!v.barracksBuilt) {
+      this.showToast('Bangun Barak/Arena Latihan Ogre terlebih dahulu!');
+      return false;
+    }
+    if (v.regularTroops < 3) {
+      this.showToast('Butuh minimal 3 Ogre biasa untuk dilatih menjadi Tentara Ogre Terlatih!');
+      return false;
+    }
+    const goldCost = 160;
+    if (this.player.coins < goldCost) {
+      this.showToast(`Butuh ${goldCost}g untuk sesi pelatihan intensif.`);
+      return false;
+    }
+    this.player.coins -= goldCost;
+    v.regularTroops -= 3;
+    v.trainedTroops += 3;
+    v.trainingLevel = Math.min(5, v.trainingLevel + 1);
+    v.morale = Math.min(100, v.morale + 10);
+    this.ogreUnits = spawnOgreUnits(ov);
+    sound.playAchievement();
+    this.showToast(`3 Ogre lulus menjadi Tentara Ogre Terlatih! (Lv.${v.trainingLevel})`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public launchOgreRivalryWar(attackerId: string, defenderId: string): boolean {
+    const ov = this.ogreVillageState;
+    if (ov.activeRivalryWar) {
+      this.showToast('Perang rival antar-desa Ogre sedang berlangsung!');
+      return false;
+    }
+    const att = ov.villages?.find((x) => x.id === attackerId);
+    const def = ov.villages?.find((x) => x.id === defenderId);
+    if (!att || !def || att.id === def.id || att.defeated || def.defeated) return false;
+    if (!att.playerIsKing && !att.coalitionActive) {
+      this.showToast('Kamu harus berkoalisi atau menjadi Raja dari desa penyerang!');
+      return false;
+    }
+    ov.activeRivalryWar = { attackerId, defenderId, progress: 0 };
+    sound.playThunder();
+    this.showBanner('boss', 'PERANG RIVAL OGRE!', `${att.name} menyerbu rivalnya ${def.name}!`);
     void this.saveGame();
     this.emitHud();
     return true;
@@ -23181,7 +24052,8 @@ export class ElariaEngine {
 
   public launchOgreWar(targetName: string): boolean {
     const ov = this.ogreVillageState;
-    if (!ov.playerIsKing) {
+    const anyKing = ov.playerIsKing || Boolean(ov.villages?.some((v) => v.playerIsKing));
+    if (!anyKing) {
       this.showToast('Klaim Takhta Raja Ogre dulu untuk memimpin pasukan!');
       return false;
     }
@@ -23193,8 +24065,14 @@ export class ElariaEngine {
     ov.warActive = true;
     ov.warTarget = targetName;
     ov.warProgress = 0;
+    const pow = computeTotalPlayerOgrePower(ov);
+    const def = this.resolveTargetDefense(targetName);
     sound.playThunder();
-    this.showBanner('boss', 'PENYERBUAN OGRE DIMULAI!', `Pasukan Ogre bergerak menuju ${targetName}!`);
+    this.showBanner(
+      'boss',
+      'PENYERBUAN OGRE DIMULAI!',
+      `Kekuatan Ogre (${pow}) vs ${targetName} (${def})!`
+    );
     void this.saveGame();
     this.emitHud();
     return true;
@@ -23205,7 +24083,8 @@ export class ElariaEngine {
       this.showToast('Suku Ogre terlalu takut untuk berdagang saat ini.');
       return false;
     }
-    if (!this.ogreVillageState.coalitionActive && !this.ogreVillageState.playerIsKing) {
+    const sel = getSelectedOgreVillage(this.ogreVillageState);
+    if (sel ? !sel.coalitionActive && !sel.playerIsKing : !this.ogreVillageState.coalitionActive && !this.ogreVillageState.playerIsKing) {
       this.showToast('Bentuk koalisi atau jadilah Raja Ogre terlebih dahulu.');
       return false;
     }
@@ -23233,7 +24112,9 @@ export class ElariaEngine {
       return false;
     }
     this.consumeItem('human_flesh', 1);
-    this.ogreVillageState.fleshStock += 1;
+    const sel = getSelectedOgreVillage(this.ogreVillageState);
+    if (sel) sel.fleshStock += 1;
+    syncOgreLegacyFields(this.ogreVillageState);
     this.player.coins += 85;
     sound.playCoin();
     this.showToast('Menjual 1 Daging Manusia ke Desa Ogre (+85g).');
@@ -23244,14 +24125,16 @@ export class ElariaEngine {
 
   public skipCauldronCutscene(): void {
     if (!this.ogreVillageState.cauldronCutscene.active) return;
-    this.ogreVillageState.cauldronCutscene.timer = 3.6;
+    this.ogreVillageState.cauldronCutscene.timer = CAULDRON_CUTSCENE_DURATION;
     this.ogreVillageState.cauldronCutscene.ended = true;
+    resetCauldronCutsceneParticles();
     void this.saveGame();
     this.emitHud();
   }
 
   public respawnFromCauldron(): void {
     this.ogreVillageState.cauldronCutscene = { active: false, timer: 0, ended: false };
+    resetCauldronCutsceneParticles();
     const safe = this.findSafeTeleportSpot(this.world.spawnX, this.world.spawnY);
     this.activeInteriorId = null;
     this.player.x = safe.x;
@@ -23266,5 +24149,261 @@ export class ElariaEngine {
     this.showToast('Kamu berhasil bangkit kembali di perkemahan.');
     void this.saveGame();
     this.emitHud();
+  }
+
+  // ============================================================
+  // Simple Enterable Bangunan Ternak (Ayam, Sapi, Domba) & Meat Sales
+  // ============================================================
+
+  private ensureStarterLivestockBarn(): void {
+    // Check if any livestock_barn already exists in the world
+    for (const obj of this.world.objects) {
+      if (obj.type === 'livestock_barn') {
+        const hid = `barn_${obj.tx}_${obj.ty}`;
+        if (!this.interiors.has(hid)) {
+          this.interiors.set(hid, createLivestockBarnInterior(hid, obj.tx, obj.ty));
+        }
+        if (!this.livestockBarns.has(hid)) {
+          this.livestockBarns.set(hid, []);
+        }
+        return;
+      }
+    }
+    const baseTx = this.village.centerTx + 6;
+    const baseTy = this.village.centerTy + 2;
+    let placedTx = -1;
+    let placedTy = -1;
+    for (let r = 0; r <= 12 && placedTx === -1; r++) {
+      for (let dy = -r; dy <= r && placedTx === -1; dy++) {
+        for (let dx = -r; dx <= r && placedTx === -1; dx++) {
+          const tx = Math.max(8, Math.min(this.world.width - 8, baseTx + dx));
+          const ty = Math.max(8, Math.min(this.world.height - 8, baseTy + dy));
+          const idx = ty * this.world.width + tx;
+          if (this.world.objectGrid[idx] !== -1) continue;
+          const tile = this.world.tiles[idx];
+          if (tile === TileType.DEEP_WATER || tile === TileType.WATER) continue;
+          placedTx = tx;
+          placedTy = ty;
+        }
+      }
+    }
+    if (placedTx === -1) return;
+    const obj = placeWorldObject(this.world, 'livestock_barn', placedTx, placedTy, 0);
+    if (!obj) return;
+    this.objectById.set(obj.id, obj);
+    this.chunks.addObject(obj);
+    const key = `${placedTx},${placedTy}`;
+    this.addedObjectMap.set(key, {
+      type: 'livestock_barn',
+      tx: placedTx,
+      ty: placedTy,
+      variant: 0,
+      hp: obj.hp,
+      isOpen: obj.isOpen,
+      fuel: obj.fuel,
+    });
+    this.removedObjectKeys.delete(key);
+    const hid = `barn_${placedTx}_${placedTy}`;
+    this.interiors.set(hid, createLivestockBarnInterior(hid, placedTx, placedTy));
+    // Start cozy with 1 Ayam, 1 Sapi, 1 Domba inside so the player sees it alive right away!
+    this.livestockBarns.set(hid, [
+      createBarnAnimal('chicken', this.day, 0),
+      createBarnAnimal('cow', this.day, 0),
+      createBarnAnimal('sheep', this.day, 0),
+    ]);
+  }
+
+  public addBarnAnimal(species: BarnAnimalSpecies): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    const meta = BARN_SPECIES_META[species];
+    const currentCount = list.filter((a) => a.species === species).length;
+    if (currentCount >= meta.maxPerBarn) {
+      this.showToast(`Kandang ${meta.label} sudah penuh (${meta.maxPerBarn}/${meta.maxPerBarn})!`);
+      return false;
+    }
+    if (this.player.coins < meta.buyPrice) {
+      this.showToast(`Gold tidak cukup! Butuh ${meta.buyPrice}g untuk memasukkan ${meta.label}.`);
+      return false;
+    }
+    this.player.coins -= meta.buyPrice;
+    const animal = createBarnAnimal(species, this.day, currentCount);
+    list.push(animal);
+    this.livestockBarns.set(intr.id, list);
+    sound.playCoin();
+    this.showToast(`${meta.emoji} ${meta.label} "${animal.name}" dimasukkan ke Bangunan Ternak!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public buyBarnFeedFromNpc(count = 1): boolean {
+    const unitPrice = BARN_FEED_META.animal_feed.buyPrice ?? 10;
+    const total = unitPrice * count;
+    if (this.player.coins < total) {
+      this.showToast(`Gold tidak cukup! Butuh ${total}g untuk ${count}× Pakan Ternak.`);
+      return false;
+    }
+    const added = this.addItem('animal_feed', count, false);
+    if (added <= 0) {
+      this.showToast('Inventory penuh!');
+      return false;
+    }
+    this.player.coins -= total;
+    sound.playCoin();
+    this.showToast(`Membeli ${count}× Pakan Ternak dari NPC Peternak (-${total}g).`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public feedBarnAnimal(animalId: string, feedItem: BarnFeedItemId): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    const animal = list.find((a) => a.id === animalId);
+    if (!animal) return false;
+    if (animal.ready) {
+      this.showToast(`${animal.name} sudah kenyang & siap diambil dagingnya!`);
+      return false;
+    }
+    if (this.countItem(feedItem) <= 0) {
+      this.showToast(`Tidak ada ${ITEMS[feedItem].name} di inventory!`);
+      return false;
+    }
+    this.consumeItem(feedItem, 1);
+    const power = BARN_FEED_META[feedItem].feedPower;
+    animal.fed = Math.min(animal.feedsNeeded, animal.fed + power);
+    if (animal.fed >= animal.feedsNeeded) animal.ready = true;
+    sound.playEat();
+    this.showToast(
+      animal.ready
+        ? `${animal.name} sudah kenyang & siap panen daging!`
+        : `Memberi makan ${animal.name} dengan ${ITEMS[feedItem].name} (${animal.fed}/${animal.feedsNeeded}).`
+    );
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public feedAllBarnAnimals(feedItem: BarnFeedItemId): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    let fedCount = 0;
+    for (const a of list) {
+      if (a.ready) continue;
+      if (this.countItem(feedItem) <= 0) break;
+      this.consumeItem(feedItem, 1);
+      a.fed = Math.min(a.feedsNeeded, a.fed + BARN_FEED_META[feedItem].feedPower);
+      if (a.fed >= a.feedsNeeded) a.ready = true;
+      fedCount++;
+    }
+    if (fedCount === 0) {
+      this.showToast(`Semua hewan sudah siap panen atau ${ITEMS[feedItem].name} habis.`);
+      return false;
+    }
+    sound.playEat();
+    this.showToast(`Memberi makan ${fedCount} hewan dengan ${ITEMS[feedItem].name}!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public harvestBarnAnimal(animalId: string): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    const idx = list.findIndex((a) => a.id === animalId);
+    if (idx === -1) return false;
+    const animal = list[idx];
+    if (!animal.ready) {
+      this.showToast(`${animal.name} masih lapar! Beri pakan daun, bunga, atau pakan ternak dulu.`);
+      return false;
+    }
+    const meta = BARN_SPECIES_META[animal.species];
+    this.addItem(meta.meatItem, meta.meatCount, false);
+    this.addItem(meta.bonusItem, meta.bonusCount, false);
+    list.splice(idx, 1);
+    this.livestockBarns.set(intr.id, list);
+    sound.playAchievement();
+    this.showToast(
+      `Memanen ${meta.meatCount}× ${ITEMS[meta.meatItem].name} & ${meta.bonusCount}× ${ITEMS[meta.bonusItem].name}! Jual ke Ogre atau NPC Villager.`
+    );
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public harvestAllReadyBarnAnimals(): number {
+    if (!this.activeInteriorId) return 0;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return 0;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    const remaining: BarnAnimal[] = [];
+    let harvested = 0;
+    let totalMeat = 0;
+    for (const animal of list) {
+      if (!animal.ready) {
+        remaining.push(animal);
+        continue;
+      }
+      const meta = BARN_SPECIES_META[animal.species];
+      this.addItem(meta.meatItem, meta.meatCount, false);
+      this.addItem(meta.bonusItem, meta.bonusCount, false);
+      harvested++;
+      totalMeat += meta.meatCount;
+    }
+    if (harvested === 0) {
+      this.showToast('Belum ada hewan yang siap dipanen! Beri pakan dulu.');
+      return 0;
+    }
+    this.livestockBarns.set(intr.id, remaining);
+    sound.playAchievement();
+    this.showToast(`Berhasil mengumpulkan hasil dari ${harvested} hewan (+${totalMeat} daging)!`);
+    void this.saveGame();
+    this.emitHud();
+    return harvested;
+  }
+
+  public sellMeatToOgre(itemId?: BarnMeatItemId): boolean {
+    const candidates: BarnMeatItemId[] = itemId ? [itemId] : ['beef', 'mutton', 'chicken_meat', 'raw_meat'];
+    for (const id of candidates) {
+      if (this.countItem(id) > 0) {
+        const meta = OGRE_MEAT_PRICES[id];
+        this.consumeItem(id, 1);
+        this.player.coins += meta.price;
+        sound.playCoin();
+        this.showToast(`Menjual 1× ${meta.label} ke Desa Ogre (+${meta.price}g)!`);
+        void this.saveGame();
+        this.emitHud();
+        return true;
+      }
+    }
+    this.showToast('Tidak ada daging (Ayam/Sapi/Domba/Mentah) di inventory!');
+    return false;
+  }
+
+  public sellMeatToVillager(itemId?: BarnMeatItemId): boolean {
+    const candidates: BarnMeatItemId[] = itemId ? [itemId] : ['beef', 'mutton', 'chicken_meat', 'raw_meat'];
+    for (const id of candidates) {
+      if (this.countItem(id) > 0) {
+        const price = Math.max(8, ITEMS[id].sellPrice || 15);
+        this.consumeItem(id, 1);
+        this.player.coins += price;
+        sound.playCoin();
+        this.showToast(`Menjual 1× ${ITEMS[id].name} ke NPC Villager (+${price}g)!`);
+        void this.saveGame();
+        this.emitHud();
+        return true;
+      }
+    }
+    this.showToast('Tidak ada daging (Ayam/Sapi/Domba/Mentah) di inventory!');
+    return false;
   }
 }

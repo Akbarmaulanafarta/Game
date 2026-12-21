@@ -13,11 +13,12 @@ import {
 } from 'lucide-react';
 import { BlackMarketPanel } from './BlackMarketPanel';
 import { EmpirePanel } from './EmpirePanel';
+import { OgrePanel } from './OgrePanel';
 import { WorldLifePanel } from './WorldLifePanel';
 import type { ElariaEngine } from '../game/engine';
 import type { HudSnapshot, MythicThreatKind } from '../game/types';
 
-type EcoTab = 'events' | 'worldlife' | 'goblins' | 'elves' | 'market' | 'empire' | 'threats' | 'dragons';
+type EcoTab = 'events' | 'worldlife' | 'goblins' | 'elves' | 'market' | 'empire' | 'ogres' | 'threats' | 'dragons';
 
 export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEngine | null }) {
   const [sub, setSub] = useState<EcoTab>('events');
@@ -48,6 +49,10 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
     (eco.empire?.law.playerPrison.jailed ? 1 : 0) +
     (eco.empire?.law.wantedLevel ? 1 : 0);
 
+  const ogreAlertCount =
+    (hud.ogreVillageState?.warActive ? 1 : 0) +
+    (hud.ogreVillageState?.activeRivalryWar ? 1 : 0);
+
   const tabs: { id: EcoTab; label: string; badge?: number }[] = [
     { id: 'events', label: 'Events' },
     { id: 'worldlife', label: 'Dunia & Faksi' },
@@ -55,6 +60,7 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
     { id: 'elves', label: 'Elves', badge: activeElfCaptives.length || (elfCiv?.activeRaidSettlementId ? 1 : undefined) },
     { id: 'market', label: 'Pasar Gelap', badge: bmAlertCount || undefined },
     { id: 'empire', label: 'Kekaisaran', badge: empireAlertCount || undefined },
+    { id: 'ogres', label: 'Ogres', badge: ogreAlertCount || undefined },
     { id: 'threats', label: 'Mythic', badge: eco.panicMode ? 1 : undefined },
     { id: 'dragons', label: 'Dragons', badge: eco.activeDragonDisasterId ? 1 : undefined },
   ];
@@ -800,6 +806,7 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
       {sub === 'worldlife' && <WorldLifePanel hud={hud} engine={engine} />}
       {sub === 'market' && <BlackMarketPanel hud={hud} engine={engine} />}
       {sub === 'empire' && <EmpirePanel hud={hud} engine={engine} />}
+      {sub === 'ogres' && <OgrePanel hud={hud} engine={engine} />}
     </div>
   );
 }

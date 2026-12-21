@@ -53,6 +53,7 @@ export interface SpriteAtlas {
   cookingStation: HTMLCanvasElement;
   woodenHouse: HTMLCanvasElement;
   stoneHouse: HTMLCanvasElement;
+  abandonedHouse: HTMLCanvasElement;
   woodenFence: HTMLCanvasElement;
   woodenWall: HTMLCanvasElement;
   stoneWall: HTMLCanvasElement;
@@ -69,12 +70,18 @@ export interface SpriteAtlas {
   items: Record<ItemId, HTMLCanvasElement>;
 }
 
+const OUTLINE_WARM = '#463226';
+const OUTLINE_FOLIAGE = '#2f4536';
+const OUTLINE_AUTUMN = '#593420';
+const OUTLINE_STONE = '#424e59';
+
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'low';
   return [c, ctx];
 }
 
@@ -107,108 +114,178 @@ function drawOval(
   ry: number,
   col: string
 ) {
-  for (let y = -ry; y <= ry; y++) {
-    for (let x = -rx; x <= rx; x++) {
-      if ((x * x) / (rx * rx) + (y * y) / (ry * ry) <= 1.0) px(ctx, cx + x, cy + y, 1, 1, col);
-    }
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function fillRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fill: string,
+  stroke?: string,
+  lineWidth = 1.1
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
   }
 }
 
 function drawGrassTile(variant: number, palette: string[], seedOffset: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
   const rng = createRng(1000 + variant * 73 + seedOffset);
-  px(ctx, 0, 0, 32, 32, palette[0]);
+  ctx.fillStyle = palette[0];
+  ctx.fillRect(0, 0, 32, 32);
 
-  for (let i = 0; i < 42; i++) {
-    const x = Math.floor(rng() * 30);
-    const y = Math.floor(rng() * 30);
-    px(ctx, x, y, rng() > 0.6 ? 2 : 1, rng() > 0.7 ? 2 : 1, rng() > 0.45 ? palette[1] : palette[2]);
+  // Soft painterly dappled ground washes (cached in offscreen canvas)
+  for (let i = 0; i < 6; i++) {
+    const dx = rng() * 32;
+    const dy = rng() * 32;
+    drawOval(ctx, dx, dy, 4 + rng() * 5, 2.5 + rng() * 3.5, i % 2 === 0 ? palette[1] : palette[2]);
   }
+  ctx.globalAlpha = 0.45;
+  for (let i = 0; i < 12; i++) {
+    drawOval(ctx, rng() * 32, rng() * 32, 1.5 + rng() * 2, 1 + rng() * 1.3, rng() > 0.45 ? palette[1] : palette[2]);
+  }
+  ctx.globalAlpha = 1;
+
+  // Curved organic grass blades / gentle drift tufts
   const tuftCount = 3 + (variant % 3);
+  ctx.strokeStyle = palette[3];
+  ctx.lineWidth = 1.1;
+  ctx.lineCap = 'round';
   for (let i = 0; i < tuftCount; i++) {
-    const tx = 3 + Math.floor(rng() * 24);
-    const ty = 4 + Math.floor(rng() * 23);
-    px(ctx, tx, ty + 2, 3, 1, palette[2]);
-    px(ctx, tx, ty, 1, 2, palette[3]);
-    px(ctx, tx + 2, ty + 1, 1, 1, palette[3]);
+    const tx = 4 + rng() * 24;
+    const ty = 6 + rng() * 21;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty + 2.5);
+    ctx.quadraticCurveTo(tx - 1.2, ty, tx - 2.2, ty - 2);
+    ctx.moveTo(tx, ty + 2.5);
+    ctx.quadraticCurveTo(tx + 1.4, ty - 0.5, tx + 2.4, ty - 1.6);
+    ctx.stroke();
   }
+
+  // Tiny soft flowers on Spring meadow tiles
   if (variant >= 2 && seedOffset === 200) {
-    const fx = 6 + Math.floor(rng() * 20);
-    const fy = 6 + Math.floor(rng() * 20);
-    px(ctx, fx, fy, 2, 2, variant === 2 ? '#fff4b8' : '#f7b2c4');
-    px(ctx, fx + 1, fy + 1, 1, 1, '#e89d2c');
+    const isSpring = palette[0].startsWith('#7') || palette[0].startsWith('#8');
+    const isAutumn = palette[0].startsWith('#b') || palette[0].startsWith('#c');
+    const fx = 7 + rng() * 18;
+    const fy = 7 + rng() * 18;
+    if (isSpring) {
+      drawOval(ctx, fx, fy, 2.4, 2.1, variant === 2 ? '#f7efc8' : '#efc1cb');
+      drawOval(ctx, fx, fy, 1.0, 1.0, '#d89b4a');
+    } else if (isAutumn) {
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(rng() * Math.PI);
+      drawOval(ctx, 0, 0, 2.4, 1.3, variant === 2 ? '#cf6d34' : '#dba644');
+      ctx.restore();
+    }
   }
   return c;
 }
 
-function drawTexturedTile(base: string, hi: string, lo: string, seed: number, speck = 42): HTMLCanvasElement {
+function drawTexturedTile(base: string, hi: string, lo: string, seed: number, speck = 24): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
   const rng = createRng(seed);
-  px(ctx, 0, 0, 32, 32, base);
-  for (let i = 0; i < speck; i++) {
-    const x = Math.floor(rng() * 30);
-    const y = Math.floor(rng() * 30);
-    px(ctx, x, y, rng() > 0.6 ? 2 : 1, rng() > 0.7 ? 2 : 1, rng() > 0.45 ? hi : lo);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 32, 32);
+  ctx.globalAlpha = 0.5;
+  for (let i = 0; i < 5; i++) {
+    drawOval(ctx, rng() * 32, rng() * 32, 4 + rng() * 4.5, 3 + rng() * 3, i % 2 === 0 ? hi : lo);
   }
+  ctx.globalAlpha = 0.65;
+  const count = Math.min(20, Math.round(speck * 0.45));
+  for (let i = 0; i < count; i++) {
+    drawOval(ctx, rng() * 30 + 1, rng() * 30 + 1, 1 + rng() * 1.4, 0.8 + rng() * 0.9, rng() > 0.45 ? hi : lo);
+  }
+  ctx.globalAlpha = 1;
   return c;
 }
 
 function drawTilledTile(watered: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  const bg = watered ? '#593b24' : '#8d633d';
-  const ridge = watered ? '#6e4a2d' : '#a87a4e';
-  const furrow = watered ? '#3d2616' : '#694629';
-  px(ctx, 0, 0, 32, 32, bg);
-  px(ctx, 1, 1, 30, 30, furrow);
+  const bg = watered ? '#5b3f2b' : '#8d6846';
+  const ridge = watered ? '#6e4d35' : '#a87d56';
+  const furrow = watered ? '#432d1e' : '#6f4e33';
+  const hi = watered ? '#815d41' : '#be956d';
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 32, 32);
+  fillRoundRect(ctx, 1, 1, 30, 30, 3, furrow);
   for (let r = 0; r < 4; r++) {
     const y = 3 + r * 7;
-    px(ctx, 2, y, 28, 4, ridge);
-    px(ctx, 2, y + 4, 28, 1, bg);
-    px(ctx, 4, y + 1, 5, 1, watered ? '#7d5636' : '#bd8f60');
-    px(ctx, 18, y + 2, 6, 1, watered ? '#7d5636' : '#bd8f60');
+    fillRoundRect(ctx, 2, y, 28, 4.8, 2, ridge);
+    fillRoundRect(ctx, 4, y + 0.8, 12, 1.5, 0.8, hi);
   }
   return c;
 }
 
 function drawRuinsTile(variant: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 0, 0, 32, 32, '#4c5956');
-  px(ctx, 1, 1, 14, 14, '#73827d');
-  px(ctx, 17, 1, 14, 14, '#6b7a75');
-  px(ctx, 1, 17, 14, 14, '#667570');
-  px(ctx, 17, 17, 14, 14, '#788782');
-  px(ctx, 1, 1, 14, 2, '#91a19b');
-  px(ctx, 17, 17, 14, 2, '#91a19b');
+  ctx.fillStyle = '#4e5957';
+  ctx.fillRect(0, 0, 32, 32);
+  fillRoundRect(ctx, 1, 1, 14, 14, 2, '#788682', OUTLINE_STONE, 0.8);
+  fillRoundRect(ctx, 17, 1, 14, 14, 2, '#6f7e7a', OUTLINE_STONE, 0.8);
+  fillRoundRect(ctx, 1, 17, 14, 14, 2, '#6b7975', OUTLINE_STONE, 0.8);
+  fillRoundRect(ctx, 17, 17, 14, 14, 2, '#7e8c88', OUTLINE_STONE, 0.8);
+  fillRoundRect(ctx, 2.5, 2.2, 11, 2.2, 1, '#98a6a2');
+  fillRoundRect(ctx, 18.5, 18.2, 11, 2.2, 1, '#98a6a2');
   if (variant % 2 === 0) {
-    // Moss creeping in cracks
-    px(ctx, 14, 4, 4, 5, '#477840');
-    px(ctx, 15, 5, 2, 3, '#6da859');
+    drawOval(ctx, 15.5, 7, 3.2, 2.6, '#5c8a56');
+    drawOval(ctx, 15, 6.2, 1.8, 1.4, '#7eae6d');
   } else {
-    // Subtle carved rune line
-    px(ctx, 6, 7, 4, 1, '#58c9cf');
-    px(ctx, 21, 22, 4, 1, '#58c9cf');
+    ctx.strokeStyle = '#6ec6c9';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(5, 8);
+    ctx.lineTo(11, 8);
+    ctx.moveTo(20, 24);
+    ctx.lineTo(26, 24);
+    ctx.stroke();
   }
   return c;
 }
 
 function drawBridgeTile(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 0, 0, 32, 32, '#5a3a22');
+  ctx.fillStyle = '#5b3f2b';
+  ctx.fillRect(0, 0, 32, 32);
   for (let y = 0; y < 32; y += 8) {
-    px(ctx, 0, y + 1, 32, 6, y % 16 === 0 ? '#a87444' : '#9c6a3e');
-    px(ctx, 0, y + 1, 32, 1, '#c48f58');
-    px(ctx, 0, y + 6, 32, 1, '#7a4f2c');
-    px(ctx, 2, y + 3, 1, 1, '#3b2618');
-    px(ctx, 29, y + 3, 1, 1, '#3b2618');
+    fillRoundRect(ctx, 1, y + 1, 30, 6.2, 1.2, y % 16 === 0 ? '#a8784c' : '#9c6e45', OUTLINE_WARM, 0.7);
+    fillRoundRect(ctx, 2, y + 1.6, 28, 1.5, 0.8, '#c59668');
+    drawOval(ctx, 4, y + 4, 0.9, 0.9, '#4c3424');
+    drawOval(ctx, 28, y + 4, 0.9, 0.9, '#4c3424');
   }
-  px(ctx, 0, 0, 2, 32, '#694426');
-  px(ctx, 30, 0, 2, 32, '#694426');
+  fillRoundRect(ctx, 0, 0, 2.6, 32, 1, '#6f4c31');
+  fillRoundRect(ctx, 29.4, 0, 2.6, 32, 1, '#6f4c31');
   return c;
 }
 
 function drawStoneFloorTile(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 0, 0, 32, 32, '#6d7570');
+  ctx.fillStyle = '#6c7470';
+  ctx.fillRect(0, 0, 32, 32);
   const stones = [
     [1, 1, 14, 13],
     [17, 1, 14, 9],
@@ -216,98 +293,154 @@ function drawStoneFloorTile(): HTMLCanvasElement {
     [1, 16, 14, 14],
   ];
   stones.forEach(([x, y, w, h], idx) => {
-    px(ctx, x, y, w, h, idx % 2 === 0 ? '#9da6a1' : '#8f9994');
-    px(ctx, x, y, w, 2, '#b9c2bd');
-    px(ctx, x, y + h - 2, w, 2, '#737c77');
+    fillRoundRect(ctx, x, y, w, h, 2.4, idx % 2 === 0 ? '#a0a9a5' : '#929b97', '#5a6360', 0.8);
+    fillRoundRect(ctx, x + 1.5, y + 1.2, w - 3, 2.2, 1, '#bcc4c0');
   });
   return c;
 }
 
 function drawWaterFrame(frame: number, deep: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 0, 0, 32, 32, deep ? '#276496' : '#3d8bc2');
-  const baseMid = deep ? '#2f72a8' : '#4b9bd1';
-  const shimmer = deep ? '#61a5d4' : '#9ad6f5';
+  ctx.fillStyle = deep ? '#35688f' : '#4f91ba';
+  ctx.fillRect(0, 0, 32, 32);
+  const baseMid = deep ? '#3f769f' : '#5ea0c9';
+  const shimmer = deep ? '#76b0d6' : '#a9d5ec';
   const shift = frame * 8;
-  for (let row = 0; row < 4; row++) {
-    const y = row * 8 + (row % 2) * 2;
+  ctx.strokeStyle = baseMid;
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  for (let row = 0; row < 3; row++) {
+    const y = row * 10 + 5 + (row % 2) * 1.5;
     const x = (shift + row * 11) % 32;
-    px(ctx, x, y + 2, 10, 2, baseMid);
-    if (x + 10 > 32) px(ctx, 0, y + 2, x + 10 - 32, 2, baseMid);
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y);
+    ctx.quadraticCurveTo(x + 2, y - 2, x + 8, y);
+    ctx.stroke();
   }
-  const r1x = (frame * 7 + 4) % 24;
-  px(ctx, r1x, 7, 5, 1, shimmer);
-  px(ctx, r1x + 1, 6, 3, 1, '#d3f0ff');
-  px(ctx, (frame * 5 + 16) % 24, 21, 6, 1, shimmer);
+  ctx.strokeStyle = shimmer;
+  ctx.lineWidth = 1.2;
+  const r1x = (frame * 7 + 5) % 22;
+  ctx.beginPath();
+  ctx.moveTo(r1x, 8);
+  ctx.quadraticCurveTo(r1x + 3, 6.2, r1x + 6, 8);
+  const r2x = (frame * 5 + 14) % 22;
+  ctx.moveTo(r2x, 22);
+  ctx.quadraticCurveTo(r2x + 3.5, 20.5, r2x + 7, 22);
+  ctx.stroke();
   return c;
+}
+
+function drawCanopyLobes(
+  ctx: CanvasRenderingContext2D,
+  pal: string[],
+  outlineCol: string
+): void {
+  const lobes = [
+    [20, 33, 14.5, 12.5],
+    [44, 33, 14.5, 12.5],
+    [32, 31, 22, 16.5],
+    [32, 19, 16.5, 13.5],
+  ];
+  // Outer warm thin outline silhouette
+  for (const [cx, cy, rx, ry] of lobes) {
+    drawOval(ctx, cx, cy, rx + 1.4, ry + 1.4, outlineCol);
+  }
+  // Base shadow foliage band
+  for (const [cx, cy, rx, ry] of lobes) {
+    drawOval(ctx, cx, cy, rx, ry, pal[0]);
+  }
+  // Mid cel-shaded band shifted up-left toward light source
+  for (const [cx, cy, rx, ry] of lobes) {
+    drawOval(ctx, cx - 1.2, cy - 2, rx * 0.86, ry * 0.82, pal[1]);
+  }
+  // Main sunlit crown
+  drawOval(ctx, 25, 26, 12.5, 9.5, pal[2]);
+  drawOval(ctx, 39, 27, 11.5, 9.2, pal[2]);
+  drawOval(ctx, 31, 17, 13.5, 10.2, pal[2]);
+  // Soft top-left highlight crescents
+  drawOval(ctx, 24, 21, 8.2, 5.5, pal[3]);
+  drawOval(ctx, 30, 12.5, 9, 5.2, pal[3]);
+  drawOval(ctx, 27, 11, 4.5, 2.5, pal[4]);
 }
 
 function drawOakTree(variant: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(64, 72);
-  const rng = createRng(5000 + variant * 131);
-  px(ctx, 16, 56, 32, 12, 'rgba(20, 38, 22, 0.34)');
-  px(ctx, 25, 40, 14, 22, '#694429');
-  px(ctx, 26, 40, 5, 22, '#875a38');
-  px(ctx, 35, 40, 4, 22, '#4d311c');
+  // Consistent directional soft shadow (bottom-right)
+  drawOval(ctx, 35, 61, 18.5, 6.5, 'rgba(34, 48, 36, 0.28)');
+  // Rounded illustrated trunk with cel shading & warm outline
+  fillRoundRect(ctx, 25, 39, 14, 23, 4, '#7d5639', OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 26.5, 40, 4.8, 20.5, 2, '#9a6e4c');
+  fillRoundRect(ctx, 34, 40, 3.8, 20.5, 2, '#62412b');
+  // Calm sage & fresh spring greens
   const pal =
     variant === 1
-      ? ['#22522d', '#31733b', '#4d9c4b', '#79c25b', '#a8de72']
-      : ['#1f4d2e', '#2c6b3d', '#45944d', '#6fb858', '#98d66b'];
-  drawOval(ctx, 32, 32, 24, 19, pal[0]);
-  drawOval(ctx, 20, 34, 15, 13, pal[0]);
-  drawOval(ctx, 44, 34, 15, 13, pal[0]);
-  drawOval(ctx, 32, 20, 17, 14, pal[0]);
-  drawOval(ctx, 32, 30, 22, 16, pal[1]);
-  drawOval(ctx, 20, 32, 13, 11, pal[1]);
-  drawOval(ctx, 44, 32, 13, 11, pal[1]);
-  drawOval(ctx, 32, 19, 15, 12, pal[1]);
-  drawOval(ctx, 24, 27, 13, 10, pal[2]);
-  drawOval(ctx, 40, 28, 12, 10, pal[2]);
-  drawOval(ctx, 32, 17, 14, 11, pal[2]);
-  drawOval(ctx, 25, 22, 9, 6, pal[3]);
-  drawOval(ctx, 33, 13, 10, 6, pal[3]);
-  for (let i = 0; i < 36; i++) {
-    const x = 14 + Math.floor(rng() * 36);
-    const y = 8 + Math.floor(rng() * 28);
-    if (y < 24 && rng() > 0.35) px(ctx, x, y, 2, 1, pal[4]);
-  }
+      ? ['#3c6945', '#528755', '#6fa466', '#94c47d', '#badc98']
+      : ['#365f41', '#497d51', '#659960', '#8aba76', '#b1d490'];
+  drawCanopyLobes(ctx, pal, OUTLINE_FOLIAGE);
   if (variant === 2) {
-    px(ctx, 21, 31, 4, 4, '#b82e2e');
-    px(ctx, 22, 31, 2, 2, '#ef5350');
-    px(ctx, 38, 25, 4, 4, '#b82e2e');
-    px(ctx, 39, 25, 2, 2, '#ef5350');
+    // Soft blush spring blossoms tucked into canopy
+    const blossoms = [
+      [21, 29],
+      [39, 24],
+      [28, 16],
+      [35, 32],
+    ];
+    for (const [bx, by] of blossoms) {
+      drawOval(ctx, bx, by, 2.8, 2.4, '#f4c7d0');
+      drawOval(ctx, bx - 0.5, by - 0.5, 1.1, 1.0, '#fff2df');
+    }
   }
   return c;
 }
 
 function drawPineTree(variant: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(56, 76);
-  const dark = variant === 1 ? '#183a30' : '#163628';
-  const mid = variant === 1 ? '#255847' : '#21543d';
-  const light = variant === 1 ? '#387d63' : '#357853';
-  const bright = variant === 1 ? '#5aa37e' : '#56a16d';
-  px(ctx, 14, 62, 28, 10, 'rgba(14, 30, 20, 0.35)');
-  px(ctx, 23, 52, 10, 16, '#5c3c24');
-  px(ctx, 24, 52, 4, 16, '#7a5233');
+  const dark = variant === 1 ? '#2e5148' : '#2a4c3f';
+  const mid = variant === 1 ? '#3f6e60' : '#3b6855';
+  const light = variant === 1 ? '#578b77' : '#51856a';
+  const bright = variant === 1 ? '#79ad95' : '#73a684';
+  drawOval(ctx, 31, 66, 15, 5.5, 'rgba(30, 44, 38, 0.28)');
+  fillRoundRect(ctx, 23, 50, 10, 17, 3, '#724f35', OUTLINE_WARM, 1.2);
+  fillRoundRect(ctx, 24.5, 51, 3.8, 15, 1.5, '#8f6748');
   const tiers = [
-    { topY: 34, botY: 58, halfW: 23 },
-    { topY: 20, botY: 44, halfW: 19 },
-    { topY: 6, botY: 30, halfW: 14 },
+    { topY: 32, botY: 57, halfW: 22 },
+    { topY: 18, botY: 42, halfW: 18 },
+    { topY: 5, botY: 28, halfW: 13 },
   ];
   for (const tier of tiers) {
-    const h = tier.botY - tier.topY;
-    for (let y = 0; y <= h; y++) {
-      const t = y / h;
-      const curW = Math.max(2, Math.round(tier.halfW * t)) + (y > h - 4 ? (y % 2 === 0 ? 2 : -1) : 0);
-      px(ctx, 28 - curW, tier.topY + y, curW * 2, 1, dark);
-      if (curW > 2) {
-        px(ctx, 28 - curW + 2, tier.topY + y, curW * 2 - 4, 1, mid);
-        px(ctx, 28 - curW + 3, tier.topY + y, Math.max(1, curW - 2), 1, light);
-      }
-      if (t < 0.55 && curW > 3) {
-        px(ctx, 27 - Math.floor(curW * 0.55), tier.topY + y, Math.max(2, Math.floor(curW * 0.65)), 1, bright);
-      }
-    }
+    ctx.beginPath();
+    ctx.moveTo(28, tier.topY);
+    ctx.quadraticCurveTo(28 + tier.halfW * 0.55, (tier.topY + tier.botY) * 0.52, 28 + tier.halfW, tier.botY - 3);
+    ctx.quadraticCurveTo(28, tier.botY + 5, 28 - tier.halfW, tier.botY - 3);
+    ctx.quadraticCurveTo(28 - tier.halfW * 0.55, (tier.topY + tier.botY) * 0.52, 28, tier.topY);
+    ctx.closePath();
+    ctx.fillStyle = mid;
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE_FOLIAGE;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Right shadow facet
+    ctx.beginPath();
+    ctx.moveTo(28, tier.topY + 2);
+    ctx.lineTo(28 + tier.halfW - 2, tier.botY - 3);
+    ctx.quadraticCurveTo(28 + tier.halfW * 0.35, tier.botY + 2, 28, tier.botY + 1);
+    ctx.closePath();
+    ctx.fillStyle = dark;
+    ctx.globalAlpha = 0.55;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Top-left sunlit highlight facet
+    ctx.beginPath();
+    ctx.moveTo(28, tier.topY + 1.5);
+    ctx.quadraticCurveTo(28 - tier.halfW * 0.48, (tier.topY + tier.botY) * 0.48, 28 - tier.halfW * 0.72, tier.botY - 4);
+    ctx.quadraticCurveTo(28 - tier.halfW * 0.15, tier.botY - 1, 28 - 1, tier.topY + 6);
+    ctx.closePath();
+    ctx.fillStyle = light;
+    ctx.fill();
+
+    drawOval(ctx, 24.5, tier.topY + 7.5, tier.halfW * 0.18, 2.4, bright);
   }
   return c;
 }
@@ -316,55 +449,53 @@ function drawSeasonalOakTree(variant: number, season: Season): HTMLCanvasElement
   if (season === 'Spring') return drawOakTree(variant);
   const [c, ctx] = makeCanvas(64, 72);
   const rng = createRng(5200 + variant * 131 + season.charCodeAt(0) * 17);
-  px(ctx, 16, 56, 32, 12, 'rgba(20, 38, 22, 0.30)');
-  px(ctx, 25, 40, 14, 22, '#694429');
-  px(ctx, 26, 40, 5, 22, '#875a38');
-  px(ctx, 35, 40, 4, 22, '#4d311c');
+  drawOval(ctx, 35, 61, 18.5, 6.5, season === 'Winter' ? 'rgba(62, 82, 102, 0.24)' : 'rgba(54, 38, 24, 0.27)');
+  fillRoundRect(ctx, 25, 39, 14, 23, 4, season === 'Winter' ? '#6d584b' : '#7a5236', OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 26.5, 40, 4.8, 20.5, 2, season === 'Winter' ? '#867062' : '#996a47');
 
   if (season === 'Winter') {
-    // Bare winter limbs with crisp snow caps
-    px(ctx, 22, 26, 6, 18, '#5a402a');
-    px(ctx, 36, 24, 6, 18, '#5a402a');
-    px(ctx, 14, 18, 12, 5, '#4d3522');
-    px(ctx, 38, 16, 12, 5, '#4d3522');
-    px(ctx, 26, 12, 12, 22, '#5a402a');
-    px(ctx, 15, 16, 12, 4, '#eef6fc');
-    px(ctx, 37, 14, 12, 4, '#eef6fc');
-    px(ctx, 24, 10, 16, 5, '#f5fbff');
-    px(ctx, 18, 24, 10, 3, '#dcecf7');
-    px(ctx, 34, 22, 10, 3, '#dcecf7');
+    // Graceful bare winter limbs with calm frosted slate-snow caps (no glare!)
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#5c493e';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(32, 42);
+    ctx.quadraticCurveTo(22, 32, 16, 20);
+    ctx.moveTo(32, 40);
+    ctx.quadraticCurveTo(42, 30, 48, 18);
+    ctx.moveTo(32, 38);
+    ctx.lineTo(32, 14);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#756053';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Soft calm snow cushions along upper branches
+    drawOval(ctx, 18, 18, 8.5, 3.6, '#b8cad8');
+    drawOval(ctx, 17.5, 17.2, 7.2, 2.8, '#dce7f0');
+    drawOval(ctx, 46, 16.5, 8.5, 3.6, '#b8cad8');
+    drawOval(ctx, 45.5, 15.8, 7.2, 2.8, '#dce7f0');
+    drawOval(ctx, 32, 12.5, 10.5, 4.5, '#b8cad8');
+    drawOval(ctx, 31.2, 11.4, 9, 3.4, '#e3edf5');
     return c;
   }
 
   const pal =
     season === 'Summer'
-      ? ['#1d4f28', '#2a7535', '#429e40', '#70c44f', '#a6e065']
+      ? ['#2c5938', '#417c47', '#5ea157', '#86c46d', '#addb8d']
       : variant === 1
-        ? ['#592412', '#943c19', '#cf6420', '#eb9c2f', '#ffd366']
-        : ['#4f2c14', '#85461b', '#bd7624', '#e3ad36', '#ffe07d'];
+        ? ['#75361d', '#a64d24', '#cd7030', '#e39e46', '#f2c872']
+        : ['#693b1f', '#965626', '#be7d30', '#dbae4e', '#edd07c'];
+  drawCanopyLobes(ctx, pal, season === 'Autumn' ? OUTLINE_AUTUMN : OUTLINE_FOLIAGE);
 
-  drawOval(ctx, 32, 32, 24, 19, pal[0]);
-  drawOval(ctx, 20, 34, 15, 13, pal[0]);
-  drawOval(ctx, 44, 34, 15, 13, pal[0]);
-  drawOval(ctx, 32, 20, 17, 14, pal[0]);
-  drawOval(ctx, 32, 30, 22, 16, pal[1]);
-  drawOval(ctx, 20, 32, 13, 11, pal[1]);
-  drawOval(ctx, 44, 32, 13, 11, pal[1]);
-  drawOval(ctx, 32, 19, 15, 12, pal[1]);
-  drawOval(ctx, 24, 27, 13, 10, pal[2]);
-  drawOval(ctx, 40, 28, 12, 10, pal[2]);
-  drawOval(ctx, 32, 17, 14, 11, pal[2]);
-  drawOval(ctx, 25, 22, 9, 6, pal[3]);
-  drawOval(ctx, 33, 13, 10, 6, pal[3]);
-  for (let i = 0; i < 36; i++) {
-    const x = 14 + Math.floor(rng() * 36);
-    const y = 8 + Math.floor(rng() * 28);
-    if (y < 24 && rng() > 0.35) px(ctx, x, y, 2, 1, pal[4]);
-  }
   if (season === 'Autumn') {
-    // Fallen autumn leaves scattered gently near roots
-    for (let i = 0; i < 7; i++) {
-      px(ctx, 14 + Math.floor(rng() * 36), 58 + Math.floor(rng() * 6), 3, 2, i % 2 === 0 ? '#d96b27' : '#e6b83c');
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.translate(15 + rng() * 34, 58 + rng() * 6);
+      ctx.rotate(rng() * Math.PI);
+      drawOval(ctx, 0, 0, 2.8, 1.4, i % 2 === 0 ? '#cc6c33' : '#dfa944');
+      ctx.restore();
     }
   }
   return c;
@@ -374,38 +505,47 @@ function drawWinterPineTree(variant: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(56, 76);
   const base = drawPineTree(variant);
   ctx.drawImage(base, 0, 0);
-  // Crisp snow caps on pine tiers
-  px(ctx, 22, 8, 12, 4, '#eef6fc');
-  px(ctx, 19, 12, 18, 3, '#dcecf7');
-  px(ctx, 15, 22, 26, 4, '#eef6fc');
-  px(ctx, 12, 26, 32, 3, '#dcecf7');
-  px(ctx, 11, 36, 34, 4, '#eef6fc');
-  px(ctx, 8, 40, 40, 3, '#dcecf7');
+  // Subtle calm cool-slate tint + soft snow caps along tier tops
+  drawOval(ctx, 28, 11, 7.5, 3.2, '#b9cbd9');
+  drawOval(ctx, 27.5, 10, 6.2, 2.4, '#e0eaf2');
+  drawOval(ctx, 28, 25, 13.5, 3.6, '#b9cbd9');
+  drawOval(ctx, 27.2, 24, 11.5, 2.8, '#e0eaf2');
+  drawOval(ctx, 28, 39, 17.5, 4, '#b9cbd9');
+  drawOval(ctx, 27.2, 37.8, 15, 3, '#e0eaf2');
   return c;
 }
 
 function drawIceTile(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 0, 0, 32, 32, '#8ac4e0');
-  px(ctx, 2, 2, 28, 28, '#a8daf2');
-  px(ctx, 4, 5, 16, 2, '#def4ff');
-  px(ctx, 6, 8, 8, 1, '#f2fbff');
-  px(ctx, 16, 18, 12, 2, '#def4ff');
-  px(ctx, 3, 22, 10, 1, '#68a6c7');
-  px(ctx, 18, 11, 9, 1, '#68a6c7');
-  // Subtle frost cracks
-  px(ctx, 10, 12, 5, 1, '#c9ecfc');
-  px(ctx, 14, 13, 1, 5, '#c9ecfc');
+  ctx.fillStyle = '#97b8cc';
+  ctx.fillRect(0, 0, 32, 32);
+  fillRoundRect(ctx, 1, 1, 30, 30, 3, '#aecbe0');
+  ctx.strokeStyle = '#d3e5f0';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(4, 9);
+  ctx.lineTo(15, 5);
+  ctx.moveTo(15, 22);
+  ctx.lineTo(27, 17);
+  ctx.stroke();
+  ctx.strokeStyle = '#83a8bf';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(9, 13);
+  ctx.lineTo(14, 16);
+  ctx.lineTo(12, 21);
+  ctx.stroke();
   return c;
 }
 
 function drawRock(variant: number, kind: 'stone' | 'crystal' | 'iron' | 'coal'): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 4, 22, 24, 7, 'rgba(18, 28, 20, 0.35)');
-  drawOval(ctx, 16, 19, 12, 9, '#3a4045');
-  drawOval(ctx, 15, 18, 11, 8, '#6d777d');
-  drawOval(ctx, 14, 15, 9, 6, '#909aa1');
-  drawOval(ctx, 12, 13, 6, 3, '#b8c2c9');
+  drawOval(ctx, 17.5, 24.5, 11.5, 4.2, 'rgba(34, 42, 46, 0.28)');
+  drawOval(ctx, 16, 18.5, 12, 8.8, OUTLINE_STONE);
+  drawOval(ctx, 16, 18.2, 10.6, 7.6, '#768188');
+  drawOval(ctx, 14.2, 15.2, 8.5, 5.4, '#95a0a6');
+  drawOval(ctx, 12.2, 13.0, 5.2, 2.6, '#bcc6cb');
   if (kind === 'stone' && variant === 1) {
     px(ctx, 8, 19, 5, 3, '#447a3f');
     px(ctx, 9, 18, 3, 2, '#6ca356');
@@ -522,50 +662,133 @@ function drawCookingStation(): HTMLCanvasElement {
 
 function drawHouse(stone: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(64, 68);
-  const wall = stone ? '#8f999e' : '#b8834d';
-  const wallShade = stone ? '#6e787d' : '#946537';
-  const roof = stone ? '#3d5870' : '#9e3e34';
-  const roofHi = stone ? '#537696' : '#c7584a';
-  const roofDk = stone ? '#2b3e50' : '#6e2821';
-  // Shadow
-  px(ctx, 6, 56, 52, 10, 'rgba(14, 26, 18, 0.38)');
-  // Walls
-  px(ctx, 8, 28, 48, 32, '#2e1d12');
-  px(ctx, 10, 30, 44, 28, wall);
-  px(ctx, 10, 50, 44, 8, wallShade);
-  // Door
-  px(ctx, 26, 40, 12, 18, '#3b2414');
-  px(ctx, 27, 41, 10, 17, '#694022');
-  px(ctx, 34, 49, 2, 2, '#f0c55b');
-  // Warm glowing windows
-  px(ctx, 14, 38, 9, 9, '#3b2414');
-  px(ctx, 15, 39, 7, 7, '#ffe082');
-  px(ctx, 18, 39, 1, 7, '#59361e');
-  px(ctx, 41, 38, 9, 9, '#3b2414');
-  px(ctx, 42, 39, 7, 7, '#ffe082');
-  px(ctx, 45, 39, 1, 7, '#59361e');
-  // Pitched roof
-  for (let i = 0; i < 24; i++) {
-    const y = 6 + i;
-    const x = 32 - 8 - i;
-    const w = 16 + i * 2;
-    px(ctx, Math.max(2, x), y, Math.min(60, w), 1, i % 4 === 0 ? roofDk : i < 8 ? roofHi : roof);
+  const wall = stone ? '#9aa3a8' : '#c79664';
+  const wallShade = stone ? '#7d868c' : '#a87a4d';
+  const roof = stone ? '#49637a' : '#a44d40';
+  const roofHi = stone ? '#64829c' : '#be6657';
+  const roofDk = stone ? '#35495b' : '#7d362c';
+  // Consistent directional soft shadow
+  drawOval(ctx, 35, 61, 26, 6, 'rgba(34, 38, 36, 0.28)');
+  // Rounded walls with warm thin outline & cel base band
+  fillRoundRect(ctx, 9, 29, 46, 30, 3.5, wall, OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 10, 49, 44, 9, 2, wallShade);
+  // Wooden plank / stone course accents
+  ctx.strokeStyle = 'rgba(70, 50, 38, 0.14)';
+  ctx.lineWidth = 1;
+  for (let y = 36; y <= 46; y += 5) {
+    ctx.beginPath();
+    ctx.moveTo(11, y);
+    ctx.lineTo(53, y);
+    ctx.stroke();
   }
+  // Arched cottage door
+  fillRoundRect(ctx, 25, 40, 14, 19, 4, '#6f482b', OUTLINE_WARM, 1.1);
+  fillRoundRect(ctx, 26.5, 41.5, 5, 16, 2, '#855a39');
+  drawOval(ctx, 35.5, 50, 1.3, 1.3, '#ebc768');
+  // Warm glowing illustrated windows
+  for (const wx of [14, 41]) {
+    fillRoundRect(ctx, wx, 37.5, 9, 9, 2.2, '#f4d98d', OUTLINE_WARM, 1.2);
+    fillRoundRect(ctx, wx + 1, 38.5, 3.5, 3.5, 1, '#fff2c2');
+    ctx.strokeStyle = '#6c492e';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(wx + 4.5, 38);
+    ctx.lineTo(wx + 4.5, 46);
+    ctx.moveTo(wx + 0.5, 42);
+    ctx.lineTo(wx + 8.5, 42);
+    ctx.stroke();
+  }
+  // Smooth illustrated pitched roof
+  ctx.beginPath();
+  ctx.moveTo(32, 4);
+  ctx.lineTo(61, 30);
+  ctx.quadraticCurveTo(32, 33, 3, 30);
+  ctx.closePath();
+  ctx.fillStyle = roof;
+  ctx.fill();
+  // Shaded right slope
+  ctx.beginPath();
+  ctx.moveTo(32, 5);
+  ctx.lineTo(59.5, 29.5);
+  ctx.quadraticCurveTo(46, 31.2, 32, 31.2);
+  ctx.closePath();
+  ctx.fillStyle = roofDk;
+  ctx.globalAlpha = 0.4;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  // Sunlit left slope highlight
+  ctx.beginPath();
+  ctx.moveTo(32, 6);
+  ctx.lineTo(7, 29);
+  ctx.quadraticCurveTo(18, 29, 32, 16);
+  ctx.closePath();
+  ctx.fillStyle = roofHi;
+  ctx.globalAlpha = 0.65;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  // Warm roof outline
+  ctx.beginPath();
+  ctx.moveTo(32, 4);
+  ctx.lineTo(61, 30);
+  ctx.quadraticCurveTo(32, 33, 3, 30);
+  ctx.closePath();
+  ctx.strokeStyle = OUTLINE_WARM;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
   // Chimney
-  px(ctx, 44, 6, 8, 12, '#596166');
-  px(ctx, 43, 4, 10, 3, '#7b858c');
+  fillRoundRect(ctx, 43.5, 6, 8, 12, 1.5, '#6a737a', OUTLINE_STONE, 1.1);
+  fillRoundRect(ctx, 42.5, 4.5, 10, 3.2, 1.2, '#879199', OUTLINE_STONE, 1.0);
+  return c;
+}
+
+function drawAbandonedHouse(): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(64, 72);
+  drawOval(ctx, 35, 62, 26, 6.2, 'rgba(30, 36, 30, 0.34)');
+  fillRoundRect(ctx, 9, 30, 46, 30, 3, '#68594c', OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 10, 50, 44, 9, 2, '#51443a');
+  ctx.strokeStyle = 'rgba(48, 36, 26, 0.28)';
+  ctx.lineWidth = 1;
+  for (let y = 36; y < 56; y += 6) {
+    ctx.beginPath();
+    ctx.moveTo(11, y);
+    ctx.lineTo(53, y);
+    ctx.stroke();
+  }
+  // Boarded dark windows
+  for (const wx of [14, 41]) {
+    fillRoundRect(ctx, wx, 38, 9, 9, 2, '#2d2621', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, wx - 1, 41.2, 11, 2.2, 0.8, '#7a6551');
+  }
+  // Creaky openable doorway
+  fillRoundRect(ctx, 25, 41, 14, 19, 3, '#251e19', OUTLINE_WARM, 1.1);
+  fillRoundRect(ctx, 26.5, 42.5, 5.2, 16.5, 1.5, '#4b3b2f');
+  // Sagging mossy roof
+  ctx.beginPath();
+  ctx.moveTo(31, 6);
+  ctx.lineTo(60, 31);
+  ctx.quadraticCurveTo(32, 34, 4, 30.5);
+  ctx.closePath();
+  ctx.fillStyle = '#4e483e';
+  ctx.fill();
+  ctx.strokeStyle = '#362d26';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  // Soft moss clusters
+  drawOval(ctx, 16, 28, 6, 3.2, '#55754a');
+  drawOval(ctx, 47, 29, 6.5, 3.4, '#4e6c44');
+  drawOval(ctx, 22, 57, 5, 2.6, '#527046');
+  drawOval(ctx, 43, 56, 4.5, 2.5, '#4a6640');
   return c;
 }
 
 function drawFence(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 2, 12, 28, 4, '#8c5d36');
-  px(ctx, 2, 12, 28, 1, '#b88250');
-  px(ctx, 2, 20, 28, 4, '#7d522e');
-  px(ctx, 5, 7, 5, 22, '#5e3c20');
-  px(ctx, 6, 7, 3, 21, '#9c6a3e');
-  px(ctx, 22, 7, 5, 22, '#5e3c20');
-  px(ctx, 23, 7, 3, 21, '#9c6a3e');
+  fillRoundRect(ctx, 2, 12, 28, 4.2, 1.5, '#9d7047', OUTLINE_WARM, 0.9);
+  fillRoundRect(ctx, 2, 20, 28, 4.2, 1.5, '#8c613c', OUTLINE_WARM, 0.9);
+  fillRoundRect(ctx, 5, 7, 5, 22, 1.8, '#855a36', OUTLINE_WARM, 1);
+  fillRoundRect(ctx, 6, 8, 2, 19, 1, '#b6875c');
+  fillRoundRect(ctx, 22, 7, 5, 22, 1.8, '#855a36', OUTLINE_WARM, 1);
+  fillRoundRect(ctx, 23, 8, 2, 19, 1, '#b6875c');
   return c;
 }
 
@@ -1672,6 +1895,111 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 13, 12, 1, 1, '#991b1b');
       px(ctx, 7, 13, 3, 2, '#fca5a5');
       break;
+    case 'inferno_flask':
+      px(ctx, 10, 3, 4, 4, '#a8a29e');
+      px(ctx, 9, 6, 6, 3, '#57534e');
+      drawOval(ctx, 12, 14, 7, 6.5, '#431407');
+      drawOval(ctx, 12, 15, 5.5, 5, '#ea580c');
+      drawOval(ctx, 12, 15, 3.2, 3, '#fde047');
+      px(ctx, 11, 2, 2, 3, '#f97316');
+      px(ctx, 12, 1, 2, 2, '#fef08a');
+      break;
+    case 'swamp_boots':
+      px(ctx, 5, 6, 6, 11, '#3f3b28');
+      px(ctx, 6, 7, 4, 9, '#5e5838');
+      px(ctx, 5, 14, 10, 5, '#3b321d');
+      px(ctx, 6, 15, 8, 3, '#4f6e3a');
+      px(ctx, 13, 8, 5, 9, '#3f3b28');
+      px(ctx, 14, 9, 3, 7, '#5e5838');
+      px(ctx, 12, 15, 8, 4, '#3b321d');
+      px(ctx, 5, 6, 6, 2, '#739956');
+      break;
+    case 'crowbar':
+      px(ctx, 4, 17, 5, 3, '#64748b');
+      px(ctx, 7, 14, 5, 3, '#94a3b8');
+      px(ctx, 10, 11, 5, 3, '#94a3b8');
+      px(ctx, 13, 8, 5, 3, '#cbd5e1');
+      px(ctx, 15, 5, 5, 3, '#dc2626');
+      px(ctx, 17, 7, 3, 4, '#b91c1c');
+      px(ctx, 3, 18, 2, 3, '#ef4444');
+      break;
+    case 'swamp_moss':
+      drawOval(ctx, 11, 14, 6.5, 4.5, '#2f4f28');
+      drawOval(ctx, 13, 12, 5.5, 4, '#46733b');
+      px(ctx, 8, 10, 4, 3, '#6fa656');
+      px(ctx, 14, 13, 3, 2, '#82bf63');
+      break;
+    case 'sulfur_tar':
+      drawOval(ctx, 12, 14, 7, 5.5, '#1c1917');
+      drawOval(ctx, 12, 13, 5, 3.8, '#292524');
+      px(ctx, 9, 11, 3, 2, '#ca8a04');
+      px(ctx, 14, 13, 3, 2, '#eab308');
+      px(ctx, 11, 8, 2, 3, '#a16207');
+      break;
+    case 'bog_lotus':
+      drawOval(ctx, 12, 16, 7.5, 3.2, '#2d5c32');
+      px(ctx, 7, 11, 4, 5, '#c084fc');
+      px(ctx, 13, 11, 4, 5, '#c084fc');
+      px(ctx, 10, 8, 4, 7, '#e879f9');
+      px(ctx, 11, 12, 2, 2, '#fef08a');
+      break;
+    case 'leaf':
+      drawOval(ctx, 12, 12, 6, 7.5, '#22c55e');
+      drawOval(ctx, 11, 11, 4.5, 6, '#4ade80');
+      px(ctx, 11, 6, 2, 13, '#15803d');
+      px(ctx, 9, 10, 2, 1, '#86efac');
+      px(ctx, 13, 13, 2, 1, '#166534');
+      break;
+    case 'chicken_meat':
+      px(ctx, 14, 15, 5, 3, '#f5f5f4');
+      px(ctx, 18, 14, 2, 5, '#e7e5e4');
+      drawOval(ctx, 10, 11, 6, 5, '#d97706');
+      drawOval(ctx, 9.5, 10.5, 4.5, 3.5, '#f59e0b');
+      px(ctx, 7, 8, 3, 2, '#fde68a');
+      break;
+    case 'beef':
+      drawOval(ctx, 12, 12, 7.5, 5.5, '#991b1b');
+      drawOval(ctx, 12, 11.5, 6, 4.2, '#dc2626');
+      px(ctx, 8, 10, 4, 2, '#fecaca');
+      px(ctx, 12, 12, 3, 2, '#fee2e2');
+      px(ctx, 7, 13, 8, 1, '#f8fafc');
+      break;
+    case 'mutton':
+      drawOval(ctx, 12, 12, 6.8, 5, '#be123c');
+      drawOval(ctx, 12, 11.5, 5.2, 3.8, '#fb7185');
+      px(ctx, 10, 10, 4, 2, '#ffe4e6');
+      px(ctx, 14, 14, 4, 3, '#f5f5f4');
+      break;
+    case 'egg':
+      drawOval(ctx, 12, 13, 5, 6.5, '#f8fafc');
+      px(ctx, 9, 9, 3, 3, '#ffffff');
+      px(ctx, 13, 14, 3, 3, '#e2e8f0');
+      break;
+    case 'milk':
+      px(ctx, 8, 8, 8, 12, '#f8fafc');
+      px(ctx, 9, 5, 6, 3, '#cbd5e1');
+      px(ctx, 8, 13, 8, 3, '#38bdf8');
+      px(ctx, 10, 9, 2, 3, '#ffffff');
+      break;
+    case 'wool':
+      drawOval(ctx, 9, 13, 4, 4, '#f8fafc');
+      drawOval(ctx, 15, 13, 4, 4, '#f1f5f9');
+      drawOval(ctx, 12, 10, 4.5, 4, '#ffffff');
+      px(ctx, 9, 14, 6, 2, '#cbd5e1');
+      break;
+    case 'animal_feed':
+      px(ctx, 7, 8, 10, 12, '#92400e');
+      px(ctx, 8, 9, 8, 10, '#b45309');
+      px(ctx, 8, 6, 8, 3, '#fde047');
+      px(ctx, 9, 12, 6, 4, '#fde68a');
+      break;
+    case 'livestock_barn_kit':
+      px(ctx, 4, 10, 16, 11, '#b91c1c');
+      px(ctx, 3, 6, 18, 5, '#7f1d1d');
+      px(ctx, 9, 13, 6, 8, '#fef3c7');
+      px(ctx, 10, 14, 4, 6, '#92400e');
+      px(ctx, 10, 7, 4, 3, '#fde047');
+      break;
     case 'imperial_greatsword':
       px(ctx, 5, 16, 4, 4, '#4f2814');
       px(ctx, 7, 13, 8, 3, '#f0c858');
@@ -1908,14 +2236,14 @@ export function createSpriteAtlas(): SpriteAtlas {
     [TileType.RUINS_FLOOR]: [0, 1].map((v) => drawRuinsTile(v)),
     [TileType.TILLED_SOIL]: [drawTilledTile(false)],
     [TileType.WATERED_SOIL]: [drawTilledTile(true)],
-    [TileType.SNOW]: [0, 1, 2].map((v) => drawTexturedTile('#e4edf2', '#f7fbff', '#c2d3de', 8100 + v * 31, 38)),
-    [TileType.DESERT_SAND]: [0, 1, 2].map((v) => drawTexturedTile('#dfb872', '#ebd091', '#c79b54', 8200 + v * 37, 46)),
-    [TileType.SWAMP_MUD]: [0, 1, 2].map((v) => drawTexturedTile('#414f38', '#526342', '#2f3b28', 8300 + v * 41, 48)),
-    [TileType.VOLCANIC_ROCK]: [0, 1].map((v) => drawTexturedTile('#3b3033', '#524044', '#261e20', 8400 + v * 43, 52)),
-    [TileType.CRYSTAL_FLOOR]: [0, 1, 2].map((v) => drawTexturedTile('#3f546b', '#69b8d4', '#2a384a', 8500 + v * 47, 44)),
-    [TileType.DARK_FLOOR]: [0, 1, 2].map((v) => drawTexturedTile('#2a2b38', '#3e3d54', '#1d1d26', 8600 + v * 53, 46)),
-    [TileType.DRAGON_GROUND]: [0, 1].map((v) => drawTexturedTile('#4d2e29', '#733f32', '#331d19', 8700 + v * 59, 54)),
-    [TileType.LAVA]: [0, 1].map((v) => drawTexturedTile('#e8561c', '#ffc936', '#a8220d', 8800 + v * 61, 56)),
+    [TileType.SNOW]: [0, 1, 2].map((v) => drawTexturedTile('#bdcedb', '#d4e1eb', '#a3b6c6', 8100 + v * 31, 28)),
+    [TileType.DESERT_SAND]: [0, 1, 2].map((v) => drawTexturedTile('#d8b880', '#e5cba0', '#be9b63', 8200 + v * 37, 30)),
+    [TileType.SWAMP_MUD]: [0, 1, 2].map((v) => drawTexturedTile('#4e5b47', '#627057', '#3c4836', 8300 + v * 41, 30)),
+    [TileType.VOLCANIC_ROCK]: [0, 1].map((v) => drawTexturedTile('#43393c', '#58484c', '#2f2729', 8400 + v * 43, 30)),
+    [TileType.CRYSTAL_FLOOR]: [0, 1, 2].map((v) => drawTexturedTile('#4a6178', '#74b7cf', '#354759', 8500 + v * 47, 28)),
+    [TileType.DARK_FLOOR]: [0, 1, 2].map((v) => drawTexturedTile('#343545', '#494860', '#252632', 8600 + v * 53, 28)),
+    [TileType.DRAGON_GROUND]: [0, 1].map((v) => drawTexturedTile('#563933', '#7a4b3f', '#3d2722', 8700 + v * 59, 32)),
+    [TileType.LAVA]: [0, 1].map((v) => drawTexturedTile('#de632c', '#f5c24a', '#a83318', 8800 + v * 61, 32)),
   };
 
   const cropIds = Object.keys(CROPS) as CropId[];
@@ -1928,18 +2256,19 @@ export function createSpriteAtlas(): SpriteAtlas {
   const items = {} as Record<ItemId, HTMLCanvasElement>;
   for (const id of itemIds) items[id] = drawItemIcon(id);
 
-  const springGrass = ['#5c9c46', '#6eb04d', '#498238', '#83c456'];
-  const springMeadow = ['#6ca848', '#80bd54', '#558c3c', '#98d462'];
-  const springForest = ['#3d733e', '#4d8746', '#2e5932', '#629c52'];
-  const summerGrass = ['#69ad3e', '#7ec447', '#539130', '#96d959'];
-  const summerMeadow = ['#7ab842', '#8fd14f', '#609932', '#a8e364'];
-  const summerForest = ['#417d38', '#549644', '#30612a', '#6eb056'];
-  const autumnGrass = ['#a89242', '#bfa84e', '#8c7733', '#d9bf5e'];
-  const autumnMeadow = ['#b59843', '#cca94d', '#947832', '#e0bf63'];
-  const autumnForest = ['#7a5e32', '#946e38', '#5c4424', '#b58a45'];
-  const winterGrass = ['#dbe8f0', '#eef6fc', '#bfd2e0', '#ffffff'];
-  const winterMeadow = ['#e3eef5', '#f5fbff', '#c9d9e6', '#ffffff'];
-  const winterForest = ['#c4d5e0', '#d8e6f0', '#a6b9c7', '#eef6fc'];
+  // Calm harmonious palettes: Sage Spring, Golden-Amber Autumn, Cool Dusty-Slate Winter (no glare white!)
+  const springGrass = ['#78a66c', '#8ab67a', '#648e5a', '#9fc98a'];
+  const springMeadow = ['#85b074', '#98bf82', '#6f9662', '#afd495'];
+  const springForest = ['#587f5a', '#6b946a', '#46694a', '#82ad7d'];
+  const summerGrass = ['#77ab5c', '#8bbd6b', '#62914b', '#a2cf7e'];
+  const summerMeadow = ['#85b864', '#99c974', '#6d9d50', '#b2de8a'];
+  const summerForest = ['#4f7e4d', '#62945e', '#3e663d', '#7aad73'];
+  const autumnGrass = ['#b38e56', '#c5a064', '#977443', '#d6b475'];
+  const autumnMeadow = ['#bd975a', '#cfa968', '#9f7b45', '#dfc07c'];
+  const autumnForest = ['#896541', '#9f764b', '#6e4e31', '#bc925e'];
+  const winterGrass = ['#b8c8d6', '#c9d7e3', '#9eb1c2', '#d7e2ec'];
+  const winterMeadow = ['#c2d1de', '#d2dfe9', '#a9bbca', '#e0eaf2'];
+  const winterForest = ['#a5b7c6', '#b8c8d6', '#8d9fb0', '#ccd8e3'];
 
   const seasonalTiles: Record<Season, Record<number, HTMLCanvasElement[]>> = {
     Spring: {
@@ -1952,19 +2281,19 @@ export function createSpriteAtlas(): SpriteAtlas {
       [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerGrass, 100)),
       [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerMeadow, 200)),
       [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerForest, 300)),
-      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#d4a76e', '#e0b780', '#b88b54', 4100 + v * 41)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#cfb080', '#dcc094', '#b49466', 4100 + v * 41)),
     },
     Autumn: {
       [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, autumnGrass, 100)),
       [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, autumnMeadow, 200)),
       [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, autumnForest, 300)),
-      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#b08354', '#bf9262', '#8f663c', 4200 + v * 41)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#ad865f', '#be9870', '#906c4a', 4200 + v * 41)),
     },
     Winter: {
       [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterGrass, 100)),
       [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterMeadow, 200)),
       [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterForest, 300)),
-      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#ccd9e3', '#e6f0f7', '#a8bac9', 4300 + v * 41)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#b0c0ce', '#c6d4e0', '#94a7b8', 4300 + v * 41)),
     },
   };
 
@@ -2118,6 +2447,7 @@ export function createSpriteAtlas(): SpriteAtlas {
     cookingStation: drawCookingStation(),
     woodenHouse: drawHouse(false),
     stoneHouse: drawHouse(true),
+    abandonedHouse: drawAbandonedHouse(),
     woodenFence: drawFence(),
     woodenWall: drawWoodenWall(),
     stoneWall: drawStoneWall(),
@@ -2142,78 +2472,101 @@ export function drawMonsterSprite(
   footY: number,
   phase: number,
   hurt: boolean,
-  roundPos = true
+  roundPos = true,
+  season?: Season
 ): void {
   ctx.save();
   ctx.translate(roundPos ? Math.round(cx) : cx, roundPos ? Math.round(footY) : footY);
   const hop = Math.abs(Math.sin(phase)) * (kind === 'slime' ? 5 : 2.5);
-  px(ctx, -9, -3, 18, 5, 'rgba(15, 22, 18, 0.35)');
+  const isWin = season === 'Winter';
+  const isAut = season === 'Autumn';
+  // Consistent directional soft shadow
+  drawOval(ctx, 2, -1, 10, 4, 'rgba(30, 34, 32, 0.28)');
 
   if (kind === 'slime') {
-    const col = hurt ? '#ffffff' : '#3eb862';
-    const hi = hurt ? '#ffffff' : '#9effbc';
-    drawOval(ctx, 0, -9 - hop, 10, 8, '#1e5c31');
-    drawOval(ctx, 0, -9 - hop, 9, 7, col);
-    px(ctx, -5, -13 - hop, 4, 3, hi);
-    px(ctx, -4, -9 - hop, 2, 2, '#1c2b20');
-    px(ctx, 2, -9 - hop, 2, 2, '#1c2b20');
+    const col = hurt ? '#f7f4eb' : isWin ? '#64b0b8' : isAut ? '#8ca854' : '#5bb374';
+    const shade = hurt ? '#e2ddd0' : isWin ? '#488891' : isAut ? '#6d853e' : '#418c58';
+    const hi = hurt ? '#ffffff' : isWin ? '#b5e6ec' : isAut ? '#cbe094' : '#a6e0b3';
+    drawOval(ctx, 0, -8.5 - hop, 10.2, 8.2, '#324d3a');
+    drawOval(ctx, 0, -8.2 - hop, 9, 7, col);
+    drawOval(ctx, 2, -6 - hop, 6.2, 4.2, shade);
+    drawOval(ctx, -3.5, -11.8 - hop, 3.8, 2.2, hi);
+    drawOval(ctx, -3.2, -8.2 - hop, 1.4, 1.5, '#312620');
+    drawOval(ctx, 3.2, -8.2 - hop, 1.4, 1.5, '#312620');
+    drawOval(ctx, -3.6, -8.8 - hop, 0.6, 0.6, '#fffdf5');
+    drawOval(ctx, 2.8, -8.8 - hop, 0.6, 0.6, '#fffdf5');
   } else if (kind === 'wild_boar') {
-    const col = hurt ? '#ffffff' : '#784e38';
-    px(ctx, -11, -13 - hop, 22, 10, '#301d14');
-    px(ctx, -10, -12 - hop, 20, 8, col);
-    px(ctx, -8, -4, 3, 4, '#42281c');
-    px(ctx, 5, -4, 3, 4, '#42281c');
-    px(ctx, 9, -9 - hop, 3, 2, '#f2ead3');
-    px(ctx, 6, -11 - hop, 2, 2, '#1f120b');
+    const col = hurt ? '#f7f4eb' : isWin ? '#7d685c' : '#855c44';
+    const hi = hurt ? '#ffffff' : isWin ? '#9a8477' : '#a67a5c';
+    fillRoundRect(ctx, -8.5, -6, 3.6, 6, 1.5, '#593b2a', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, 4.8, -6, 3.6, 6, 1.5, '#593b2a', OUTLINE_WARM, 1);
+    drawOval(ctx, 0, -9 - hop, 11.5, 6.8, OUTLINE_WARM);
+    drawOval(ctx, 0, -9 - hop, 10.2, 5.6, col);
+    drawOval(ctx, -2, -11 - hop, 6.2, 2.8, hi);
+    // Snout & curved tusks
+    drawOval(ctx, 9, -8.5 - hop, 3.6, 2.8, '#c2937c');
+    drawOval(ctx, 9.8, -9.8 - hop, 1.4, 2.5, '#efe6d0');
+    drawOval(ctx, 5.2, -10.8 - hop, 1.3, 1.3, '#30221a');
   } else if (kind === 'forest_wolf') {
-    const col = hurt ? '#ffffff' : '#57626e';
-    px(ctx, -11, -14 - hop, 22, 10, '#272e36');
-    px(ctx, -10, -13 - hop, 20, 8, col);
-    px(ctx, -9, -18 - hop, 3, 5, col);
-    px(ctx, -3, -18 - hop, 3, 5, col);
-    px(ctx, -8, -5, 3, 5, '#3b434d');
-    px(ctx, 5, -5, 3, 5, '#3b434d');
-    px(ctx, -7, -11 - hop, 2, 2, '#ffe066');
-    px(ctx, -1, -11 - hop, 2, 2, '#ffe066');
+    const col = hurt ? '#f7f4eb' : isWin ? '#8c99a6' : isAut ? '#6e6860' : '#65717d';
+    const hi = hurt ? '#ffffff' : isWin ? '#b5c2cf' : '#8c98a3';
+    fillRoundRect(ctx, -8.5, -6, 3.4, 6.5, 1.4, '#46505a', OUTLINE_WARM, 0.9);
+    fillRoundRect(ctx, 5, -6, 3.4, 6.5, 1.4, '#46505a', OUTLINE_WARM, 0.9);
+    drawOval(ctx, 0, -9.5 - hop, 11, 6.2, '#323a42');
+    drawOval(ctx, 0, -9.5 - hop, 9.8, 5, col);
+    drawOval(ctx, -2.2, -11.5 - hop, 6, 2.4, hi);
+    // Pointed wolf ears
+    ctx.fillStyle = col;
+    ctx.strokeStyle = '#323a42';
+    ctx.lineWidth = 1;
+    for (const ex of [-7.5, -2]) {
+      ctx.beginPath();
+      ctx.moveTo(ex - 2, -13 - hop);
+      ctx.lineTo(ex, -19.5 - hop);
+      ctx.lineTo(ex + 2.5, -13 - hop);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    drawOval(ctx, -5.8, -10.5 - hop, 1.3, 1.3, '#f2cc68');
+    drawOval(ctx, -0.8, -10.5 - hop, 1.3, 1.3, '#f2cc68');
   } else if (kind === 'bear') {
-    const col = hurt ? '#ffffff' : '#5e3c28';
-    const hi = hurt ? '#ffffff' : '#8a5c40';
-    px(ctx, -14, -20 - hop, 28, 15, '#2b180e');
-    px(ctx, -13, -19 - hop, 26, 13, col);
-    px(ctx, -11, -18 - hop, 10, 5, hi);
-    px(ctx, -11, -24 - hop, 4, 5, col);
-    px(ctx, 7, -24 - hop, 4, 5, col);
-    px(ctx, -11, -6, 5, 6, '#382216');
-    px(ctx, 6, -6, 5, 6, '#382216');
-    px(ctx, -4, -14 - hop, 8, 5, '#b88e6e');
-    px(ctx, -2, -13 - hop, 4, 2, '#24140c');
-    px(ctx, -6, -17 - hop, 2, 2, '#1a0e08');
-    px(ctx, 4, -17 - hop, 2, 2, '#1a0e08');
+    const col = hurt ? '#f7f4eb' : isWin ? '#826b5e' : '#6e4c36';
+    const hi = hurt ? '#ffffff' : isWin ? '#a18a7c' : '#946b4e';
+    drawOval(ctx, -9, -22.5 - hop, 3.4, 3.4, col);
+    drawOval(ctx, 9, -22.5 - hop, 3.4, 3.4, col);
+    fillRoundRect(ctx, -11, -7.5, 5.2, 7.5, 2, '#4a3122', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, 5.8, -7.5, 5.2, 7.5, 2, '#4a3122', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, -13.5, -21 - hop, 27, 16, 7.5, col, OUTLINE_WARM, 1.3);
+    drawOval(ctx, -4, -17.5 - hop, 6.5, 3.4, hi);
+    drawOval(ctx, 0, -12.5 - hop, 4.8, 3.2, '#c7a485');
+    drawOval(ctx, 0, -13.5 - hop, 2.2, 1.4, '#362319');
+    drawOval(ctx, -5.2, -16.8 - hop, 1.3, 1.3, '#2d1d14');
+    drawOval(ctx, 5.2, -16.8 - hop, 1.3, 1.3, '#2d1d14');
   } else if (kind === 'skeleton') {
     const col = hurt ? '#ffffff' : '#e6dfd0';
-    px(ctx, -4, -10 - hop, 3, 8, col);
-    px(ctx, 1, -10 - hop, 3, 8, col);
-    px(ctx, -5, -20 - hop, 10, 10, '#36322b');
-    px(ctx, -4, -19 - hop, 8, 8, col);
-    px(ctx, -6, -30 - hop, 12, 11, col);
-    px(ctx, -4, -26 - hop, 3, 3, '#1f1c18');
-    px(ctx, 1, -26 - hop, 3, 3, '#1f1c18');
-    px(ctx, 6, -24 - hop, 2, 16, '#8f9ba3'); // blade
+    fillRoundRect(ctx, -4.5, -10.5 - hop, 3.2, 9.5, 1.5, col, '#524b42', 0.9);
+    fillRoundRect(ctx, 1.3, -10.5 - hop, 3.2, 9.5, 1.5, col, '#524b42', 0.9);
+    fillRoundRect(ctx, -5.2, -20.5 - hop, 10.4, 11, 3.5, '#595248', '#3c362f', 1.1);
+    fillRoundRect(ctx, -4, -19.2 - hop, 8, 8.2, 2.5, col);
+    drawOval(ctx, 0, -25.5 - hop, 6.6, 5.8, '#3c362f');
+    drawOval(ctx, 0, -25.5 - hop, 5.4, 4.6, col);
+    drawOval(ctx, -2.3, -25.5 - hop, 1.5, 1.6, '#2b251f');
+    drawOval(ctx, 2.3, -25.5 - hop, 1.5, 1.6, '#2b251f');
+    fillRoundRect(ctx, 6.5, -24 - hop, 2.4, 16, 1, '#a9b5bd', '#4a545c', 0.8); // blade
   } else if (kind === 'ruin_guardian') {
-    const col = hurt ? '#ffffff' : '#586e68';
-    const hi = hurt ? '#ffffff' : '#7b9991';
-    px(ctx, -18, -34 - hop, 36, 28, '#263330');
-    px(ctx, -16, -32 - hop, 32, 24, col);
-    px(ctx, -14, -30 - hop, 14, 10, hi);
-    px(ctx, -12, -8, 8, 8, '#384743');
-    px(ctx, 4, -8, 8, 8, '#384743');
-    px(ctx, -22, -26 - hop, 6, 18, '#465954');
-    px(ctx, 16, -26 - hop, 6, 18, '#465954');
-    // Glowing core & ancient eyes
-    drawOval(ctx, 0, -18 - hop, 5, 5, '#4ef5d4');
-    px(ctx, -2, -20 - hop, 4, 4, '#e0fff9');
-    px(ctx, -8, -28 - hop, 4, 3, '#4ef5d4');
-    px(ctx, 4, -28 - hop, 4, 3, '#4ef5d4');
+    const col = hurt ? '#ffffff' : '#647d77';
+    const hi = hurt ? '#ffffff' : '#89a69f';
+    fillRoundRect(ctx, -12, -9, 8, 9, 2.5, '#485a56', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, 4, -9, 8, 9, 2.5, '#485a56', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, -22, -27 - hop, 7, 19, 3, '#546964', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, 15, -27 - hop, 7, 19, 3, '#546964', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, -17, -33 - hop, 34, 26, 7, col, OUTLINE_STONE, 1.4);
+    fillRoundRect(ctx, -13, -30 - hop, 14, 9, 4, hi);
+    drawOval(ctx, 0, -18 - hop, 5.2, 5.2, '#5adbc5');
+    drawOval(ctx, -1, -19 - hop, 2.4, 2.4, '#e3fff9');
+    drawOval(ctx, -6, -26.5 - hop, 2.2, 1.8, '#6ef0d9');
+    drawOval(ctx, 6, -26.5 - hop, 2.2, 1.8, '#6ef0d9');
   } else if (kind === 'wendigo') {
     const col = hurt ? '#ffffff' : '#dce3e6';
     const bone = hurt ? '#ffffff' : '#b8b09c';
@@ -2888,8 +3241,7 @@ export function drawPlayerSprite(
   const rightArmY = Math.round(step * 2);
 
   if (!swimming && !diving) {
-    ctx.fillStyle = 'rgba(18, 32, 18, 0.34)';
-    ctx.fillRect(-9, -3, 18, 6);
+    drawOval(ctx, 1.5, -0.5, 9.5, 3.8, 'rgba(32, 42, 34, 0.28)');
   }
 
   const yOff = bob;
@@ -2898,78 +3250,81 @@ export function drawPlayerSprite(
 
   if (!swimming && !diving) {
     if (!isSide) {
-      px(ctx, -5, -10 + leftLegY, 4, 7, pants);
-      px(ctx, -5, -4 + leftLegY, 4, 3, '#4a311f');
-      px(ctx, 1, -10 + rightLegY, 4, 7, pantsShade);
-      px(ctx, 1, -4 + rightLegY, 4, 3, '#382416');
+      fillRoundRect(ctx, -5.2, -10.5 + leftLegY, 4.4, 7.5, 1.6, pants, OUTLINE_WARM, 0.9);
+      fillRoundRect(ctx, -5.4, -4.5 + leftLegY, 4.6, 3.5, 1.4, '#6b482e', OUTLINE_WARM, 0.8);
+      fillRoundRect(ctx, 0.8, -10.5 + rightLegY, 4.4, 7.5, 1.6, pantsShade, OUTLINE_WARM, 0.9);
+      fillRoundRect(ctx, 0.8, -4.5 + rightLegY, 4.6, 3.5, 1.4, '#543824', OUTLINE_WARM, 0.8);
     } else {
-      px(ctx, -3, -10 + rightLegY, 5, 7, pantsShade);
-      px(ctx, -3, -4 + rightLegY, 6, 3, '#382416');
-      px(ctx, -2, -10 + leftLegY, 5, 7, pants);
-      px(ctx, -2, -4 + leftLegY, 6, 3, '#4a311f');
+      fillRoundRect(ctx, -3.2, -10.5 + rightLegY, 5, 7.5, 1.8, pantsShade, OUTLINE_WARM, 0.9);
+      fillRoundRect(ctx, -3.2, -4.5 + rightLegY, 6, 3.5, 1.5, '#543824', OUTLINE_WARM, 0.8);
+      fillRoundRect(ctx, -2, -10.5 + leftLegY, 5, 7.5, 1.8, pants, OUTLINE_WARM, 0.9);
+      fillRoundRect(ctx, -2, -4.5 + leftLegY, 6, 3.5, 1.5, '#6b482e', OUTLINE_WARM, 0.8);
     }
   }
 
   if (!isSide) {
-    px(ctx, -6, -20 + yOff, 12, 11, '#261a14');
-    px(ctx, -5, -19 + yOff, 10, 9, shirt);
-    px(ctx, -5, -19 + yOff, 3, 8, shirtHi);
-    px(ctx, 2, -19 + yOff, 3, 8, shirtShade);
-    px(ctx, -5, -11 + yOff, 10, 2, '#5c3c24');
-    px(ctx, -1, -11 + yOff, 2, 2, '#e3be5d');
-    px(ctx, -8, -19 + yOff + leftArmY, 3, 7, shirtShade);
-    px(ctx, -8, -13 + yOff + leftArmY, 3, 3, skin);
-    px(ctx, 5, -19 + yOff + rightArmY, 3, 7, shirt);
-    px(ctx, 5, -13 + yOff + rightArmY, 3, 3, skin);
+    fillRoundRect(ctx, -8.5, -19 + yOff + leftArmY, 3.6, 7.2, 1.7, shirtShade, OUTLINE_WARM, 0.9);
+    drawOval(ctx, -6.7, -11.5 + yOff + leftArmY, 1.8, 1.8, skin);
+    fillRoundRect(ctx, 4.9, -19 + yOff + rightArmY, 3.6, 7.2, 1.7, shirt, OUTLINE_WARM, 0.9);
+    drawOval(ctx, 6.7, -11.5 + yOff + rightArmY, 1.8, 1.8, skin);
+    fillRoundRect(ctx, -6, -20.5 + yOff, 12, 11.5, 3.6, shirt, OUTLINE_WARM, 1.15);
+    fillRoundRect(ctx, -4.8, -19.2 + yOff, 3.6, 8.2, 1.6, shirtHi);
+    fillRoundRect(ctx, 1.8, -19.2 + yOff, 3, 8.2, 1.4, shirtShade);
+    fillRoundRect(ctx, -5.2, -11.8 + yOff, 10.4, 2.3, 1, '#6f4a2e');
+    fillRoundRect(ctx, -1.5, -12 + yOff, 3, 2.6, 0.8, '#e8c468');
   } else {
-    px(ctx, -5, -20 + yOff, 10, 11, '#261a14');
-    px(ctx, -4, -19 + yOff, 8, 9, shirt);
-    px(ctx, -4, -19 + yOff, 3, 8, shirtHi);
-    px(ctx, -4, -11 + yOff, 8, 2, '#5c3c24');
-    px(ctx, -1, -19 + yOff + leftArmY, 4, 7, shirtShade);
-    px(ctx, 0, -13 + yOff + leftArmY, 3, 3, skin);
+    fillRoundRect(ctx, -5, -20.5 + yOff, 10, 11.5, 3.5, shirt, OUTLINE_WARM, 1.15);
+    fillRoundRect(ctx, -3.8, -19.2 + yOff, 3.2, 8.2, 1.4, shirtHi);
+    fillRoundRect(ctx, -4.2, -11.8 + yOff, 8.4, 2.3, 1, '#6f4a2e');
+    fillRoundRect(ctx, -1.2, -19 + yOff + leftArmY, 4.2, 7.2, 1.8, shirtShade, OUTLINE_WARM, 0.9);
+    drawOval(ctx, 1.1, -11.5 + yOff + leftArmY, 1.8, 1.8, skin);
   }
 
-  px(ctx, -7, -34 + yOff, 14, 15, '#2b1b12');
-  px(ctx, -6, -33 + yOff, 12, 13, skin);
-  px(ctx, -6, -22 + yOff, 12, 2, skinShade);
+  // Smooth rounded illustrated head
+  drawOval(ctx, 0, -27.5 + yOff, 7.2, 7.0, OUTLINE_WARM);
+  drawOval(ctx, 0, -27.6 + yOff, 6.1, 5.9, skin);
+  drawOval(ctx, 0.6, -23.5 + yOff, 4.6, 1.8, skinShade);
 
   if (dir === 'down') {
-    px(ctx, -4, -27 + yOff, 2, 3, '#2b1e16');
-    px(ctx, 2, -27 + yOff, 2, 3, '#2b1e16');
-    px(ctx, -4, -27 + yOff, 1, 1, '#ffffff');
-    px(ctx, 2, -27 + yOff, 1, 1, '#ffffff');
-    px(ctx, -5, -24 + yOff, 2, 1, 'rgba(220, 105, 105, 0.45)');
-    px(ctx, 3, -24 + yOff, 2, 1, 'rgba(220, 105, 105, 0.45)');
+    drawOval(ctx, -2.6, -26.8 + yOff, 1.25, 1.65, '#33241c');
+    drawOval(ctx, 2.6, -26.8 + yOff, 1.25, 1.65, '#33241c');
+    drawOval(ctx, -3, -27.5 + yOff, 0.55, 0.55, '#fffdf5');
+    drawOval(ctx, 2.2, -27.5 + yOff, 0.55, 0.55, '#fffdf5');
+    drawOval(ctx, -4.2, -24.4 + yOff, 1.6, 0.9, 'rgba(224, 128, 122, 0.36)');
+    drawOval(ctx, 4.2, -24.4 + yOff, 1.6, 0.9, 'rgba(224, 128, 122, 0.36)');
   } else if (isSide) {
-    px(ctx, 2, -27 + yOff, 2, 3, '#2b1e16');
-    px(ctx, 3, -27 + yOff, 1, 1, '#ffffff');
+    drawOval(ctx, 2.9, -26.8 + yOff, 1.2, 1.6, '#33241c');
+    drawOval(ctx, 3.3, -27.4 + yOff, 0.5, 0.5, '#fffdf5');
   }
 
-  px(ctx, -7, -35 + yOff, 14, 6, hair);
-  px(ctx, -6, -36 + yOff, 12, 2, hairHi);
+  // Soft layered hair silhouette
+  drawOval(ctx, 0, -31.2 + yOff, 7.2, 4.2, OUTLINE_WARM);
+  drawOval(ctx, 0, -31.2 + yOff, 6.2, 3.4, hair);
+  drawOval(ctx, -1.6, -32.8 + yOff, 3.6, 1.6, hairHi);
   if (dir === 'up') {
-    px(ctx, -7, -33 + yOff, 14, 11, hair);
-    px(ctx, -6, -24 + yOff, 12, 3, hairDk);
-    if (appearance.hairStyle === 'long') px(ctx, -7, -23 + yOff, 14, 7, hair);
+    fillRoundRect(ctx, -6.8, -32 + yOff, 13.6, 10, 4.2, hair, OUTLINE_WARM, 1.0);
+    fillRoundRect(ctx, -5.6, -25 + yOff, 11.2, 2.8, 1.2, hairDk);
+    if (appearance.hairStyle === 'long') {
+      fillRoundRect(ctx, -7, -24 + yOff, 14, 7.5, 3, hair, OUTLINE_WARM, 0.9);
+    }
   } else if (dir === 'down') {
-    px(ctx, -7, -31 + yOff, 2, 6, hair);
-    px(ctx, 5, -31 + yOff, 2, 6, hair);
+    fillRoundRect(ctx, -7.2, -31 + yOff, 2.5, 5.5, 1.2, hair);
+    fillRoundRect(ctx, 4.7, -31 + yOff, 2.5, 5.5, 1.2, hair);
     if (appearance.hairStyle === 'bob') {
-      px(ctx, -8, -28 + yOff, 3, 7, hair);
-      px(ctx, 5, -28 + yOff, 3, 7, hair);
+      fillRoundRect(ctx, -7.8, -29 + yOff, 3, 7.2, 1.5, hair, OUTLINE_WARM, 0.8);
+      fillRoundRect(ctx, 4.8, -29 + yOff, 3, 7.2, 1.5, hair, OUTLINE_WARM, 0.8);
     } else if (appearance.hairStyle === 'long') {
-      px(ctx, -8, -29 + yOff, 3, 14, hair);
-      px(ctx, 5, -29 + yOff, 3, 14, hair);
+      fillRoundRect(ctx, -8, -29 + yOff, 3.2, 13.5, 1.6, hair, OUTLINE_WARM, 0.8);
+      fillRoundRect(ctx, 4.8, -29 + yOff, 3.2, 13.5, 1.6, hair, OUTLINE_WARM, 0.8);
     } else if (appearance.hairStyle === 'spiky') {
-      px(ctx, -6, -38 + yOff, 3, 3, hairHi);
-      px(ctx, -1, -39 + yOff, 3, 4, hair);
-      px(ctx, 4, -37 + yOff, 3, 2, hairHi);
+      drawOval(ctx, -4.5, -35.8 + yOff, 2.2, 2.2, hairHi);
+      drawOval(ctx, 0.5, -37 + yOff, 2.4, 2.8, hair);
+      drawOval(ctx, 5, -35.2 + yOff, 2, 2, hairHi);
     }
   } else {
-    px(ctx, -7, -33 + yOff, 7, 10, hair);
-    if (appearance.hairStyle === 'long') px(ctx, -8, -25 + yOff, 6, 10, hair);
-    else if (appearance.hairStyle === 'spiky') px(ctx, -5, -38 + yOff, 4, 3, hairHi);
+    fillRoundRect(ctx, -7.2, -32 + yOff, 6.8, 9.5, 3, hair, OUTLINE_WARM, 0.9);
+    if (appearance.hairStyle === 'long') fillRoundRect(ctx, -8, -25 + yOff, 5.8, 9.5, 2.6, hair, OUTLINE_WARM, 0.8);
+    else if (appearance.hairStyle === 'spiky') drawOval(ctx, -3, -36 + yOff, 2.5, 2.2, hairHi);
   }
 
   if (swingProgress > 0 && swingKind !== 'hand') {

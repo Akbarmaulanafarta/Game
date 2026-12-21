@@ -53,6 +53,7 @@ import {
 } from 'lucide-react';
 import { CustomizeModal } from './components/CustomizeModal';
 import { HudSettingsModal } from './components/HudSettingsModal';
+import { LivestockBarnModal } from './components/LivestockBarnModal';
 import { MagicModal } from './components/MagicModal';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TradeConfirmModal } from './components/TradeConfirmModal';
@@ -295,6 +296,7 @@ function PhaseIcon({ phase }: { phase: HudSnapshot['phaseLabel'] }) {
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const hotbarScrollRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ElariaEngine | null>(null);
   const lastPointerTypeRef = useRef<string>('mouse');
 
@@ -303,7 +305,8 @@ export default function App() {
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'load' | null>(null);
   const [showMagicModal, setShowMagicModal] = useState(false);
   const [showTeleportModal, setShowTeleportModal] = useState(false);
-  const [showOgreModal, setShowOgreModal] = useState(false);
+  const [showBarnModal, setShowBarnModal] = useState(false);
+  const [barnMinimapExpanded, setBarnMinimapExpanded] = useState(false);
   const [tpX, setTpX] = useState('72');
   const [tpY, setTpY] = useState('72');
   const [contractSkillCooldown, setContractSkillCooldown] = useState(false);
@@ -429,11 +432,14 @@ export default function App() {
     };
   }, []);
 
+  const barnModalOpen = Boolean(showBarnModal && hud.activeBarn && hud.mode === 'PLAYING');
+
   const anyOverlayOpen =
     modal !== 'none' ||
     saveModalMode !== null ||
     showMagicModal ||
     showHudSettings ||
+    barnModalOpen ||
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.pendingTrade);
 
@@ -445,8 +451,18 @@ export default function App() {
     engineRef.current?.setCameraZoom(hudSettings.cameraZoom);
   }, [hudSettings.cameraZoom]);
 
+  const inBarn = Boolean(hud.activeBarn);
+  const showMinimapNow = hudSettings.showMinimap && (!inBarn || barnMinimapExpanded);
+  const readyBarnAnimalsCount = hud.activeBarn
+    ? hud.activeBarn.animals.filter((a) => a.ready).length
+    : 0;
+
   useEffect(() => {
-    if (hud.mode !== 'PLAYING' || anyOverlayOpen || !hudSettings.showMinimap) return;
+    setBarnMinimapExpanded(false);
+  }, [hud.activeBarn?.interiorId]);
+
+  useEffect(() => {
+    if (hud.mode !== 'PLAYING' || anyOverlayOpen || !showMinimapNow) return;
     const mm = minimapRef.current;
     const engine = engineRef.current;
     if (mm && engine) engine.renderMinimap(mm);
@@ -458,12 +474,22 @@ export default function App() {
     hud.seed,
     hud.day,
     hud.markers,
-    hudSettings.showMinimap,
+    showMinimapNow,
     hudSettings.preset,
   ]);
 
+  useEffect(() => {
+    if (hud.mode !== 'PLAYING' || anyOverlayOpen) return;
+    const container = hotbarScrollRef.current;
+    if (!container) return;
+    const btn = container.querySelector<HTMLButtonElement>(`[data-slot-index="${hud.selectedSlot}"]`);
+    if (btn) {
+      btn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+  }, [hud.selectedSlot, hud.mode, anyOverlayOpen]);
+
   const atlas = engineRef.current?.atlas ?? null;
-  const hotbarCount = Math.max(HOTBAR_SIZE, Math.min(hud.inventory.length, 14));
+  const hotbarCount = Math.max(HOTBAR_SIZE, hud.inventory.length);
   const hotbarSlots = Array.from({ length: hotbarCount }, (_, i) => hud.inventory[i] ?? null);
   const readyQuests = useMemo(
     () => QUESTS.filter((q) => !hud.quests[q.id]?.claimed && (hud.quests[q.id]?.progress ?? 0) >= q.targetCount).length,
@@ -480,8 +506,9 @@ export default function App() {
       Boolean(hud.ecosystem?.empire?.law.wantedLevel) ||
       Boolean(hud.ecosystem?.empire?.law.playerPrison.jailed)
   );
-  const minimapSizeCls =
-    hudSettings.preset === 'compact'
+  const minimapSizeCls = inBarn
+    ? 'h-15 w-15 sm:h-20 sm:w-20'
+    : hudSettings.preset === 'compact'
       ? 'h-19 w-19 sm:h-24 sm:w-24'
       : hudSettings.preset === 'large'
         ? 'h-24 w-24 sm:h-30 sm:w-30'
@@ -749,6 +776,39 @@ export default function App() {
               </div>
             )}
 
+            {/* Compact 1-line Indoor / Kandang Header directly below HP/MP/Stamina */}
+            {hud.activeInterior && (
+              <div
+                className="wood-panel pointer-events-auto flex max-w-[calc((100vw-118px)/var(--hud-scale))] flex-nowrap items-center gap-1 overflow-hidden rounded-lg px-2 py-1 text-[10px] font-bold text-[#f7e7c4] whitespace-nowrap sm:max-w-sm sm:gap-1.5 sm:text-[11px]"
+                style={{ '--hud-scale': hudSettings.uiScale } as React.CSSProperties}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Home className="h-3 w-3 shrink-0 text-[#ffd97d]" />
+                <span className="min-w-0 truncate">{hud.activeInterior.name}</span>
+                {hud.activeInterior.ownerType === 'player' && hud.activeInterior.level < 3 && (
+                  <>
+                    <span className="shrink-0 text-[#d9bd8c]/45">|</span>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.expandActivePlayerHouse()}
+                      className="shrink-0 rounded border border-[#d9a441]/85 bg-[#5c3e18] px-1.5 py-0.5 text-[9px] leading-none text-[#ffe899] active:scale-95"
+                    >
+                      Expand ({hud.activeInterior.level * 120}g)
+                    </button>
+                  </>
+                )}
+                <span className="shrink-0 text-[#d9bd8c]/45">|</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.exitInterior()}
+                  className="shrink-0 rounded border border-[#e0d3bd]/45 bg-[#6e3b2e] px-1.5 py-0.5 text-[9px] leading-none text-white active:scale-95"
+                >
+                  Exit
+                </button>
+              </div>
+            )}
+
             {/* Contextual Status Flags (shown strictly when active) */}
             {(hud.inSafeZone ||
               hud.invisibleShield?.active ||
@@ -829,13 +889,16 @@ export default function App() {
             style={{ transform: `scale(${hudSettings.uiScale})` }}
           >
             <div className="pointer-events-auto flex items-center gap-1">
-              {!hudSettings.showMinimap && (
+              {!showMinimapNow && (
                 <button
                   type="button"
-                  onClick={() => updateHudSettings({ showMinimap: true })}
+                  onClick={() => {
+                    if (inBarn && hudSettings.showMinimap) setBarnMinimapExpanded(true);
+                    else updateHudSettings({ showMinimap: true });
+                  }}
                   className={`wood-button flex items-center justify-center rounded-lg ${topBtnSizeCls}`}
-                  title="Show Minimap"
-                  aria-label="Show minimap"
+                  title={inBarn ? 'Tampilkan Minimap Kandang' : 'Show Minimap'}
+                  aria-label={inBarn ? 'Tampilkan minimap kandang' : 'Show minimap'}
                 >
                   <MapIcon className="h-3.5 w-3.5" />
                 </button>
@@ -872,7 +935,7 @@ export default function App() {
               </button>
             </div>
 
-            {hudSettings.showMinimap && (
+            {showMinimapNow && (
               <div className="wood-panel pointer-events-auto relative overflow-hidden rounded-lg p-1">
                 <canvas
                   ref={minimapRef}
@@ -883,10 +946,13 @@ export default function App() {
                 />
                 <button
                   type="button"
-                  onClick={() => updateHudSettings({ showMinimap: false })}
+                  onClick={() => {
+                    if (inBarn) setBarnMinimapExpanded(false);
+                    else updateHudSettings({ showMinimap: false });
+                  }}
                   className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded bg-black/60 text-[#fdf3dc] hover:bg-black/80"
-                  title="Hide Minimap"
-                  aria-label="Hide minimap"
+                  title={inBarn ? 'Lipat Minimap' : 'Hide Minimap'}
+                  aria-label={inBarn ? 'Lipat minimap' : 'Hide minimap'}
                 >
                   <EyeOff className="h-2.5 w-2.5" />
                 </button>
@@ -1054,29 +1120,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Indoor Header Action Bar */}
-          {hud.activeInterior && (
-            <div className="wood-panel fixed top-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg px-2.5 py-1 text-[11px] font-bold text-[#f7e7c4]">
-              <Home className="h-3.5 w-3.5 text-[#ffd97d]" />
-              <span className="max-w-36 truncate">{hud.activeInterior.name}</span>
-              {hud.activeInterior.ownerType === 'player' && hud.activeInterior.level < 3 && (
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.expandActivePlayerHouse()}
-                  className="rounded border border-[#d9a441] bg-[#5c3e18] px-1.5 py-0.5 text-[9px] text-[#ffe899]"
-                >
-                  Expand ({hud.activeInterior.level * 120}g)
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => engineRef.current?.exitInterior()}
-                className="rounded border border-[#e0d3bd]/40 bg-[#6e3b2e] px-2 py-0.5 text-[9px] text-white"
-              >
-                Exit
-              </button>
-            </div>
-          )}
+          {/* Indoor header moved inside top-left column under HP/MP/Stamina to prevent portrait overlap */}
 
           {/* Sky Realm Escape Objective Banner */}
           {hud.skyRealmHud?.active && (
@@ -1361,6 +1405,7 @@ export default function App() {
               onCastMagicBolt={() => fireContractSkill(false)}
               onShootVillager={() => fireContractSkill(true)}
               contractSkillCooldown={contractSkillCooldown}
+              inBarn={inBarn}
             />
           )}
 
@@ -1417,34 +1462,47 @@ export default function App() {
               </div>
             )}
 
-          {/* Bottom Compact Swipeable Hotbar */}
+          {/* Bottom Compact Swipeable Hotbar (z-30, safe-area padded, all slots 1..N scrollable & clickable) */}
           <div
-            className="hud-safe-bottom fixed left-1/2 z-20 flex max-w-[calc((100vw-16px)/var(--hud-scale))] -translate-x-1/2 origin-bottom items-center sm:max-w-[calc(54vw/var(--hud-scale))]"
+            className="hud-safe-bottom pointer-events-auto fixed left-1/2 z-30 flex max-w-[calc((100vw-16px)/var(--hud-scale))] -translate-x-1/2 origin-bottom items-center sm:max-w-[calc(54vw/var(--hud-scale))]"
             style={
               {
                 transform: `scale(${hudSettings.uiScale})`,
                 '--hud-scale': hudSettings.uiScale,
               } as React.CSSProperties
             }
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
           >
             <div className="wood-panel flex max-w-full items-center gap-1 rounded-xl p-1">
-              <div className="no-scrollbar flex snap-x items-center gap-1 overflow-x-auto scroll-smooth px-0.5">
+              <div
+                ref={hotbarScrollRef}
+                className="no-scrollbar flex snap-x snap-proximity touch-pan-x items-center gap-1 overflow-x-auto overscroll-x-contain scroll-smooth px-0.5"
+              >
                 {hotbarSlots.map((slot, idx) => {
                   const active = hud.selectedSlot === idx;
                   return (
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => {
+                      data-slot-index={idx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (idx < 0 || idx >= hotbarSlots.length) {
+                          console.warn(`[Hotbar] Click index out of bounds: ${idx}`);
+                          return;
+                        }
                         if (active && slot) engineRef.current?.useSlot(idx);
                         else engineRef.current?.setSelectedSlot(idx);
                       }}
                       title={slot ? ITEMS[slot.item].name : `Slot ${idx + 1}`}
-                      className={`relative flex shrink-0 snap-start items-center justify-center rounded-lg transition-transform active:scale-95 ${slotSizeCls} ${
+                      className={`relative flex shrink-0 snap-start touch-pan-x items-center justify-center rounded-lg transition-transform active:scale-95 ${slotSizeCls} ${
                         active ? 'wood-slot-active' : 'wood-slot'
                       }`}
+                      aria-label={slot ? `Slot ${idx + 1}: ${ITEMS[slot.item].name}` : `Slot ${idx + 1}`}
+                      aria-pressed={active}
                     >
-                      <span className="font-pixel pointer-events-none absolute top-0.5 left-1 text-[7px] text-[#c7ab80]/70">
+                      <span className="font-pixel pointer-events-none absolute top-0.5 left-1 text-[7px] text-[#c7ab80]/75">
                         {idx + 1}
                       </span>
                       {slot && (
@@ -1672,6 +1730,45 @@ export default function App() {
                 New World
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact 1-line Context Bar Inside Bangunan Ternak (above hotbar with safe gap, below touch action buttons) */}
+      {hud.mode === 'PLAYING' && !anyOverlayOpen && hud.activeBarn && (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+70px)] z-25 flex justify-center px-2 sm:bottom-[calc(env(safe-area-inset-bottom,0px)+80px)]"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="wood-panel no-scrollbar pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain rounded-lg px-1.5 py-1 touch-pan-x whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => setShowBarnModal(true)}
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#d9a441] bg-[#f3e2b8] px-2.5 py-1 text-[10.5px] font-bold text-[#3b210e] shadow-sm transition hover:bg-[#faeac4] active:scale-95"
+            >
+              <span>Kelola Ternak ({hud.activeBarn.animals.length})</span>
+            </button>
+            <span className="shrink-0 text-[#d9bd8c]/45">|</span>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.buyBarnFeedFromNpc(1)}
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#4c7c41] bg-[#e0f0d6] px-2.5 py-1 text-[10.5px] font-bold text-[#1e4618] shadow-sm transition hover:bg-[#d2ebc2] active:scale-95"
+            >
+              <span>Beli Pakan (10g)</span>
+            </button>
+            {readyBarnAnimalsCount > 0 && (
+              <>
+                <span className="shrink-0 text-[#d9bd8c]/45">|</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.harvestAllReadyBarnAnimals()}
+                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#e09d38] bg-[#fce39d] px-2.5 py-1 text-[10.5px] font-bold text-[#4a2604] shadow-sm transition hover:bg-[#fad775] active:scale-95"
+                >
+                  <span>Kumpulkan Hasil ({readyBarnAnimalsCount})</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -2266,175 +2363,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Desa Ogre Quick Access Button & Interactive Panel */}
-      {hud.mode === 'PLAYING' && !hud.demonRealmState?.active && (
-        <button
-          type="button"
-          onClick={() => setShowOgreModal(true)}
-          className={`wood-button fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-bold shadow ${
-            hud.mountainTeleportUnlocked ? 'top-9 sm:top-10' : 'top-2 sm:top-3'
-          } ${
-            hud.isOgreKing
-              ? 'text-[#fde047]'
-              : hud.ogreCoalition
-                ? 'text-[#86efac]'
-                : 'text-[#fdba74]'
-          }`}
-        >
-          <span>{hud.isOgreKing ? '👑 Desa Ogre' : hud.ogreCoalition ? '🤝 Desa Ogre' : '🪓 Desa Ogre'}</span>
-        </button>
-      )}
-      {showOgreModal && hud.mode !== 'TITLE' && hud.ogreVillageState && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setShowOgreModal(false)}
-        >
-          <div
-            className="w-full max-w-md overflow-hidden rounded-xl border-2 border-[#7c2d12] bg-[#1c100b]/96 text-[#fef3c7] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between bg-gradient-to-r from-[#431407] to-[#7c2d12] px-4 py-2.5">
-              <div>
-                <div className="font-pixel text-xs text-[#fdba74]">DESA OGRE</div>
-                <div className="text-[10px] text-[#fed7aa]">
-                  {hud.isOgreKing
-                    ? 'Status: Kamu Raja Ogre'
-                    : hud.ogreCoalition
-                      ? 'Status: Sekutu Koalisi'
-                      : 'Status: Memusuhi Kekaisaran'}
-                </div>
-              </div>
-              <button type="button" onClick={() => setShowOgreModal(false)} aria-label="Tutup">
-                <X className="h-4 w-4 text-[#fed7aa]" />
-              </button>
-            </div>
-            <div className="flex max-h-[75vh] flex-col gap-3 overflow-y-auto p-4 text-xs">
-              <div className="grid grid-cols-2 gap-2 rounded-lg border border-[#7c2d12]/60 bg-black/35 p-2.5 text-[11px]">
-                <div>Tawanan: <strong className="text-[#fca5a5]">{hud.ogreVillageState.captives}</strong></div>
-                <div>Stok Daging: <strong className="text-[#f87171]">{hud.ogreVillageState.fleshStock}</strong></div>
-                <div>Raja Ogre: <strong>{hud.ogreVillageState.kingAlive ? 'Hidup' : 'Tumbang'}</strong></div>
-                <div>Gold: <strong className="text-[#fde047]">{hud.coins}g</strong></div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    engineRef.current?.visitOgreVillage();
-                    setShowOgreModal(false);
-                  }}
-                  className="rounded-lg border border-[#f97316]/70 bg-[#431407] px-3 py-2 font-bold text-[#fed7aa] hover:bg-[#7c2d12]"
-                >
-                  Kunjungi Desa
-                </button>
-                {!hud.ogreCoalition && !hud.isOgreKing && (
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.joinOgreCoalition()}
-                    className="rounded-lg border border-[#4ade80]/70 bg-[#14532d] px-3 py-2 font-bold text-[#dcfce7] hover:bg-[#166534]"
-                  >
-                    Koalisi (150g)
-                  </button>
-                )}
-                {hud.ogreVillageState.kingAlive && !hud.isOgreKing && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      engineRef.current?.attackOgreKing();
-                      setShowOgreModal(false);
-                    }}
-                    className="col-span-2 rounded-lg border border-[#ef4444]/80 bg-[#7f1d1d] px-3 py-2 font-bold text-[#fee2e2] hover:bg-[#991b1b]"
-                  >
-                    Tantang Raja Ogre Grog
-                  </button>
-                )}
-                {!hud.ogreVillageState.kingAlive && !hud.isOgreKing && (
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.claimOgreThrone()}
-                    className="col-span-2 rounded-lg border border-[#facc15] bg-[#854d0e] px-3 py-2 font-bold text-[#fef9c3] hover:bg-[#a16207]"
-                  >
-                    👑 Klaim Takhta Raja Ogre
-                  </button>
-                )}
-              </div>
-
-              <div className="rounded-lg border border-[#7c2d12]/60 bg-black/35 p-2.5">
-                <div className="mb-1.5 text-[11px] font-bold text-[#fdba74]">Pasar & Barter Desa Ogre</div>
-                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.sellHumanFlesh()}
-                    className="rounded border border-[#dc2626]/70 bg-[#450a0a] px-2 py-1.5 font-bold text-[#fecaca] hover:bg-[#7f1d1d]"
-                  >
-                    Jual Daging (+85g)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.buyOgreItem('human_flesh', 95)}
-                    className="rounded border border-[#991b1b] bg-[#2a0a0a] px-2 py-1.5 font-bold text-[#fee2e2] hover:bg-[#450a0a]"
-                  >
-                    Daging Manusia (95g)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.buyOgreItem('ogre_warhorn', 520)}
-                    className="rounded border border-[#d97706] bg-[#3b1c0a] px-2 py-1.5 font-bold text-[#fde68a] hover:bg-[#5c2b0e]"
-                  >
-                    Terompet Ogre (520g)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.buyOgreItem('abyssal_elixir', 420)}
-                    className="rounded border border-[#9333ea] bg-[#2e1065] px-2 py-1.5 font-bold text-[#e9d5ff] hover:bg-[#4c1d95]"
-                  >
-                    Eliksir Jurang (420g)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.buyOgreItem('blood_totem', 640)}
-                    className="col-span-2 rounded border border-[#dc2626] bg-[#450a0a] px-2 py-1.5 font-bold text-[#fecaca] hover:bg-[#7f1d1d]"
-                  >
-                    Totem Darah (640g)
-                  </button>
-                </div>
-              </div>
-
-              {hud.isOgreKing && (
-                <div className="rounded-lg border border-[#facc15]/60 bg-black/40 p-2.5">
-                  <div className="mb-1.5 text-[11px] font-bold text-[#fde047]">Perang Wilayah Kekuasaan Ogre</div>
-                  {hud.ogreVillageState.warActive && (
-                    <div className="mb-2 text-[10px] text-[#fed7aa]">
-                      Menyerbu <strong>{hud.ogreVillageState.warTarget}</strong> ({Math.round(hud.ogreVillageState.warProgress)}%)
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 gap-1.5 text-[10px]">
-                    {(['Kekaisaran Pusat', 'Desa Utara', 'Benteng Barat'] as const).map((t) => {
-                      const done = (hud.conqueredTerritories ?? []).includes(t);
-                      return (
-                        <button
-                          key={t}
-                          type="button"
-                          disabled={done || hud.ogreVillageState?.warActive}
-                          onClick={() => engineRef.current?.launchOgreWar(t)}
-                          className={`rounded px-2.5 py-1.5 font-bold ${
-                            done
-                              ? 'border border-[#4ade80]/50 bg-[#14532d]/50 text-[#86efac]'
-                              : 'border border-[#f97316] bg-[#7c2d12] text-[#fff7ed] hover:bg-[#9a3412] disabled:opacity-50'
-                          }`}
-                        >
-                          {done ? `✓ Dikuasai: ${t}` : `Serbu ${t}`}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Unlocked Free Teleportation (Kakek Penjaga Gerbang Iblis) */}
       {hud.mountainTeleportUnlocked && hud.mode === 'PLAYING' && (
         <button
@@ -2514,6 +2442,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Livestock Barn Interior Management Modal */}
+      {barnModalOpen && hud.activeBarn && (
+        <LivestockBarnModal
+          barn={hud.activeBarn}
+          hud={hud}
+          engine={engineRef.current}
+          onClose={() => setShowBarnModal(false)}
+        />
       )}
 
       {/* World Civilization NPC Trade / Social / Quest Modal */}

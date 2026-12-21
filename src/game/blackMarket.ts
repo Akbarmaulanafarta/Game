@@ -74,6 +74,8 @@ export const ILLEGAL_GOODS_CATALOG: {
   { itemId: 'abyssal_elixir', category: 'rare_potion', basePrice: 420, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
   { itemId: 'blood_totem', category: 'forbidden_artifact', basePrice: 640, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
   { itemId: 'human_flesh', category: 'smuggled_goods', basePrice: 95, minQty: 1, maxQty: 3, isIllegal: true, isStolen: false },
+  { itemId: 'inferno_flask', category: 'forbidden_artifact', basePrice: 980, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
+  { itemId: 'sulfur_tar', category: 'rare_material', basePrice: 120, minQty: 1, maxQty: 3, isIllegal: false, isStolen: false },
 ];
 
 export const ILLEGAL_ITEM_SET = new Set<ItemId>(

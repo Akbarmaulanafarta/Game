@@ -18,6 +18,8 @@ import {
 } from './types';
 import { drawChildSprite, drawPlayerSprite } from './sprites';
 import { drawSingleNameLabel } from './npcIdentity';
+import { drawLivestockBarnInteriorExtras } from './livestockBarn';
+import type { BarnAnimal } from './types';
 
 let cachedFireplaceGlow: HTMLCanvasElement | null = null;
 function getFireplaceGlowCanvas(): HTMLCanvasElement {
@@ -250,6 +252,16 @@ const CULTURE_PALETTES: Record<
     winDay: '#9ed2f0',
     winNight: '#192647',
   },
+  abandoned: {
+    floor: '#574e42',
+    wall: '#3b372e',
+    rugA: '#3d4732',
+    rugB: '#4f5e41',
+    trim: '#7d8a6d',
+    lampGlow: '#a9cf80',
+    winDay: '#6d7a64',
+    winNight: '#121a16',
+  },
 };
 
 export function createCulturalInterior(opts: {
@@ -381,6 +393,82 @@ export function createPlayerHouseInterior(
   };
 }
 
+export function createAbandonedHouseInterior(
+  id: string,
+  outdoorTx: number,
+  outdoorTy: number
+): HouseInterior {
+  const roomW = 11;
+  const roomH = 8;
+  const chestId = `abchest_${outdoorTx}_${outdoorTy}`;
+  const furniture: InteriorFurniture[] = [
+    { id: `${id}_rug`, kind: 'rug', tx: 5, ty: 4, ownedByVillage: true },
+    { id: `${id}_bed`, kind: 'bed_simple', tx: 2, ty: 2, ownedByVillage: true },
+    { id: `${id}_chest_locked`, kind: 'chest', tx: roomW - 2, ty: 2, ownedByVillage: true, chestId, locked: true },
+    { id: `${id}_tbl`, kind: 'table', tx: 5, ty: 4, ownedByVillage: true },
+    { id: `${id}_ch1`, kind: 'chair', tx: 4, ty: 4, ownedByVillage: true },
+    { id: `${id}_bs`, kind: 'bookshelf', tx: 1, ty: 1, ownedByVillage: true },
+    { id: `${id}_fp`, kind: 'fireplace', tx: 5, ty: 1, ownedByVillage: true, lit: false },
+    { id: `${id}_lamp`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: false },
+    { id: `${id}_dec`, kind: 'decoration', tx: roomW - 3, ty: 5, ownedByVillage: true },
+  ];
+
+  return {
+    id,
+    name: 'Rumah Terbengkalai',
+    ownerType: 'npc',
+    ownerId: null,
+    houseType: 'abandoned_house',
+    outdoorTx,
+    outdoorTy,
+    roomW,
+    roomH,
+    level: 1,
+    furniture,
+    floorTint: '#574e42',
+    wallTint: '#3b372e',
+    culture: 'abandoned',
+    socialTier: 'common',
+    lampLit: false,
+    isTrespassRestricted: false,
+    isAbandoned: true,
+  };
+}
+
+export function createLivestockBarnInterior(
+  id: string,
+  outdoorTx: number,
+  outdoorTy: number
+): HouseInterior {
+  const roomW = 12;
+  const roomH = 9;
+  const furniture: InteriorFurniture[] = [
+    { id: `${id}_lamp_l`, kind: 'lamp', tx: 1, ty: 1, ownedByVillage: true, lit: true },
+    { id: `${id}_lamp_r`, kind: 'lamp', tx: roomW - 2, ty: 1, ownedByVillage: true, lit: true },
+  ];
+
+  return {
+    id,
+    name: 'Bangunan Ternak',
+    ownerType: 'player',
+    ownerId: 'player',
+    houseType: 'livestock_barn',
+    outdoorTx,
+    outdoorTy,
+    roomW,
+    roomH,
+    level: 1,
+    furniture,
+    floorTint: '#7a5a3a',
+    wallTint: '#6e231c',
+    culture: 'villager',
+    socialTier: 'common',
+    lampLit: true,
+    isTrespassRestricted: false,
+    isLivestockBarn: true,
+  };
+}
+
 export function expandPlayerInterior(interior: HouseInterior): boolean {
   if (interior.ownerType !== 'player' || interior.level >= 3) return false;
   interior.level += 1;
@@ -490,9 +578,19 @@ function drawFurniturePiece(
       ctx.fillRect(x + 4, y + 10, 24, 16);
       ctx.fillStyle = f.ownedByVillage ? '#916044' : '#a8703b';
       ctx.fillRect(x + 5, y + 11, 22, 6);
-      ctx.fillStyle = f.ownedByVillage ? '#d9a441' : '#e0b34c';
-      ctx.fillRect(x + 4, y + 16, 24, 2);
-      ctx.fillRect(x + 14, y + 15, 4, 5);
+      if (f.locked) {
+        // Heavy iron padlock indicator for locked abandoned-house chests
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x + 4, y + 16, 24, 2);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x + 12, y + 13, 8, 8);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(x + 15, y + 16, 2, 3);
+      } else {
+        ctx.fillStyle = f.ownedByVillage ? '#d9a441' : '#e0b34c';
+        ctx.fillRect(x + 4, y + 16, 24, 2);
+        ctx.fillRect(x + 14, y + 15, 4, 5);
+      }
       break;
     }
     case 'bookshelf': {
@@ -619,7 +717,8 @@ export function renderHouseInterior(
   playerRenderX?: number,
   playerRenderY?: number,
   dpr = 1,
-  ownerNpc?: SettlementNpcEntity | null
+  ownerNpc?: SettlementNpcEntity | null,
+  barnAnimals?: BarnAnimal[]
 ): void {
   // Deep cozy outer backdrop
   ctx.fillStyle = '#181312';
@@ -819,6 +918,10 @@ export function renderHouseInterior(
         false
       ),
   });
+
+  if (interior.isLivestockBarn) {
+    drawLivestockBarnInteriorExtras(ctx, interior.roomW, interior.roomH, barnAnimals ?? [], animTime);
+  }
 
   drawables.sort((a, b) => a.y - b.y);
   for (const d of drawables) d.draw();

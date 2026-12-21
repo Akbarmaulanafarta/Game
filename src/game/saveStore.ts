@@ -334,6 +334,37 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
       : [],
     ogreVillageState: normalizeOgreVillageState(obj.ogreVillageState, 160, 160),
     elderDead: Boolean(obj.elderDead),
+    buildingDamages: Array.isArray(obj.buildingDamages)
+      ? obj.buildingDamages
+          .filter(
+            (b): b is { tx: number; ty: number; hp: number; maxHp: number; burningTimer?: number } =>
+              Boolean(b) &&
+              typeof b === 'object' &&
+              typeof b.tx === 'number' &&
+              Number.isFinite(b.tx) &&
+              typeof b.ty === 'number' &&
+              Number.isFinite(b.ty) &&
+              typeof b.hp === 'number' &&
+              Number.isFinite(b.hp) &&
+              typeof b.maxHp === 'number' &&
+              Number.isFinite(b.maxHp)
+          )
+          .slice(0, 500)
+          .map((b) => ({
+            tx: Math.floor(b.tx),
+            ty: Math.floor(b.ty),
+            hp: Math.max(1, Math.round(b.hp)),
+            maxHp: Math.max(1, Math.round(b.maxHp)),
+            ...(typeof b.burningTimer === 'number' && Number.isFinite(b.burningTimer) && b.burningTimer > 0
+              ? { burningTimer: b.burningTimer }
+              : {}),
+          }))
+      : undefined,
+    unlockedInteriorChests: Array.isArray(obj.unlockedInteriorChests)
+      ? obj.unlockedInteriorChests.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 200)
+      : undefined,
+    ranch: obj.ranch && typeof obj.ranch === 'object' ? obj.ranch : undefined,
+    livestockBarns: obj.livestockBarns && typeof obj.livestockBarns === 'object' ? obj.livestockBarns : undefined,
   };
 }
 
