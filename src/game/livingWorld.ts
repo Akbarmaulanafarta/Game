@@ -32,10 +32,55 @@ export function statusFromRelation(rel: number): UnifiedFactionState['status'] {
   return 'musuh';
 }
 
-export function labelFromMoral(score: number): MoralLabel {
+export function labelFromMoral(score: number, goodDeeds = 0, evilDeeds = 0): MoralLabel {
+  // Anti-Hero: player has notable deeds on BOTH the heroic and dark sides!
+  if (goodDeeds >= 2 && evilDeeds >= 2) return 'anti_hero';
   if (score >= 20) return 'baik';
   if (score <= -20) return 'jahat';
   return 'netral';
+}
+
+export function getAntiHeroIdentityLabel(
+  lw: LivingWorldState | undefined,
+  imperialRecognized = false
+): string {
+  if (!lw) return imperialRecognized ? 'Pahlawan Kekaisaran' : 'Pengembara Netral';
+  const m = lw.moralAlignment;
+  const good = m.goodRep ?? m.goodDeeds * 8;
+  const evil = m.evilRep ?? m.evilDeeds * 8;
+  if (imperialRecognized && evil >= 16) return 'Anti-Hero Kekaisaran';
+  if (good >= 16 && evil >= 16) return 'Anti-Hero (Cahaya & Bayangan)';
+  if (imperialRecognized) return 'Pahlawan Kekaisaran';
+  if (evil >= 28 && good < 16) return 'Penjahat Terkenal';
+  if (good >= 28 && evil < 16) return 'Pelindung Elaria';
+  if (m.label === 'anti_hero') return 'Anti-Hero';
+  if (m.label === 'baik') return 'Berhati Baik';
+  if (m.label === 'jahat') return 'Berhaluan Gelap';
+  return 'Netral';
+}
+
+export function getAntiHeroReactionLine(
+  lw: LivingWorldState | undefined,
+  wantedLevel: number,
+  imperialRecognized: boolean,
+  villagerName: string
+): string | null {
+  if (wantedLevel >= 3) {
+    return `${villagerName} menatapmu dengan waspada dan ketakutan... "Penjaga sedang mencarimu!"`;
+  }
+  const idLabel = getAntiHeroIdentityLabel(lw, imperialRecognized);
+  if (idLabel.includes('Anti-Hero')) {
+    return imperialRecognized
+      ? `${villagerName} membungkuk ragu: "Kau diakui Kekaisaran, tapi rumor bayanganmu juga terdengar..."`
+      : `${villagerName} berbisik: "Kau pernah menolong kami, namun tanganmu juga tak ragu menempuh cara gelap."`;
+  }
+  if (imperialRecognized) {
+    return `${villagerName} memberi hormat penuh kagum pada sang Pahlawan Kekaisaran!`;
+  }
+  if (lw?.moralAlignment.label === 'jahat') {
+    return `${villagerName} tampak tegang dan menjaga jarak darimu.`;
+  }
+  return null;
 }
 
 export const SECRET_DOCUMENTS: Record<
@@ -770,6 +815,10 @@ export function createInitialLivingWorldState(
       label: 'netral',
       goodDeeds: 1,
       evilDeeds: 0,
+      goodRep: 8,
+      evilRep: 0,
+      isAntiHero: false,
+      identityLabel: 'Netral',
     },
     honors: {
       medals: [],
@@ -802,14 +851,19 @@ export function normalizeLivingWorldState(
   if (!raw || !Array.isArray(raw.npcs) || !Array.isArray(raw.factions) || !raw.moralAlignment) {
     return fb;
   }
-  return {
+  const mergedMoral = { ...fb.moralAlignment, ...raw.moralAlignment };
+  if (typeof mergedMoral.goodRep !== 'number') mergedMoral.goodRep = mergedMoral.goodDeeds * 8;
+  if (typeof mergedMoral.evilRep !== 'number') mergedMoral.evilRep = mergedMoral.evilDeeds * 8;
+  mergedMoral.isAntiHero = mergedMoral.goodDeeds >= 2 && mergedMoral.evilDeeds >= 2;
+  mergedMoral.label = labelFromMoral(mergedMoral.score, mergedMoral.goodDeeds, mergedMoral.evilDeeds);
+  const out: LivingWorldState = {
     ...fb,
     ...raw,
     npcs: raw.npcs.length ? raw.npcs.map((n) => ({ ...n })) : fb.npcs,
     kingdoms: Array.isArray(raw.kingdoms) && raw.kingdoms.length ? raw.kingdoms.map((k) => ({ ...k })) : fb.kingdoms,
     factions: raw.factions.length ? raw.factions.map((f) => ({ ...f })) : fb.factions,
     diplomacyMatrix: raw.diplomacyMatrix ?? fb.diplomacyMatrix,
-    moralAlignment: { ...fb.moralAlignment, ...raw.moralAlignment },
+    moralAlignment: mergedMoral,
     honors: { ...fb.honors, ...(raw.honors ?? {}) },
     readDocuments: Array.isArray(raw.readDocuments) ? [...raw.readDocuments] : [],
     discoveredIntel: Array.isArray(raw.discoveredIntel) ? [...raw.discoveredIntel] : [],
@@ -817,6 +871,8 @@ export function normalizeLivingWorldState(
     defenses: Array.isArray(raw.defenses) && raw.defenses.length ? raw.defenses.map((d) => ({ ...d })) : fb.defenses,
     supernatural: Array.isArray(raw.supernatural) && raw.supernatural.length ? raw.supernatural.map((s) => ({ ...s })) : fb.supernatural,
   };
+  out.moralAlignment.identityLabel = getAntiHeroIdentityLabel(out, false);
+  return out;
 }
 
 export function isHeroAuraActive(lw: LivingWorldState | undefined, day: number): boolean {
@@ -825,10 +881,21 @@ export function isHeroAuraActive(lw: LivingWorldState | undefined, day: number):
 }
 
 export function adjustMoralAlignment(lw: LivingWorldState, delta: number, _reason?: string): void {
-  lw.moralAlignment.score = clamp(lw.moralAlignment.score + delta, -100, 100);
-  lw.moralAlignment.label = labelFromMoral(lw.moralAlignment.score);
-  if (delta > 0) lw.moralAlignment.goodDeeds += 1;
-  if (delta < 0) lw.moralAlignment.evilDeeds += 1;
+  const m = lw.moralAlignment;
+  m.score = clamp(m.score + delta, -100, 100);
+  if (typeof m.goodRep !== 'number') m.goodRep = m.goodDeeds * 8;
+  if (typeof m.evilRep !== 'number') m.evilRep = m.evilDeeds * 8;
+  if (delta > 0) {
+    m.goodDeeds += 1;
+    m.goodRep = Math.min(200, m.goodRep + delta);
+  }
+  if (delta < 0) {
+    m.evilDeeds += 1;
+    m.evilRep = Math.min(200, m.evilRep + Math.abs(delta));
+  }
+  m.label = labelFromMoral(m.score, m.goodDeeds, m.evilDeeds);
+  m.isAntiHero = m.goodDeeds >= 2 && m.evilDeeds >= 2;
+  m.identityLabel = getAntiHeroIdentityLabel(lw, false);
 }
 
 export function adjustFactionRelation(lw: LivingWorldState, factionId: FactionId, delta: number): void {

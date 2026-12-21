@@ -82,6 +82,22 @@ export function BlackMarketPanel({ hud, engine }: { hud: HudSnapshot; engine: El
         </div>
       </div>
 
+      {/* Criminal Record Summary (Abductions, Slavery, Murders, Assaults) */}
+      {hud.villageSummary.criminalRecord &&
+        (hud.villageSummary.criminalRecord.murders > 0 ||
+          hud.villageSummary.criminalRecord.abductions > 0 ||
+          hud.villageSummary.criminalRecord.enslavements > 0 ||
+          hud.villageSummary.criminalRecord.assaults > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#9e1c20]/40 bg-[#fde8e6] px-2.5 py-1.5 text-[10px] text-[#6b1412]">
+            <span className="font-bold">
+              Catatan Kriminal Desa (Buronan Lv.{hud.villageSummary.criminalRecord.wantedLevel}/5)
+            </span>
+            <span className="tabular-nums">
+              Serang: <b>{hud.villageSummary.criminalRecord.assaults}</b> · Culik: <b>{hud.villageSummary.criminalRecord.abductions}</b> · Budak: <b>{hud.villageSummary.criminalRecord.enslavements}</b> · Bunuh: <b>{hud.villageSummary.criminalRecord.murders}</b>
+            </span>
+          </div>
+        )}
+
       {/* Sub-tabs */}
       <div className="flex flex-wrap gap-1">
         {(

@@ -63,6 +63,10 @@ export const ILLEGAL_GOODS_CATALOG: {
   { itemId: 'shadow_tonic', category: 'rare_potion', basePrice: 175, minQty: 1, maxQty: 3, isIllegal: false, isStolen: false },
   { itemId: 'hunter_snare', category: 'smuggled_goods', basePrice: 78, minQty: 2, maxQty: 4, isIllegal: false, isStolen: false },
   { itemId: 'mystery_curio', category: 'forbidden_artifact', basePrice: 135, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
+  // Dark Illegal Tools: Abduction, Slavery, Assassination
+  { itemId: 'abduction_contract', category: 'forbidden_artifact', basePrice: 210, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
+  { itemId: 'slavery_seal', category: 'forbidden_artifact', basePrice: 310, minQty: 1, maxQty: 1, isIllegal: true, isStolen: false },
+  { itemId: 'nightshade_poison', category: 'rare_potion', basePrice: 240, minQty: 1, maxQty: 2, isIllegal: true, isStolen: false },
 ];
 
 export const ILLEGAL_ITEM_SET = new Set<ItemId>(
@@ -123,6 +127,13 @@ export function generateRotatingStock(
   if (!picked.some((p) => p.itemId === 'secret_intel_scroll')) {
     const intelDef = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === 'secret_intel_scroll');
     if (intelDef) picked[picked.length - 1] = intelDef;
+  }
+  // Ensure Black Market always stocks at least one dark illegal tool for crime/Anti-Hero play
+  const darkIds: ItemId[] = ['abduction_contract', 'slavery_seal', 'nightshade_poison'];
+  if (!picked.some((p) => darkIds.includes(p.itemId))) {
+    const darkPickId = darkIds[(day + siteId.length) % darkIds.length];
+    const darkDef = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === darkPickId);
+    if (darkDef && picked.length > 1) picked[picked.length - 2] = darkDef;
   }
   return picked.map((g, idx) => {
     const qty = g.minQty + Math.floor(rng() * (g.maxQty - g.minQty + 1));

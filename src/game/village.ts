@@ -1,5 +1,10 @@
 import { ITEMS, PROFESSION_SHOP_POOLS, TILE_SIZE, VILLAGE_BUILDING_DEFS } from './constants';
 import {
+  TileType,
+  type CriminalRecord,
+  type CropId,
+  type FarmerGardenCell,
+  type FarmerGardenPlot,
   type ItemId,
   type Monster,
   type PanicPhase,
@@ -16,6 +21,211 @@ import {
   type WorldData,
 } from './types';
 import { isWaterTile } from './worldGen';
+
+export const MAX_VILLAGE_POPULATION = 22;
+const FARMER_GARDEN_CROPS: CropId[] = ['carrot', 'wheat', 'potato', 'tomato', 'strawberry', 'corn'];
+
+export function createInitialCriminalRecord(): CriminalRecord {
+  return {
+    murders: 0,
+    abductions: 0,
+    enslavements: 0,
+    assaults: 0,
+    bounties: 0,
+    wantedLevel: 0,
+    lastCrimeDay: -1,
+    history: [],
+  };
+}
+
+export function addToSlaveStash(v: Villager, itemId: ItemId, count: number): void {
+  if (!Array.isArray(v.slaveStash)) v.slaveStash = [];
+  const existing = v.slaveStash.find((s) => s.itemId === itemId);
+  if (existing) {
+    existing.count = Math.min(99, existing.count + count);
+  } else {
+    v.slaveStash.push({ itemId, count: Math.min(99, count) });
+  }
+}
+
+function isTileValidForGarden(world: WorldData, village: VillageState, tx: number, ty: number): boolean {
+  if (tx < 3 || ty < 3 || tx >= world.width - 3 || ty >= world.height - 3) return false;
+  const tile = world.tiles[ty * world.width + tx];
+  if (
+    tile === TileType.WATER ||
+    tile === TileType.DEEP_WATER ||
+    tile === TileType.LAVA ||
+    tile === TileType.MOUNTAIN ||
+    tile === TileType.BRIDGE ||
+    tile === TileType.STONE_FLOOR ||
+    tile === TileType.DIRT
+  ) {
+    return false;
+  }
+  // Never overwrite any village building footprint (or its doorway pad)
+  for (let i = 0; i < village.buildings.length; i++) {
+    const b = village.buildings[i];
+    if (Math.abs(tx - b.tx) <= 1 && Math.abs(ty - b.ty) <= 1) return false;
+  }
+  const objId = world.objectGrid[ty * world.width + tx];
+  if (objId !== -1) {
+    const obj = world.objects.find((o) => o.id === objId);
+    if (
+      obj &&
+      obj.type !== 'wildflower' &&
+      obj.type !== 'fiber_tuft' &&
+      obj.type !== 'mushroom'
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Ensures every Farmer House has a large rectangular garden plot anchored behind it.
+ * Validates each tile so main roads, water, house walls, and player structures are never overwritten.
+ */
+export function ensureFarmerGardens(
+  village: VillageState,
+  world: WorldData,
+  day = 1,
+  onTileDirty?: (tx: number, ty: number) => void
+): void {
+  if (!Array.isArray(village.farmerGardens)) village.farmerGardens = [];
+  const farmerHouses = village.buildings.filter((b) => b.type === 'farmer_house');
+  const defaultFarmer = village.villagers.find((v) => v.profession === 'farmer');
+
+  for (const house of farmerHouses) {
+    let plot = village.farmerGardens.find((g) => g.houseBuildingId === house.id);
+    const assignedFarmer =
+      village.villagers.find((v) => v.profession === 'farmer' && (v.homeBuildingId === house.id || v.id === house.ownerId)) ??
+      defaultFarmer;
+
+    if (!plot) {
+      const width = 6;
+      const height = 5;
+      // Candidate anchors: behind house (south), north, east, west
+      const candidates = [
+        { tx: house.tx - 2, ty: house.ty + 2 },
+        { tx: house.tx - 2, ty: house.ty - 6 },
+        { tx: house.tx + 2, ty: house.ty - 2 },
+        { tx: house.tx - 7, ty: house.ty - 2 },
+      ];
+      let best = candidates[0];
+      let bestValid: { dx: number; dy: number }[] = [];
+      for (const c of candidates) {
+        const valid: { dx: number; dy: number }[] = [];
+        for (let dy = 0; dy < height; dy++) {
+          for (let dx = 0; dx < width; dx++) {
+            if (isTileValidForGarden(world, village, c.tx + dx, c.ty + dy)) {
+              valid.push({ dx, dy });
+            }
+          }
+        }
+        if (valid.length > bestValid.length) {
+          bestValid = valid;
+          best = c;
+        }
+        if (valid.length >= width * height - 4) break;
+      }
+
+      if (bestValid.length === 0) continue;
+
+      const cells: FarmerGardenCell[] = bestValid.map((pos, idx) => {
+        const cropId = FARMER_GARDEN_CROPS[Math.floor(pos.dy) % FARMER_GARDEN_CROPS.length];
+        return {
+          dx: pos.dx,
+          dy: pos.dy,
+          cropId,
+          stage: idx % 3 === 0 ? 2 : idx % 2 === 0 ? 1 : 0,
+          watered: idx % 2 === 0,
+          dayPlanted: day,
+        };
+      });
+
+      plot = {
+        id: `fgarden_${house.id}`,
+        farmerId: assignedFarmer?.id ?? house.ownerId ?? 'v_2',
+        houseBuildingId: house.id,
+        tx: best.tx,
+        ty: best.ty,
+        width,
+        height,
+        cells,
+      };
+      village.farmerGardens.push(plot);
+    } else if (assignedFarmer) {
+      plot.farmerId = assignedFarmer.id;
+    }
+
+    // Re-sync soil tiles cleanly (safe on chunk reload & save load)
+    syncFarmerGardenToWorld(plot, village, world, onTileDirty);
+
+    // Point assigned farmer's work anchor to the center of their rectangular garden plot
+    if (assignedFarmer && !assignedFarmer.marriedToPlayer && !assignedFarmer.enslavedByPlayer) {
+      assignedFarmer.workX = (plot.tx + plot.width * 0.5) * TILE_SIZE;
+      assignedFarmer.workY = (plot.ty + plot.height * 0.5) * TILE_SIZE;
+    }
+  }
+}
+
+export function syncFarmerGardenToWorld(
+  plot: FarmerGardenPlot,
+  village: VillageState,
+  world: WorldData,
+  onTileDirty?: (tx: number, ty: number) => void
+): void {
+  for (let i = 0; i < plot.cells.length; i++) {
+    const c = plot.cells[i];
+    const tx = plot.tx + c.dx;
+    const ty = plot.ty + c.dy;
+    if (tx < 2 || ty < 2 || tx >= world.width - 2 || ty >= world.height - 2) continue;
+    const idx = ty * world.width + tx;
+    const cur = world.tiles[idx];
+    // Never overwrite roads, bridges, stone floors, water, mountains, or buildings
+    if (
+      cur === TileType.WATER ||
+      cur === TileType.DEEP_WATER ||
+      cur === TileType.LAVA ||
+      cur === TileType.MOUNTAIN ||
+      cur === TileType.BRIDGE ||
+      cur === TileType.STONE_FLOOR ||
+      cur === TileType.DIRT
+    ) {
+      continue;
+    }
+    let blockedByBuilding = false;
+    for (let bi = 0; bi < village.buildings.length; bi++) {
+      const b = village.buildings[bi];
+      if (Math.abs(tx - b.tx) <= 1 && Math.abs(ty - b.ty) <= 1) {
+        blockedByBuilding = true;
+        break;
+      }
+    }
+    if (blockedByBuilding) continue;
+
+    // Clear soft ground clutter only (flowers, fiber tufts, mushrooms)
+    const objId = world.objectGrid[idx];
+    if (objId !== -1) {
+      const oi = world.objects.findIndex((o) => o.id === objId);
+      if (oi !== -1) {
+        const ot = world.objects[oi].type;
+        if (ot === 'wildflower' || ot === 'fiber_tuft' || ot === 'mushroom') {
+          world.objectGrid[idx] = -1;
+          world.objects.splice(oi, 1);
+        } else {
+          continue;
+        }
+      }
+    }
+    const desired = c.watered ? TileType.WATERED_SOIL : TileType.TILLED_SOIL;
+    if (world.tiles[idx] !== desired) {
+      world.tiles[idx] = desired;
+      onTileDirty?.(tx, ty);
+    }
+  }
+}
 
 const VILLAGER_NAMES: Record<VillagerProfession, string[]> = {
   farmer: ['Mira', 'Toma', 'Lina'],
@@ -370,7 +580,7 @@ export function createInitialVillage(world: WorldData): VillageState {
     color: '#ffe899',
   });
 
-  return {
+  const villageState: VillageState = {
     centerTx: cx,
     centerTy: cy,
     wood: 18,
@@ -392,7 +602,11 @@ export function createInitialVillage(world: WorldData): VillageState {
     nextBuildingId: 5,
     nextVillagerId: villagers.length + 1,
     nextGuardianId: 1,
+    farmerGardens: [],
+    criminalRecord: createInitialCriminalRecord(),
   };
+  ensureFarmerGardens(villageState, world, 1);
+  return villageState;
 }
 
 /** Upgrades older V4 saves cleanly so no field is ever undefined. */
@@ -403,6 +617,20 @@ export function normalizeVillageState(village: VillageState): void {
   if (!Array.isArray(village.guardians)) village.guardians = [];
   if (!village.guardianProject) village.guardianProject = createInitialGuardianProject();
   if (typeof village.nextGuardianId !== 'number') village.nextGuardianId = village.guardians.length + 1;
+  if (!Array.isArray(village.farmerGardens)) village.farmerGardens = [];
+  if (!village.criminalRecord) {
+    village.criminalRecord = createInitialCriminalRecord();
+  } else {
+    const cr = village.criminalRecord;
+    if (typeof cr.murders !== 'number') cr.murders = 0;
+    if (typeof cr.abductions !== 'number') cr.abductions = 0;
+    if (typeof cr.enslavements !== 'number') cr.enslavements = 0;
+    if (typeof cr.assaults !== 'number') cr.assaults = 0;
+    if (typeof cr.bounties !== 'number') cr.bounties = 0;
+    if (typeof cr.wantedLevel !== 'number') cr.wantedLevel = 0;
+    if (typeof cr.lastCrimeDay !== 'number') cr.lastCrimeDay = -1;
+    if (!Array.isArray(cr.history)) cr.history = [];
+  }
 
   for (const b of village.buildings) {
     const def = VILLAGE_BUILDING_DEFS[b.type] ?? VILLAGE_BUILDING_DEFS.small_house;
@@ -427,13 +655,16 @@ export function normalizeVillageState(village: VillageState): void {
     if (!v.personalQuestItem) v.personalQuestItem = profile.questItem;
     if (typeof v.personalQuestCount !== 'number') v.personalQuestCount = profile.questCount;
     if (typeof v.angryTimer !== 'number') v.angryTimer = 0;
-    if (typeof v.ageDays !== 'number') v.ageDays = 18 + (i * 5) % 24;
+    if (typeof v.ageDays !== 'number') v.ageDays = 2 + (i * 2) % 6;
     if (!v.lifeStage) v.lifeStage = ageToLifeStage(v.ageDays);
     if (typeof v.retired !== 'boolean') v.retired = v.lifeStage === 'elder';
     if (typeof v.generation !== 'number') v.generation = 1;
     if (!Array.isArray(v.parentIds)) v.parentIds = [];
     if (!Array.isArray(v.childrenIds)) v.childrenIds = [];
     if (!v.villageId) v.villageId = 'elaria';
+    if (v.enslavedByPlayer && !Array.isArray(v.slaveStash)) v.slaveStash = [];
+    if (typeof v.surrendered !== 'boolean') v.surrendered = false;
+    if (typeof v.surrenderTimer !== 'number') v.surrenderTimer = 0;
   }
 
   // Ensure village has at least one builder if loaded from an older save
@@ -484,38 +715,67 @@ export function normalizeVillageState(village: VillageState): void {
 }
 
 export function ageToLifeStage(ageDays: number): VillagerLifeStage {
-  if (ageDays < 4) return 'infant';
-  if (ageDays < 9) return 'child';
-  if (ageDays < 15) return 'teen';
-  if (ageDays < 45) return 'adult';
+  if (ageDays < 2) return 'infant';
+  if (ageDays < 4) return 'child';
+  if (ageDays < 5) return 'teen';
+  if (ageDays < 10) return 'adult';
   return 'elder';
 }
 
 export function advanceVillageDay(
   village: VillageState,
-  onNews?: (title: string, detail: string) => void
+  onNews?: (title: string, detail: string) => void,
+  onDeath?: (villager: Villager, cause: string) => void
 ): void {
   const newHeirs: Villager[] = [];
   for (let i = village.villagers.length - 1; i >= 0; i--) {
     const v = village.villagers[i];
+    if (v.deathRecorded) continue;
     if (v.marriedToPlayer && v.jealousy && v.jealousy > 0) {
       v.jealousy = Math.max(0, v.jealousy - 6);
     }
     const prevStage = v.lifeStage ?? 'adult';
-    const nextAge = (v.ageDays ?? 20) + 1;
+    const nextAge = (v.ageDays ?? 4) + 1;
     v.ageDays = nextAge;
-    const nextStage = ageToLifeStage(nextAge);
+    const isLongLived = Boolean(v.marriedToPlayer || v.enslavedByPlayer);
+    const nextStage: VillagerLifeStage = isLongLived
+      ? nextAge >= 18
+        ? 'elder'
+        : ageToLifeStage(Math.min(nextAge, 9))
+      : ageToLifeStage(nextAge);
     v.lifeStage = nextStage;
     if (nextStage === 'elder' && prevStage !== 'elder') {
-      v.retired = true;
+      v.retired = !isLongLived;
       v.appearance = { ...v.appearance, hairColor: '#cfd6db' };
-      onNews?.(`${v.name} Became an Elder`, `${v.name} retired from heavy labor and shares wisdom with the village.`);
+      onNews?.(`${v.name} Mulai Menua`, `${v.name} telah memasuki masa tua (${nextAge} hari).`);
     } else if (nextStage !== prevStage && (nextStage === 'teen' || nextStage === 'adult')) {
-      onNews?.(`${v.name} Grew Up`, `${v.name} entered the ${nextStage} stage of life.`);
+      onNews?.(`${v.name} Tumbuh`, `${v.name} memasuki fase ${nextStage}.`);
     }
 
-    // Peaceful old-age passing for non-spouse elders, leaving a next-generation heir
-    if (!v.marriedToPlayer && nextAge >= 62 && Math.random() < 0.25) {
+    // Exact lifespan rules:
+    // - Player spouse & player slave: pass away at ageDays >= 20
+    // - Ordinary villagers: age at 10, pass away at ageDays >= 11 and spawn next-gen heir
+    const isSpouseOrSlavePass = isLongLived && nextAge >= 20;
+    const isVillagerPass = !isLongLived && nextAge >= 11;
+    if (isSpouseOrSlavePass) {
+      v.deathRecorded = true;
+      village.villagers.splice(i, 1);
+      onDeath?.(
+        v,
+        v.marriedToPlayer
+          ? 'Berpulang dengan damai di usia 20 hari'
+          : 'Meninggal dengan damai di usia 20 hari'
+      );
+      onNews?.(
+        v.marriedToPlayer ? `Duka Mendalam: ${v.name}` : `${v.name} Telah Tiada`,
+        v.marriedToPlayer
+          ? `Pasanganmu ${v.name} telah berpulang di usia 20 hari. Pemakaman digelar di Makam Elaria.`
+          : `Budak ${v.name} telah meninggal di usia 20 hari dan dimakamkan di Makam Elaria.`
+      );
+      continue;
+    }
+    if (isVillagerPass) {
+      v.deathRecorded = true;
       const heirIdx = village.nextVillagerId++;
       const heirNames = VILLAGER_NAMES[v.profession] ?? ['Aria', 'Toma', 'Mira'];
       const heirName = heirNames[heirIdx % heirNames.length];
@@ -549,13 +809,13 @@ export function advanceVillageDay(
         personalityTrait: traits[heirIdx % traits.length],
         likes: profile.likes,
         dislikes: profile.dislikes,
-        story: `Child of ${v.name}, carrying on the family trade as ${v.profession}.`,
+        story: `Anak dari ${v.name}, meneruskan peran ${v.profession} di Desa Elaria.`,
         romanceable: profile.romanceable,
         personalQuestDone: false,
         personalQuestItem: profile.questItem,
         personalQuestCount: profile.questCount,
-        ageDays: 16,
-        lifeStage: 'adult',
+        ageDays: 1,
+        lifeStage: 'infant',
         retired: false,
         generation: (v.generation ?? 1) + 1,
         parentIds: [v.id],
@@ -571,13 +831,159 @@ export function advanceVillageDay(
       };
       newHeirs.push(heir);
       village.villagers.splice(i, 1);
+      onDeath?.(v, 'Wafat dengan damai di usia 11 hari');
       onNews?.(
-        `New Generation: ${heirName}`,
-        `${v.name} passed peacefully of old age. Their heir ${heirName} (Gen ${heir.generation}) continues as ${v.profession}.`
+        `Generasi Baru: ${heirName}`,
+        `${v.name} berpulang di usia 11 hari. Penerusnya ${heirName} (Gen ${heir.generation}) melanjutkan peran ${v.profession}.`
       );
     }
   }
   for (const h of newHeirs) village.villagers.push(h);
+
+  // Daily Slave Utility Production (harvesting, materials, crafting delivered into saved slaveStash!)
+  for (const v of village.villagers) {
+    if (!v.enslavedByPlayer) continue;
+    if (!Array.isArray(v.slaveStash)) v.slaveStash = [];
+    const task = v.slaveTask ?? 'farm';
+    if (task === 'farm') {
+      const crop: ItemId = v.profession === 'farmer' ? 'carrot' : Math.random() < 0.5 ? 'potato' : 'wheat';
+      addToSlaveStash(v, crop, 2 + (Math.random() < 0.4 ? 1 : 0));
+      addToSlaveStash(v, 'berry', 1);
+    } else if (task === 'haul') {
+      addToSlaveStash(v, 'wood', 3);
+      addToSlaveStash(v, 'stone', 2);
+      if (v.profession === 'miner') addToSlaveStash(v, 'iron_ore', 1);
+    } else if (task === 'craft') {
+      addToSlaveStash(v, 'wood_plank', 2);
+      if (v.profession === 'blacksmith' || v.profession === 'builder') {
+        addToSlaveStash(v, 'iron_ingot', 1);
+      } else if (v.profession === 'cook') {
+        addToSlaveStash(v, 'vegetable_soup', 1);
+      } else {
+        addToSlaveStash(v, 'rope', 1);
+      }
+    } else if (task === 'guard') {
+      village.gold += 5;
+      addToSlaveStash(v, 'fiber', 2);
+    }
+    v.slaveLastWorkDay = (v.slaveLastWorkDay ?? 0) + 1;
+  }
+
+  // Advance Farmer garden crops each morning
+  if (Array.isArray(village.farmerGardens)) {
+    for (const plot of village.farmerGardens) {
+      for (const cell of plot.cells) {
+        if (cell.watered && cell.stage < 3) {
+          cell.stage = Math.min(3, cell.stage + 1);
+        }
+        cell.watered = Math.random() < 0.3;
+      }
+    }
+  }
+
+  // Bounded Villager Pairing, Marriage & Reproduction (strict cap prevents lag!)
+  const eligibleAdults = village.villagers.filter(
+    (v) =>
+      (v.lifeStage ?? 'adult') === 'adult' &&
+      !v.marriedToPlayer &&
+      !v.enslavedByPlayer &&
+      !v.abductedByPlayer &&
+      !v.spouseVillagerId &&
+      !v.retired
+  );
+  if (eligibleAdults.length >= 2 && Math.random() < 0.22) {
+    const a = eligibleAdults[0];
+    const b = eligibleAdults.find((x) => x.id !== a.id);
+    if (b) {
+      a.spouseVillagerId = b.id;
+      b.spouseVillagerId = a.id;
+      onNews?.(
+        `Pernikahan Warga: ${a.name} & ${b.name}`,
+        `${a.name} (${a.profession}) dan ${b.name} (${b.profession}) resmi menikah di Desa Elaria.`
+      );
+    }
+  }
+
+  if (village.villagers.length < MAX_VILLAGE_POPULATION) {
+    const handled = new Set<string>();
+    for (const v of village.villagers) {
+      if (village.villagers.length >= MAX_VILLAGE_POPULATION) break;
+      if (!v.spouseVillagerId || handled.has(v.id)) continue;
+      const partner = village.villagers.find((x) => x.id === v.spouseVillagerId);
+      if (!partner || partner.abductedByPlayer) continue;
+      handled.add(v.id);
+      handled.add(partner.id);
+      const lastDay = Math.max(v.lastChildDay ?? -99, partner.lastChildDay ?? -99);
+      const curDay = v.ageDays ?? 20;
+      if (curDay - lastDay >= 8 && Math.random() < 0.14) {
+        const childIdx = village.nextVillagerId++;
+        const prof = Math.random() < 0.5 ? v.profession : partner.profession;
+        const namePool = VILLAGER_NAMES[prof] ?? ['Luma', 'Mira', 'Toma'];
+        const childName = `${namePool[childIdx % namePool.length]}`;
+        const profile = VILLAGER_PROFILES[prof];
+        const traits: PersonalityTrait[] = ['accepting', 'romantic', 'traditional', 'independent'];
+        const childId = `v_${childIdx}`;
+        const child: Villager = {
+          id: childId,
+          name: childName,
+          profession: prof,
+          x: v.homeX,
+          y: v.homeY,
+          homeX: v.homeX,
+          homeY: v.homeY,
+          workX: v.workX,
+          workY: v.workY,
+          targetX: v.homeX,
+          targetY: v.homeY,
+          dir: 'down',
+          animTime: 0,
+          appearance: makeAppearance(prof, childIdx),
+          activity: 'heading_home',
+          activityTimer: 2,
+          workAccum: 0,
+          aiTimer: 1,
+          gold: 15,
+          hunger: 95,
+          trust: 25,
+          affection: 20,
+          jealousy: 0,
+          personality: profile.personality,
+          personalityTrait: traits[childIdx % traits.length],
+          likes: profile.likes,
+          dislikes: profile.dislikes,
+          story: `Anak dari ${v.name} dan ${partner.name}, lahir di Desa Elaria.`,
+          romanceable: false,
+          personalQuestDone: false,
+          personalQuestItem: profile.questItem,
+          personalQuestCount: profile.questCount,
+          ageDays: 0,
+          lifeStage: 'infant',
+          retired: false,
+          generation: Math.max(v.generation ?? 1, partner.generation ?? 1) + 1,
+          parentIds: [v.id, partner.id],
+          childrenIds: [],
+          villageId: v.villageId ?? 'elaria',
+          homeBuildingId: v.homeBuildingId,
+          shopStock: makeStock(prof),
+          hp: 65,
+          maxHp: 65,
+          attackCooldown: 0,
+          angryTimer: 0,
+          dialogue: `Halo! Aku anak dari ${v.name} dan ${partner.name}.`,
+        };
+        v.childrenIds = [...(v.childrenIds ?? []), childId];
+        partner.childrenIds = [...(partner.childrenIds ?? []), childId];
+        v.lastChildDay = curDay;
+        partner.lastChildDay = curDay;
+        village.villagers.push(child);
+        onNews?.(
+          `Kelahiran Baru: ${childName}`,
+          `${v.name} dan ${partner.name} menyambut kelahiran anak mereka (${childName}, Gen ${child.generation}).`
+        );
+        break; // At most 1 village birth per day
+      }
+    }
+  }
 }
 
 export function getDynamicPrice(
@@ -599,7 +1005,7 @@ export function getDynamicPrice(
   return { price, trend };
 }
 
-function findBuildSite(village: VillageState, world: WorldData): { tx: number; ty: number } | null {
+export function findBuildSite(village: VillageState, world: WorldData): { tx: number; ty: number } | null {
   for (let r = 4; r <= 12; r++) {
     for (let attempt = 0; attempt < 18; attempt++) {
       const ang = (attempt / 18) * Math.PI * 2 + r * 0.4;
@@ -706,7 +1112,9 @@ export function updateVillageSimulation(
   panicMode = false,
   panicPhase: PanicPhase = panicMode ? 'alert' : 'calm',
   extraGuardTarget = 0,
-  earlyEvacuation = false
+  earlyEvacuation = false,
+  isPlayerKing = false,
+  onGuardAngryKing?: (guard: Villager) => void
 ): void {
   // Plan a new building when stockpile is healthy
   const activeBuild = village.buildings.find((b) => b.stage < 4);
@@ -911,7 +1319,28 @@ export function updateVillageSimulation(
     if (v.workAccum >= 14 && !isNight) {
       v.workAccum = 0;
       if (v.profession === 'farmer') {
-        village.food += 2;
+        // Tend & harvest inside the Farmer's rectangular backyard garden plot
+        const garden = village.farmerGardens?.find((g) => g.farmerId === v.id) ?? village.farmerGardens?.[0];
+        if (garden && garden.cells.length > 0) {
+          const ready = garden.cells.find((c) => c.stage >= 3);
+          const dry = garden.cells.find((c) => !c.watered);
+          const growing = garden.cells.find((c) => c.stage < 3);
+          if (ready) {
+            ready.stage = 0;
+            ready.watered = true;
+            village.food += 3;
+            const entry = v.shopStock.find((s) => s.item === ready.cropId || s.item === 'carrot' || s.item === 'berry');
+            if (entry && entry.count < 16) entry.count += 1;
+          } else if (dry) {
+            dry.watered = true;
+            village.food += 1;
+          } else if (growing) {
+            growing.stage = Math.min(3, growing.stage + 1);
+            village.food += 1;
+          }
+        } else {
+          village.food += 2;
+        }
         const entry = v.shopStock.find((s) => s.item === 'carrot' || s.item === 'berry');
         if (entry && entry.count < 14) entry.count += 1;
       } else if (v.profession === 'carpenter') {
@@ -1012,12 +1441,38 @@ export function updateVillageSimulation(
       }
     }
 
-    const guardChasingThief =
+    // Guard surrender / cowering recovery: defeated guards NEVER die permanently!
+    if (v.surrendered || (v.surrenderTimer && v.surrenderTimer > 0)) {
+      v.surrendered = true;
+      v.surrenderTimer = Math.max(0, (v.surrenderTimer ?? 0) - dt);
+      v.emotionalState = 'afraid';
+      v.activity = v.surrenderTimer > 22 ? 'surrendering' : 'cowering';
+      // Retreat calmly away from the player toward home/hall to hide
+      const awayX = v.x - playerX;
+      const awayY = v.y - playerY;
+      const awayDist = Math.hypot(awayX, awayY);
+      if (awayDist < 190 && awayDist > 1) {
+        v.targetX = v.x + (awayX / awayDist) * 70;
+        v.targetY = v.y + (awayY / awayDist) * 70;
+      } else {
+        v.targetX = v.homeX;
+        v.targetY = v.homeY;
+      }
+      if (v.surrenderTimer <= 0) {
+        v.surrendered = false;
+        v.hp = Math.max(Math.round(v.maxHp * 0.65), v.hp);
+        v.emotionalState = 'normal';
+        v.activity = v.profession === 'guard' ? 'patrolling' : 'working';
+      }
+    } else {
+    const guardHostileToPlayer =
       v.profession === 'guard' &&
       !threat &&
-      crimeAlertTimer > 0 &&
-      village.reputation < 0 &&
-      distSqToPlayer < 290 * 290;
+      (crimeAlertTimer > 0 || (village.criminalRecord?.wantedLevel ?? 0) > 0 || (v.angryTimer ?? 0) > 0) &&
+      (village.reputation < 0 || (village.criminalRecord?.wantedLevel ?? 0) >= 2 || (v.angryTimer ?? 0) > 0) &&
+      distSqToPlayer < 310 * 310;
+    const guardChasingThief = !isPlayerKing && guardHostileToPlayer;
+    const guardScoldingKing = isPlayerKing && guardHostileToPlayer && distSqToPlayer < 160 * 160;
 
     if (v.profession === 'guard' && threat) {
       v.activity = panicMode ? 'defending' : 'patrolling';
@@ -1085,11 +1540,19 @@ export function updateVillageSimulation(
         v.targetX = sx;
         v.targetY = sy;
       }
+    } else if (guardScoldingKing) {
+      // King is immune to village Guard attacks and arrest — verbal angry reaction only!
+      v.emotionalState = 'angry';
+      v.angryTimer = Math.max(v.angryTimer ?? 0, 1.8);
+      v.activity = 'patrolling';
+      v.targetX = v.x;
+      v.targetY = v.y;
+      onGuardAngryKing?.(v);
     } else if (guardChasingThief) {
       v.activity = 'chasing_thief';
       v.targetX = playerX;
       v.targetY = playerY;
-      if (distSqToPlayer < 30 * 30 && v.attackCooldown <= 0) {
+      if (!isPlayerKing && distSqToPlayer < 30 * 30 && v.attackCooldown <= 0) {
         v.attackCooldown = 1.3;
         onGuardHitPlayer(8);
       }
@@ -1208,6 +1671,18 @@ export function updateVillageSimulation(
           v.activity = 'socializing';
           v.targetX = (village.centerTx + (Math.random() - 0.5) * 3) * TILE_SIZE;
           v.targetY = (village.centerTy + (Math.random() - 0.5) * 3) * TILE_SIZE;
+        } else if (v.profession === 'farmer') {
+          const garden = village.farmerGardens?.find((g) => g.farmerId === v.id) ?? village.farmerGardens?.[0];
+          if (garden && garden.cells.length > 0) {
+            const pick = garden.cells[Math.floor(Math.random() * garden.cells.length)];
+            v.activity = 'working';
+            v.targetX = (garden.tx + pick.dx + 0.5) * TILE_SIZE;
+            v.targetY = (garden.ty + pick.dy + 0.5) * TILE_SIZE;
+          } else {
+            v.activity = 'working';
+            v.targetX = v.workX + (Math.random() - 0.5) * 52;
+            v.targetY = v.workY + (Math.random() - 0.5) * 40;
+          }
         } else {
           v.activity = 'working';
           v.targetX = v.workX + (Math.random() - 0.5) * 52;
@@ -1215,11 +1690,19 @@ export function updateVillageSimulation(
         }
       }
     }
+    }
 
     const dx = v.targetX - v.x;
     const dy = v.targetY - v.y;
     const distSq = dx * dx + dy * dy;
-    if (distSq > 16) {
+    const mot = getVillagerMotion(v);
+    mot.prevX = v.x;
+    mot.prevY = v.y;
+    mot.wantsMove = distSq > 16 && !(mot.yieldTimer > 0);
+    if (mot.yieldTimer > 0) {
+      mot.yieldTimer = Math.max(0, mot.yieldTimer - dt);
+    }
+    if (mot.wantsMove) {
       const dist = Math.sqrt(distSq);
       const ageMod = v.lifeStage === 'elder' ? 0.72 : v.lifeStage === 'child' ? 1.12 : v.lifeStage === 'infant' ? 0.6 : 1;
       const baseSp =
@@ -1233,11 +1716,115 @@ export function updateVillageSimulation(
       v.x += dx * inv;
       v.y += dy * inv;
       if (nearCamera) {
-        v.animTime += dt * (v.activity === 'fleeing' || v.activity === 'seeking_shelter' || v.activity === 'chasing_thief' || v.activity === 'defending' ? 1.35 : 0.72);
         v.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
       }
     }
   }
+
+  // Separation steering pass: prevent villagers & guards from stacking on the exact same tile/pixel
+  const MIN_SEP = 21;
+  const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
+  const MAX_PUSH = Math.max(1.0, 38 * dt);
+  const vCount = village.villagers.length;
+  for (let i = 0; i < vCount; i++) {
+    const a = village.villagers[i];
+    if (a.marriedToPlayer && a.livesAtPlayerHome !== false) continue;
+    const ma = getVillagerMotion(a);
+    for (let j = i + 1; j < vCount; j++) {
+      const b = village.villagers[j];
+      if (b.marriedToPlayer && b.livesAtPlayerHome !== false) continue;
+      let sx = a.x - b.x;
+      let sy = a.y - b.y;
+      let dSq = sx * sx + sy * sy;
+      if (dSq >= MIN_SEP_SQ) continue;
+      if (dSq < 0.01) {
+        const ang = i * 2.39996 + j * 1.1;
+        sx = Math.cos(ang);
+        sy = Math.sin(ang);
+        dSq = 1;
+      }
+      const mb = getVillagerMotion(b);
+      const yieldScale = ma.yieldTimer > 0 || mb.yieldTimer > 0 ? 0.35 : 0.7;
+      const d = Math.sqrt(dSq);
+      const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.42) * yieldScale;
+      const nx = (sx / d) * push;
+      const ny = (sy / d) * push;
+      a.x += nx;
+      a.y += ny;
+      b.x -= nx;
+      b.y -= ny;
+    }
+  }
+
+  // Post-separation net displacement check: freeze walk-cycle if stalled in a crowd & replan/yield
+  const moveMin = Math.max(0.08, 7.5 * dt);
+  const idleAnimDt = Math.max(0.001, dt);
+  for (let i = 0; i < vCount; i++) {
+    const v = village.villagers[i];
+    if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue;
+    const mot = getVillagerMotion(v);
+    const moved = Math.hypot(v.x - mot.prevX, v.y - mot.prevY);
+    const nearCam = (v.x - playerX) * (v.x - playerX) + (v.y - playerY) * (v.y - playerY) <= NEAR_SQ;
+
+    if (mot.wantsMove && moved < moveMin) {
+      mot.stuckTimer += dt;
+      if (mot.stuckTimer >= 0.22) {
+        mot.moving = false;
+      }
+      if (mot.stuckTimer >= 0.72) {
+        mot.stuckTimer = 0;
+        if (Math.random() < 0.52) {
+          // Yield/pause calmly in crowd instead of marching forever
+          mot.yieldTimer = 1.1 + Math.random() * 0.9;
+        } else {
+          // Lateral jitter replan around target/current position
+          const ang = Math.atan2(v.targetY - v.y, v.targetX - v.x) + (Math.random() < 0.5 ? 1.35 : -1.35);
+          const step = 28 + Math.random() * 24;
+          v.targetX = v.x + Math.cos(ang) * step;
+          v.targetY = v.y + Math.sin(ang) * step;
+          v.aiTimer = Math.max(v.aiTimer, 1.4);
+        }
+      }
+    } else if (mot.wantsMove && moved >= moveMin) {
+      mot.moving = true;
+      mot.stuckTimer = Math.max(0, mot.stuckTimer - dt * 1.6);
+      if (nearCam) {
+        v.animTime +=
+          idleAnimDt *
+          (v.activity === 'fleeing' || v.activity === 'seeking_shelter' || v.activity === 'chasing_thief' || v.activity === 'defending'
+            ? 1.35
+            : 0.72);
+      }
+    } else {
+      mot.moving = false;
+      mot.stuckTimer = 0;
+    }
+  }
+}
+
+interface VillagerMotionState {
+  prevX: number;
+  prevY: number;
+  stuckTimer: number;
+  yieldTimer: number;
+  wantsMove: boolean;
+  moving: boolean;
+}
+
+const _villagerMotionMap = new WeakMap<Villager, VillagerMotionState>();
+
+function getVillagerMotion(v: Villager): VillagerMotionState {
+  let m = _villagerMotionMap.get(v);
+  if (!m) {
+    m = { prevX: v.x, prevY: v.y, stuckTimer: 0, yieldTimer: 0, wantsMove: false, moving: false };
+    _villagerMotionMap.set(v, m);
+  }
+  return m;
+}
+
+export function isVillagerActuallyMoving(v: Villager): boolean {
+  const m = _villagerMotionMap.get(v);
+  return m ? m.moving : false;
 }
 
 export function donateToVillage(village: VillageState, item: ItemId, count: number): boolean {

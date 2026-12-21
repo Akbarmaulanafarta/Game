@@ -30,6 +30,7 @@ import {
   SAVE_STORAGE_KEY,
   SEASONS,
   TILE_SIZE,
+  VILLAGE_BUILDING_DEFS,
   formatGameTime,
   getDayPhase,
   isNightHour,
@@ -39,6 +40,7 @@ import {
   createSpriteAtlas,
   drawAnimalSprite,
   drawBoatSprite,
+  drawChildSprite,
   drawMonsterSprite,
   drawPlayerSprite,
   drawStalkerSprite,
@@ -103,6 +105,10 @@ import {
   type MovingBuildingState,
   type NpcState,
   type ObjectType,
+  type PlayerDamageSource,
+  type ImperialPowerKey,
+  type RoyalGuardOrder,
+  type RoyalTaxRate,
   type OfficialRole,
   type Particle,
   type PlayerAppearance,
@@ -149,13 +155,19 @@ import {
   setKingdomPolicyValue,
 } from './civilization';
 import {
+  addToSlaveStash,
   advanceVillageDay,
+  createInitialCriminalRecord,
   createInitialVillage,
   donateToGuardianProject,
   donateToVillage,
+  ensureFarmerGardens,
+  findBuildSite,
   getDynamicPrice,
+  isVillagerActuallyMoving,
   normalizeVillageState,
   repairVillageBuilding,
+  syncFarmerGardenToWorld,
   updateVillageSimulation,
 } from './village';
 import {
@@ -268,6 +280,8 @@ import {
   advanceLivingWorldDay,
   computeLivingTradePrice,
   createInitialLivingWorldState,
+  getAntiHeroIdentityLabel,
+  getAntiHeroReactionLine,
   getSeasonalModifiers,
   getTotalDefensePower,
   grantImperialHonorAward,
@@ -284,27 +298,79 @@ import {
   stepWorldPopulation,
 } from './worldPopulation';
 import {
+  INVISIBLE_SHIELD_COOLDOWN,
+  INVISIBLE_SHIELD_DURATION,
+  INVISIBLE_SHIELD_MAX_HITS,
   NPC_HERO_POWER_LABELS,
+  RELIC_DROP_DAY_COOLDOWN,
+  SPRITE_REALTIME_COOLDOWN_SEC,
+  STAG_MIN_DAY_COOLDOWN,
+  STAG_REALTIME_COOLDOWN_SEC,
+  IMPERIAL_CAREER_TIERS,
+  addDivineWrath,
   advanceNpcHeroDay,
+  awakenPlayerChildAsHero,
+  canSpawnHeroNow,
   checkImperialHeroEligibility,
   createEmptyLuminousStag,
   createGlowingSpritePool,
+  createInitialImperialCareerState,
+  createInitialRoyalRuleState,
+  createInitialSkyRealmState,
+  damageNpcHero,
+  rollPlayerChildHeroPotential,
+  drawDivineBeamVfx,
+  drawDivineBossSprite,
   drawGlowingSprite,
+  drawHeroSkillVfx,
+  drawInvisibleShieldOnPlayer,
+  drawKneelingMarker,
   drawLuminousStagSprite,
   drawNpcHeroSprite,
+  drawStunStars,
   grantImperialRecognition,
+  manifestDivineBoss,
+  maybeTriggerDivineWhisper,
   normalizeHeroSystems,
   recordHeroThreatDefeat,
+  reincarnateDivineFromVoid,
+  tryCompleteDivineRebirth,
+  withdrawDivineBoss,
+  type DivineBeamVfx,
   type GlowingSpriteEntity,
+  type HeroSkillVfx,
   type LuminousStagEntity,
 } from './heroSystems';
+import {
+  CHILD_ADULT_DAYS,
+  CHILD_DEATH_DAYS,
+  CHILD_ELDER_DAYS,
+  CHILD_MARRIAGE_DAYS,
+  MAX_FAMILY_CHILDREN,
+  addGraveToCemetery,
+  addLineageEdge,
+  drawFuneralWeepingOverlay,
+  drawGraveSprite,
+  drawVillageCemeteryGround,
+  ensureFamilyLineage,
+  ensureVillageCemetery,
+  pickChildMerchantRole,
+  pickPartnerName,
+  reconcileMissingGraves,
+  upsertLineageNode,
+} from './lineage';
 import type {
+  ChildState,
   DragonEntity,
   EcosystemState,
+  FuneralEventState,
   GoblinDisposition,
+  GraveKind,
+  GraveRecord,
   LivingWorldState,
   MythicThreatKind,
   SecretDocId,
+  VillageBuildingType,
 } from './types';
 
 interface ActiveGoblin {
@@ -324,6 +390,7 @@ interface ActiveGoblin {
   isRaider: boolean;
   fleeing: boolean;
   disposition: GoblinDisposition;
+  stunTimer?: number;
 }
 
 interface ActiveElfNpc {
@@ -346,6 +413,7 @@ interface ActiveElfNpc {
   isAlliedAid: boolean;
   targetVillagerId: string | null;
   diplomacy: 'allied' | 'friendly' | 'neutral' | 'tense' | 'hostile' | 'at_war';
+  stunTimer?: number;
 }
 
 export type ModalTab = 'inventory' | 'crafting' | 'status' | 'quests' | 'map' | 'journal' | 'shop' | 'chest' | 'customize' | 'village' | 'world' | 'none';
@@ -388,7 +456,8 @@ interface RenderEntry {
     | 'player'
     | 'drop'
     | 'stalker'
-    | 'imperial_struct';
+    | 'imperial_struct'
+    | 'grave';
   ref: unknown;
 }
 
@@ -559,6 +628,8 @@ export class ElariaEngine {
   private panicPulseAccum = 0;
   private luminousStag: LuminousStagEntity = createEmptyLuminousStag();
   private glowingSprites: GlowingSpriteEntity[] = createGlowingSpritePool(6);
+  private heroSkillVfx: HeroSkillVfx[] = [];
+  private shieldFlashTimer = 0;
   private magicCreatureSpawnAccum = 0;
   private heroNpcAiAccum = 0;
   private prewarmMoveDirX = 0;
@@ -618,6 +689,36 @@ export class ElariaEngine {
   private sleepFade = 0;
   private sleepCallback: (() => void) | null = null;
   private activityBar: ActivityBar | null = null;
+  private prisonAnimTimer = 0;
+  private prisonAnimDuration = 1.6;
+  private prisonAnimMode: 'none' | 'enter' | 'exit' = 'none';
+  private divineCheckAccum = 0;
+  private divineBeam: DivineBeamVfx | null = null;
+  private divineShockwaveVfx: { x: number; y: number; radius: number; maxRadius: number; life: number; maxLife: number } | null = null;
+  private skyRealmHurtCooldown = 0;
+  private lastDamageSource: PlayerDamageSource = 'unknown';
+  private lastDamageLabel = '';
+  private coupAnimTimer = 0;
+  private coupAnimDuration = 3.2;
+  private royalGuardUnits: {
+    x: number;
+    y: number;
+    atkCd: number;
+    dir: 'down' | 'up' | 'left' | 'right';
+    anim: number;
+    moving?: boolean;
+    prevX?: number;
+    prevY?: number;
+  }[] = [];
+  private royalGuardTarget: { kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine'; id: string | number } | null = null;
+  private royalGuardTargetTimer = 0;
+  private royalGuardAlertCooldown = 0;
+  private royalGreetingCooldown = 0;
+  private royalGreetingNpcCooldowns = new Map<string, number>();
+  private guardAngryKingCooldown = 0;
+  private funeralEvent: FuneralEventState | null = null;
+  private overheadLabelRects: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  private overheadLabelCount = 0;
 
   // Black Market tactical buff timers & transient pooled world state (zero save bloat)
   private smokeStealthTimer = 0;
@@ -715,6 +816,10 @@ export class ElariaEngine {
       this.ecosystem.goblinTribes
     );
     this.ensureVillageInteriors();
+    ensureVillageCemetery(this.village, this.world);
+    this.clearCemeteryTerrainObjects(false);
+    ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
+    reconcileMissingGraves(this.village, this.world, this.family, this.civilization, this.day);
     if (this.ecosystem.elfCiv) {
       clearElfSettlementTerrain(this.world, this.ecosystem.elfCiv);
     }
@@ -1025,7 +1130,10 @@ export class ElariaEngine {
     this.watchtowerFireAccum = 0;
     this.panicPulseAccum = 0;
     this.luminousStag.active = false;
+    this.luminousStag.interacted = false;
     for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
+    this.heroSkillVfx = [];
+    this.shieldFlashTimer = 0;
     this.magicCreatureSpawnAccum = 0;
     this.heroNpcAiAccum = 0;
     this.hudSlowCacheDirty = true;
@@ -1183,10 +1291,29 @@ export class ElariaEngine {
       this.pendingTrade = null;
       this.tradeProcessing = false;
       this.autoSaveAccum = 0;
+      this.prisonAnimTimer = 0;
+      this.prisonAnimMode = 'none';
+      this.divineCheckAccum = 0;
+      this.divineBeam = null;
+      this.divineShockwaveVfx = null;
+      this.skyRealmHurtCooldown = 0;
+      this.lastDamageSource = 'unknown';
+      this.lastDamageLabel = '';
+      this.coupAnimTimer = 0;
+      this.royalGuardUnits = [];
+      this.royalGuardTarget = null;
+      this.royalGuardTargetTimer = 0;
+      this.royalGuardAlertCooldown = 0;
+      this.royalGreetingCooldown = 0;
+      this.royalGreetingNpcCooldowns.clear();
+      this.guardAngryKingCooldown = 0;
+      this.funeralEvent = null;
 
       this.world = generateWorld(data.seed);
       this.village = data.village && Array.isArray(data.village.villagers) ? data.village : createInitialVillage(this.world);
       normalizeVillageState(this.village);
+      ensureFarmerGardens(this.village, this.world, data.day ?? 1, (tx, ty) => this.chunks.markTileDirty(tx, ty));
+      ensureVillageCemetery(this.village, this.world);
       this.interiors = new Map();
       if (data.interiors) {
         for (const [k, intr] of Object.entries(data.interiors)) {
@@ -1204,12 +1331,16 @@ export class ElariaEngine {
             children: Array.isArray(data.family.children) ? data.family.children : [],
           }
         : { spouseId: null, spouseIds: [], marriedDay: null, familyProgress: 0, children: [], pendingChildName: false };
+      ensureFamilyLineage(this.family, this.village.villagers, data.day ?? 1, this.playerName);
+      this.syncPlayerChildrenState(true);
       this.civilization = normalizeCivilizationState(
         data.civilization,
         this.world.width,
         this.world.height,
         this.village.reputation
       );
+      reconcileMissingGraves(this.village, this.world, this.family, this.civilization, data.day ?? 1);
+      this.clearCemeteryTerrainObjects(false);
       this.ecosystem = normalizeEcosystemState(
         data.ecosystem,
         this.world.width,
@@ -1249,7 +1380,10 @@ export class ElariaEngine {
       this.watchtowerFireAccum = 0;
       this.panicPulseAccum = 0;
       this.luminousStag.active = false;
+      this.luminousStag.interacted = false;
       for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
+      this.heroSkillVfx = [];
+      this.shieldFlashTimer = 0;
       this.magicCreatureSpawnAccum = 0;
       this.heroNpcAiAccum = 0;
       this.hudSlowCacheDirty = true;
@@ -2667,6 +2801,32 @@ export class ElariaEngine {
       return true;
     }
 
+    if (slotItem === 'ancient_relic') {
+      normalizeHeroSystems(this.civilization, this.world.seed);
+      const ms = this.civilization.mythicState!;
+      if (ms.activeShieldTimer > 0) {
+        this.showToast(`Perisai Tak Kasat Mata sudah aktif (${Math.ceil(ms.activeShieldTimer)} dtk, ${ms.shieldHitsRemaining} serapan tersisa).`);
+        return false;
+      }
+      if (ms.shieldCooldownTimer > 0) {
+        this.showToast(`Relic Kuno sedang mengisi daya (${Math.ceil(ms.shieldCooldownTimer)} dtk lagi).`);
+        return false;
+      }
+      // Keep the legendary relic safely in inventory — reusable with cooldown!
+      ms.activeShieldTimer = INVISIBLE_SHIELD_DURATION;
+      ms.shieldCooldownTimer = INVISIBLE_SHIELD_COOLDOWN;
+      ms.shieldHitsRemaining = INVISIBLE_SHIELD_MAX_HITS;
+      this.shieldFlashTimer = 0.45;
+      sound.playRest();
+      sound.playAchievement();
+      this.spawnParticles(this.player.x, this.player.y - 12, '#8ef5ff', 20, 82);
+      this.spawnFloatingText(this.player.x, this.player.y - 40, 'PERISAI AKTIF!', '#9ef4ff');
+      this.showToast(`Perisai Tak Kasat Mata aktif (${INVISIBLE_SHIELD_DURATION} dtk / menyerap ${INVISIBLE_SHIELD_MAX_HITS} serangan)!`);
+      void this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
     if (slotItem === 'smuggled_spice') {
       this.removeItemAt(index, 1);
       this.checkIllegalItemUseNearGuards(def.name, 1);
@@ -2796,6 +2956,7 @@ export class ElariaEngine {
       case 'stolen_chalice': return 'Fence';
       case 'forbidden_tome': return 'Absorb';
       case 'shadow_relic': return 'Ward';
+      case 'ancient_relic': return 'Perisai';
       case 'smuggled_spice': return 'Spice';
       case 'smuggled_silk': return 'Silk';
       case 'shadow_fang':
@@ -2827,6 +2988,18 @@ export class ElariaEngine {
       }
     }
     if (!guardSpotted) return;
+    if (this.isPlayerKing()) {
+      guardSpotted.angryTimer = 14;
+      guardSpotted.emotionalState = 'angry';
+      guardSpotted.dialogue = `${guardSpotted.name} menahan amarah: "Yang Mulia, tindakan itu tidak pantas bagi seorang Raja... namun kami tidak berani menyentuh Anda."`;
+      if (this.guardAngryKingCooldown <= 0) {
+        this.guardAngryKingCooldown = 7;
+        this.spawnFloatingText(guardSpotted.x, guardSpotted.y - 38, '!', '#ff944d');
+        this.showToast(`Guard ${guardSpotted.name} marah, namun tidak berani menangkap Raja Elaria!`);
+      }
+      this.hudSlowCacheDirty = true;
+      return;
+    }
     guardSpotted.angryTimer = 18;
     const emp = this.ensureEmpire();
     emp.law.wantedLevel = Math.min(5, emp.law.wantedLevel + 1);
@@ -3329,9 +3502,15 @@ export class ElariaEngine {
         sp.dir = 'down';
         placedIdx += 1;
       }
-      this.family.children.forEach((c, i) => {
-        c.x = (3 + i * 1.4) * TILE_SIZE;
-        c.y = (3.4 + (i % 2) * 0.6) * TILE_SIZE;
+      let insideIdx = 0;
+      this.family.children.forEach((c) => {
+        if (c.alive === false) return;
+        // Only position children who are physically inside the house — never drag outdoor children back in!
+        if (c.isInsideHouse === true) {
+          c.x = (3 + insideIdx * 1.4) * TILE_SIZE;
+          c.y = (3.4 + (insideIdx % 2) * 0.6) * TILE_SIZE;
+          insideIdx += 1;
+        }
       });
     }
     sound.playClick();
@@ -3391,6 +3570,11 @@ export class ElariaEngine {
   public exitInterior(): void {
     if (!this.activeInteriorId) return;
     const intr = this.interiors.get(this.activeInteriorId);
+    // Block walking straight out of the prison cell while still imprisoned
+    if (intr?.isPrisonCell && this.ecosystem.empire?.law.playerPrison.jailed) {
+      this.showToast('Sel terkunci! Tidur di kasur sel untuk melewati waktu, tunggu hukuman habis, bayar denda, atau coba kabur.');
+      return;
+    }
     this.activeInteriorId = null;
     this.selectedTile = null;
     this.sleepPrompt = null;
@@ -3422,6 +3606,7 @@ export class ElariaEngine {
     this.player.vx = 0;
     this.player.vy = 0;
     this.player.dir = 'down';
+    this.syncPlayerChildrenState(false);
     this.hudSlowCacheDirty = true;
     this.centerCameraImmediate();
     sound.playClick();
@@ -3781,6 +3966,7 @@ export class ElariaEngine {
     if (!intr) return;
     const allowed =
       intr.ownerType === 'player' ||
+      Boolean(intr.isPrisonCell) ||
       (intr.ownerId !== null && this.getSpouseIds().includes(intr.ownerId));
     if (!allowed) {
       this.showToast("That's a villager's bed. Build your own house to sleep!");
@@ -4075,16 +4261,44 @@ export class ElariaEngine {
   public talkToVillager(id: string): void {
     const v = this.village.villagers.find((x) => x.id === id);
     if (!v) return;
+    const lw = this.ecosystem.livingWorld;
+    const imperialRecognized = this.civilization.imperialHero?.status === 'recognized';
+    const wantedLevel = this.village.criminalRecord?.wantedLevel ?? 0;
+    const reaction = getAntiHeroReactionLine(lw, wantedLevel, imperialRecognized, v.name);
+    const isKing = this.isPlayerKing();
+    const angryGuard = isKing && v.profession === 'guard' && (v.angryTimer ?? 0) > 0;
+    if (v.enslavedByPlayer) {
+      v.dialogue = v.marriedToPlayer
+        ? `${v.name} tersenyum lembut: "Meski ikatanku bermula dari segel gelap, aku akan tetap mendampingimu."`
+        : `${v.name} menunduk patuh: "Apa perintahmu hari ini, Tuan?"`;
+    } else if (angryGuard) {
+      v.dialogue = `${v.name} menggeram tertahan: "Yang Mulia, hamba tidak berani melawan Anda... namun warga desa sedang resah!"`;
+    } else if (isKing) {
+      v.dialogue = `${v.name} membungkuk hormat: "Selamat datang, Raja Kaisar yang agung!"`;
+    } else if (reaction) {
+      v.dialogue = reaction;
+    }
     if (v.lastTalkDay === this.day) {
-      this.showToast(`${v.name} smiles warmly — chat again tomorrow!`);
+      this.showToast(
+        angryGuard
+          ? `${v.name} tampak kesal, namun tidak berani menyentuh Raja!`
+          : isKing && !v.enslavedByPlayer
+          ? 'Selamat datang, Raja Kaisar yang agung!'
+          : reaction ?? `${v.name} tersenyum hangat — ngobrol lagi besok!`
+      );
       return;
     }
     v.lastTalkDay = this.day;
-    v.trust = Math.min(100, v.trust + 6);
-    this.village.reputation = Math.min(100, this.village.reputation + 1);
+    const trustGain = v.enslavedByPlayer ? 8 : wantedLevel >= 3 ? 2 : 6;
+    v.trust = Math.min(100, v.trust + trustGain);
+    this.village.reputation = Math.min(100, this.village.reputation + (wantedLevel >= 3 ? 0 : 1));
     if (v.marriedToPlayer) this.family.familyProgress = Math.min(100, this.family.familyProgress + 12);
     sound.playClick();
-    this.showToast(`Chatted with ${v.name} (+6 Trust)`);
+    this.showToast(
+      reaction
+        ? `${reaction} (+${trustGain} Trust)`
+        : `Ngobrol dengan ${v.name} (+${trustGain} Trust)`
+    );
     this.saveGame();
     this.emitHud();
   }
@@ -4166,16 +4380,369 @@ export class ElariaEngine {
     this.emitHud();
   }
 
+  private recordVillageCrime(
+    kind: 'assault' | 'murder' | 'abduction' | 'enslavement',
+    victimName: string,
+    repDelta: number,
+    wantedDelta: number,
+    bountyDelta: number,
+    moralDelta: number,
+    summary: string
+  ): void {
+    if (!this.village.criminalRecord) this.village.criminalRecord = createInitialCriminalRecord();
+    const cr = this.village.criminalRecord;
+    if (kind === 'assault') cr.assaults += 1;
+    if (kind === 'murder') cr.murders += 1;
+    if (kind === 'abduction') cr.abductions += 1;
+    if (kind === 'enslavement') cr.enslavements += 1;
+    cr.wantedLevel = Math.min(5, cr.wantedLevel + wantedDelta);
+    cr.bounties += bountyDelta;
+    cr.lastCrimeDay = this.day;
+    cr.history.unshift(`Hari ${this.day}: ${summary} (${victimName})`);
+    if (cr.history.length > 12) cr.history.length = 12;
+
+    this.village.reputation = Math.max(-100, this.village.reputation + repDelta);
+    this.crimeAlertTimer = Math.max(this.crimeAlertTimer, 18 + cr.wantedLevel * 8);
+
+    const lw = this.ecosystem.livingWorld;
+    if (lw) {
+      adjustMoralAlignment(lw, moralDelta, summary);
+      lw.moralAlignment.identityLabel = getAntiHeroIdentityLabel(
+        lw,
+        this.civilization.imperialHero?.status === 'recognized'
+      );
+      adjustFactionRelation(lw, 'village', Math.round(repDelta * 0.7));
+    }
+    const bm = this.ecosystem.blackMarket;
+    if (bm) {
+      bm.crimeHeat = Math.min(100, bm.crimeHeat + wantedDelta * 14);
+      bm.bountyGold += bountyDelta;
+      bm.network.reputation = Math.min(100, bm.network.reputation + wantedDelta * 5);
+      bm.network.influence = Math.min(100, bm.network.influence + wantedDelta * 3);
+    }
+
+    // Trigger witness fear & guard hostility across village
+    for (const other of this.village.villagers) {
+      if (other.enslavedByPlayer || other.marriedToPlayer) continue;
+      if (other.profession === 'guard') {
+        other.angryTimer = Math.max(other.angryTimer ?? 0, 22);
+        other.emotionalState = 'angry';
+      } else {
+        other.fearOfPlayer = Math.min(100, (other.fearOfPlayer ?? 0) + wantedDelta * 12);
+        if (kind === 'murder' || kind === 'abduction') {
+          other.emotionalState = 'afraid';
+          other.griefTimer = Math.max(other.griefTimer ?? 0, 20);
+          other.griefNote = `${summary}: ${victimName}`;
+        }
+      }
+    }
+
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'crime',
+      title: `Kejahatan: ${summary}`,
+      detail: `${victimName} menjadi korban. Reputasi desa ${repDelta}, Buronan +${bountyDelta}g.`,
+    });
+
+    const wrathDelta =
+      kind === 'murder'
+        ? 34
+        : kind === 'enslavement'
+          ? 26
+          : kind === 'abduction'
+            ? 22
+            : 12;
+    const escalation = addDivineWrath(this.civilization, wrathDelta, summary);
+    if (escalation === 'stage1_warning') {
+      this.triggerDivineStage1Warning(summary);
+    } else if (escalation === 'stage2_manifest') {
+      this.tryManifestDivine();
+    }
+    if (this.civilization.royalRule?.isKing) {
+      this.adjustRoyalUnrest(kind === 'murder' ? 24 : 12, `Kejahatan Raja: ${summary}`);
+    }
+  }
+
+  public harmVillager(id: string): void {
+    const v = this.village.villagers.find((x) => x.id === id);
+    if (!v) return;
+    const usesPoison = this.countItem('nightshade_poison') > 0;
+    const dmg = usesPoison ? 38 : 24;
+    v.hp = Math.max(10, v.hp - dmg);
+    v.trust = Math.max(0, v.trust - 22);
+    v.fearOfPlayer = Math.min(100, (v.fearOfPlayer ?? 0) + 35);
+    v.criminalGrudge = Math.min(100, (v.criminalGrudge ?? 0) + 30);
+    v.emotionalState = 'afraid';
+    if (usesPoison) this.consumeItem('nightshade_poison', 1);
+    this.recordVillageCrime(
+      'assault',
+      v.name,
+      -10,
+      1,
+      45,
+      -10,
+      usesPoison ? 'Meracuni warga' : 'Menyerang warga'
+    );
+    sound.playBreak();
+    this.showBanner(
+      'raid',
+      `Menyerang ${v.name}!`,
+      usesPoison ? 'Racun Bayangan melemahkan target. Penjaga desa mulai bergerak!' : 'Warga ketakutan dan penjaga segera mengejarmu!'
+    );
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public killVillager(id: string): void {
+    const idx = this.village.villagers.findIndex((x) => x.id === id);
+    if (idx === -1) return;
+    const v = this.village.villagers[idx];
+    const hasPoison = this.countItem('nightshade_poison') > 0;
+    if (!hasPoison) {
+      this.showToast('Butuh 1× Racun Bayangan (beli di Pasar Gelap) untuk membunuh warga.');
+      return;
+    }
+    this.consumeItem('nightshade_poison', 1);
+    const lootGold = Math.max(25, Math.round(v.gold * 0.75) + 40);
+    this.player.coins += lootGold;
+    this.village.villagers.splice(idx, 1);
+    this.recordNpcDeath(v, 'Dibunuh dengan Racun Bayangan');
+    if (v.spouseVillagerId) {
+      const partner = this.village.villagers.find((x) => x.id === v.spouseVillagerId);
+      if (partner) partner.spouseVillagerId = undefined;
+    }
+    this.recordVillageCrime(
+      'murder',
+      v.name,
+      -28,
+      2,
+      180,
+      -26,
+      'Pembunuhan warga'
+    );
+    this.village.raidWarningDay = this.day + 1;
+    sound.playBreak();
+    this.showBanner(
+      'raid',
+      `${v.name} Tewas!`,
+      `Merampas +${lootGold}g. Desa berkabung, penjaga bermusuhan, patroli & alarm diaktifkan!`
+    );
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public abductVillagerByPlayer(id: string): void {
+    const idx = this.village.villagers.findIndex((x) => x.id === id);
+    if (idx === -1) return;
+    const v = this.village.villagers[idx];
+    if (v.marriedToPlayer) {
+      this.showToast('Tidak bisa menculik pasanganmu sendiri.');
+      return;
+    }
+    if (this.countItem('abduction_contract') < 1) {
+      this.showToast('Butuh 1× Kontrak Penculikan (beli di Pasar Gelap).');
+      return;
+    }
+    this.consumeItem('abduction_contract', 1);
+    v.abductedByPlayer = true;
+    v.enslavedByPlayer = false;
+    v.livesAtPlayerHome = false;
+    v.fearOfPlayer = 100;
+    v.trust = Math.max(0, v.trust - 45);
+    this.village.villagers.splice(idx, 1);
+    if (this.ecosystem.blackMarket) {
+      this.ecosystem.blackMarket.captives.unshift({
+        id: `pcap_${this.day}_${v.id}`,
+        name: v.name,
+        ageStage: v.lifeStage === 'elder' ? 'elder' : 'adult',
+        source: 'bandit_robbery',
+        originFaction: 'village',
+        originName: 'Desa Elaria',
+        captorLabel: 'Kamu (Player)',
+        linkedMarketId: this.ecosystem.blackMarket.sites[0]?.id ?? 'bm_outskirts',
+        ransomGold: 130 + v.gold,
+        blackMarketValue: 210 + v.gold,
+        dayCaptured: this.day,
+        clueFound: true,
+        status: 'held',
+        familyNote: `${v.name} (${v.profession}) diculik dari Desa Elaria.`,
+        mapTx: Math.floor(this.player.x / TILE_SIZE),
+        mapTy: Math.floor(this.player.y / TILE_SIZE),
+      });
+    }
+    this.recordVillageCrime(
+      'abduction',
+      v.name,
+      -22,
+      2,
+      140,
+      -20,
+      'Penculikan warga'
+    );
+    sound.playBreak();
+    this.showBanner(
+      'raid',
+      `${v.name} Diculik!`,
+      'Tawanan dikirim ke tab Tawanan di Pasar Gelap. Penjaga desa kini memburumu!'
+    );
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public enslaveVillager(id: string): void {
+    const v = this.village.villagers.find((x) => x.id === id);
+    if (!v) return;
+    if (v.enslavedByPlayer) {
+      this.showToast(`${v.name} sudah menjadi budak milikmu.`);
+      return;
+    }
+    if (this.countItem('slavery_seal') < 1) {
+      this.showToast('Butuh 1× Segel Perbudakan (beli di Pasar Gelap).');
+      return;
+    }
+    this.consumeItem('slavery_seal', 1);
+    v.enslavedByPlayer = true;
+    v.abductedByPlayer = false;
+    v.livesAtPlayerHome = true;
+    v.romanceable = true;
+    if ((v.ageDays ?? 0) >= 16) {
+      v.ageDays = 6;
+      v.lifeStage = 'adult';
+      v.retired = false;
+    }
+    v.slaveTask = 'farm';
+    v.trust = Math.max(v.trust, 25);
+    v.fearOfPlayer = 90;
+    v.dialogue = `${v.name} mengenakan segel perbudakan. "Apa perintahmu hari ini, Tuan?"`;
+    this.recordVillageCrime(
+      'enslavement',
+      v.name,
+      -24,
+      2,
+      155,
+      -22,
+      'Perbudakan warga'
+    );
+    sound.playBreak();
+    this.showBanner(
+      'raid',
+      `${v.name} Diperbudak`,
+      'Ia kini milikmu: bisa ditugaskan bekerja atau dinikahi di menu warga/keluarga.'
+    );
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public setSlaveTask(
+    id: string,
+    task: 'idle' | 'farm' | 'haul' | 'guard' | 'craft' | 'assassinate'
+  ): void {
+    const v = this.village.villagers.find((x) => x.id === id && x.enslavedByPlayer);
+    if (!v) return;
+    v.slaveTask = task;
+    if (!Array.isArray(v.slaveStash)) v.slaveStash = [];
+    if (task === 'farm') {
+      let watered = 0;
+      for (const fp of this.farmPlots.values()) {
+        if (!fp.watered) {
+          fp.watered = true;
+          this.world.tiles[fp.ty * this.world.width + fp.tx] = TileType.WATERED_SOIL;
+          this.chunks.markTileDirty(fp.tx, fp.ty);
+          watered += 1;
+          if (watered >= 4) break;
+        }
+      }
+      addToSlaveStash(v, v.profession === 'farmer' ? 'carrot' : 'wheat', 2);
+      this.showToast(`${v.name} bertani & menyetor hasil panen ke setoran budak${watered > 0 ? ` (menyiram ${watered} petak)` : ''}.`);
+    } else if (task === 'haul') {
+      addToSlaveStash(v, 'wood', 3);
+      addToSlaveStash(v, 'stone', 2);
+      this.showToast(`${v.name} mengumpulkan material ke setoran budak (+3 Wood, +2 Stone).`);
+    } else if (task === 'craft') {
+      addToSlaveStash(v, 'wood_plank', 2);
+      addToSlaveStash(v, 'rope', 1);
+      this.showToast(`${v.name} membuat barang & menyimpan hasilnya di setoran budak.`);
+    } else if (task === 'guard') {
+      this.village.gold += 4;
+      this.showToast(`${v.name} berjaga mengamankan rumah & lahanmu.`);
+    } else {
+      this.showToast(`Tugas ${v.name} diubah ke: ${task}.`);
+    }
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public collectSlaveStash(id: string): void {
+    const v = this.village.villagers.find((x) => x.id === id && x.enslavedByPlayer);
+    if (!v || !Array.isArray(v.slaveStash) || v.slaveStash.length === 0) {
+      this.showToast('Setoran budak masih kosong.');
+      return;
+    }
+    const summary: string[] = [];
+    for (const entry of v.slaveStash) {
+      if (entry.count <= 0) continue;
+      const ok = this.addItem(entry.itemId, entry.count, true);
+      if (!ok) {
+        this.spawnDrop(entry.itemId, entry.count, this.player.x, this.player.y);
+      }
+      summary.push(`${entry.count}x ${ITEMS[entry.itemId].name}`);
+    }
+    v.slaveStash = [];
+    sound.playPickup(true);
+    this.showToast(`Setoran ${v.name} diambil: ${summary.slice(0, 3).join(', ')}.`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public orderSlaveAssassinate(slaveId: string, targetVillagerId: string): void {
+    const slave = this.village.villagers.find((x) => x.id === slaveId && x.enslavedByPlayer);
+    const tIdx = this.village.villagers.findIndex((x) => x.id === targetVillagerId);
+    if (!slave || tIdx === -1) return;
+    const target = this.village.villagers[tIdx];
+    if (target.id === slave.id || target.marriedToPlayer || target.enslavedByPlayer) {
+      this.showToast('Target tidak valid untuk perintah ini.');
+      return;
+    }
+    slave.slaveTask = 'assassinate';
+    slave.slaveTargetId = target.id;
+    const lootGold = Math.max(20, Math.round(target.gold * 0.65) + 25);
+    this.player.coins += lootGold;
+    addToSlaveStash(slave, 'bone', 1);
+    if (target.profession === 'guard') {
+      // Guards NEVER die permanently — they surrender in terror!
+      target.hp = 1;
+      target.surrendered = true;
+      target.surrenderTimer = 35;
+      target.activity = 'surrendering';
+      target.emotionalState = 'afraid';
+      this.recordVillageCrime('assault', target.name, -14, 1, 80, -14, `Serangan suruhan (${slave.name})`);
+      this.showBanner('raid', `${target.name} Menyerah!`, `${slave.name} melumpuhkan penjaga hingga ketakutan dan menyerah.`);
+    } else {
+      this.village.villagers.splice(tIdx, 1);
+      this.recordNpcDeath(target, `Dibunuh suruhan (${slave.name})`);
+      if (target.spouseVillagerId) {
+        const partner = this.village.villagers.find((x) => x.id === target.spouseVillagerId);
+        if (partner) partner.spouseVillagerId = undefined;
+      }
+      this.recordVillageCrime('murder', target.name, -24, 2, 160, -24, `Pembunuhan suruhan (${slave.name})`);
+      this.showBanner('raid', `${target.name} Disingkirkan`, `${slave.name} menjalankan perintah (+${lootGold}g). Wanted Level meningkat!`);
+    }
+    sound.playBreak();
+    this.saveGame();
+    this.emitHud();
+  }
+
   public proposeToVillager(id: string): void {
     const v = this.village.villagers.find((x) => x.id === id);
-    if (!v || !v.romanceable) return;
+    if (!v || (!v.romanceable && !v.enslavedByPlayer)) return;
     const spouseIds = this.getSpouseIds();
     if (spouseIds.includes(v.id) || v.marriedToPlayer) {
       this.showToast(`You are already married to ${v.name}!`);
       return;
     }
-    if (v.trust < 55) {
-      this.showToast(`Build Trust to 55+ first (now ${v.trust}).`);
+    const minTrust = v.enslavedByPlayer ? 20 : 55;
+    if (v.trust < minTrust) {
+      this.showToast(`Build Trust to ${minTrust}+ first (now ${v.trust}).`);
       return;
     }
     const playerHouse = Array.from(this.interiors.values()).find((i) => i.ownerType === 'player');
@@ -4200,12 +4767,18 @@ export class ElariaEngine {
     this.consumeItem('wedding_ring', 1);
     v.marriedToPlayer = true;
     v.livesAtPlayerHome = true;
+    if ((v.ageDays ?? 0) >= 16) {
+      v.ageDays = 6;
+      v.lifeStage = 'adult';
+      v.retired = false;
+    }
     v.affection = Math.min(100, (v.affection ?? v.trust) + 25);
     const nextIds = [...spouseIds, v.id];
     this.family.spouseIds = nextIds;
     this.family.spouseId = nextIds[0] ?? v.id;
     if (!this.family.marriedDay) this.family.marriedDay = this.day;
     this.family.familyProgress = Math.min(100, this.family.familyProgress + 16);
+    ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
 
     // Dynamic social reactions from existing spouses (accepting / indifferent / jealous)
     let reactionNote = `${v.name} joined your family!`;
@@ -4246,11 +4819,14 @@ export class ElariaEngine {
     const trimmed = name.trim().slice(0, 14) || 'Luma';
     const childId = `child_${Date.now()}`;
     const intr = Array.from(this.interiors.values()).find((i) => i.ownerType === 'player');
+    const heroRoll = rollPlayerChildHeroPotential(this.civilization);
+    const exitPos = this.findSafeChildExit(intr ?? null, this.family.children.length);
     this.family.children.push({
       id: childId,
       name: trimmed,
       stage: 'baby',
       ageDays: 0,
+      birthDay: this.day,
       appearance: makeDefaultChildAppearance(this.player.appearance, spouse?.appearance ?? this.player.appearance, this.family.children.length),
       bond: 20,
       lastInteractedDay: this.day,
@@ -4258,27 +4834,72 @@ export class ElariaEngine {
       y: intr ? 3.5 * TILE_SIZE : this.player.y,
       parentIds: spouse ? ['player', spouse.id] : ['player'],
       parentNames: spouse ? ['You', spouse.name] : ['You'],
+      isHeroPotential: heroRoll.isHeroPotential,
+      heroPower: heroRoll.heroPower,
+      heroTitle: heroRoll.heroTitle,
+      heroAwakened: false,
+      parentIsSlave: Boolean(spouse?.enslavedByPlayer),
+      generation: 1,
+      childrenIds: [],
+      alive: true,
+      isInsideHouse: Boolean(intr),
+      homeId: intr?.id,
+      homeTx: intr?.outdoorTx ?? Math.floor(this.player.x / TILE_SIZE),
+      homeTy: intr?.outdoorTy ?? Math.floor(this.player.y / TILE_SIZE),
+      worldX: exitPos.x,
+      worldY: exitPos.y,
+      canRoamOutside: !intr,
+      reasonBlocked: intr ? 'baby_resting' : 'ok_outside',
+    });
+    console.debug('[ChildSpawn]', {
+      childId,
+      name: trimmed,
+      homeCoords: intr ? [intr.outdoorTx, intr.outdoorTy] : null,
+      worldCoords: [Math.round(exitPos.x), Math.round(exitPos.y)],
+      isInsideHouse: Boolean(intr),
+      reasonBlocked: intr ? 'baby_resting' : 'ok_outside',
     });
     if (spouse) {
       spouse.childrenIds = [...(spouse.childrenIds ?? []), childId];
     }
     this.family.pendingChildName = false;
     this.family.familyProgress = 0;
+    ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
     pushWorldEvent(this.civilization, {
       day: this.day,
       kind: 'birth',
-      title: `Birth of ${trimmed}`,
-      detail: spouse ? `A joyful newborn arrived to you and ${spouse.name}.` : `Welcome home, ${trimmed}!`,
+      title: `Birth of ${trimmed}${heroRoll.isHeroPotential ? ' ★' : ''}`,
+      detail: heroRoll.isHeroPotential
+        ? `Bayi ${trimmed} lahir membawa bakat Pahlawan tersembunyi (${heroRoll.heroTitle ?? 'Pewaris Cahaya'})!`
+        : spouse
+          ? `A joyful newborn arrived to you and ${spouse.name}.`
+          : `Welcome home, ${trimmed}!`,
     });
     sound.playAchievement();
-    this.showToast(`Welcome home, baby ${trimmed}!`);
+    if (heroRoll.isHeroPotential) {
+      const targetX = intr ? (intr.outdoorTx + 0.5) * TILE_SIZE : this.player.x;
+      const targetY = intr ? (intr.outdoorTy + 0.5) * TILE_SIZE : this.player.y;
+      this.triggerDivineBeam(targetX, targetY, `Berkah Dewa · ${trimmed}`, 6.5);
+    }
+    this.showToast(
+      heroRoll.isHeroPotential
+        ? `Selamat! ${trimmed} lahir membawa BAKAT PAHLAWAN (${heroRoll.heroTitle})!`
+        : `Welcome home, baby ${trimmed}!`
+    );
     this.saveGame();
     this.emitHud();
   }
 
-  public interactWithChild(childId: string, action: 'talk' | 'play' | 'feed'): void {
+  public interactWithChild(
+    childId: string,
+    action: 'talk' | 'play' | 'feed' | 'command_patrol' | 'command_trade' | 'visit'
+  ): void {
     const child = this.family.children.find((c) => c.id === childId);
     if (!child) return;
+    if (child.alive === false) {
+      this.showToast(`${child.name} telah berpulang... Kenanglah dirinya di Makam Elaria.`);
+      return;
+    }
     if (action === 'feed') {
       const foodIdx = this.inventory.findIndex((s) => s && ITEMS[s.item].category === 'food');
       if (foodIdx === -1) {
@@ -4291,22 +4912,553 @@ export class ElariaEngine {
     } else if (action === 'play') {
       child.bond = Math.min(100, child.bond + 10);
       this.showToast(`Played with ${child.name}! (+10 Bond)`);
+    } else if (action === 'command_patrol') {
+      child.lastCommand = `Menjaga Desa (H${this.day})`;
+      child.bond = Math.min(100, child.bond + 4);
+      this.village.reputation = Math.min(100, this.village.reputation + 2);
+      this.showToast(`${child.name} (${child.professionLabel ?? 'Pahlawan'}) berangkat menjaga keamanan desa!`);
+    } else if (action === 'command_trade') {
+      if (child.lastInteractedDay === this.day && child.lastCommand?.startsWith('Dagang')) {
+        this.showToast(`${child.name} sudah menyerahkan hasil dagang hari ini.`);
+        return;
+      }
+      const profit = 25 + Math.floor(child.bond * 0.25);
+      this.player.coins += profit;
+      child.lastCommand = `Dagang +${profit}g (H${this.day})`;
+      child.bond = Math.min(100, child.bond + 5);
+      sound.playCoin();
+      this.showToast(`${child.name} (${child.professionLabel ?? 'Pedagang'}) menyetor hasil dagang keluarga (+${profit}g)!`);
+    } else if (action === 'visit') {
+      const isGrown = child.stage === 'adult' || child.stage === 'elder';
+      const ownHomeNote = child.ownHomeBuildingId ? ' dari rumahku sendiri' : '';
+      const heroNote = child.villageRecognizedHero ? ' Warga desa mengakuiku sebagai Pahlawan pelindung!' : '';
+      const roleMsg = isGrown
+        ? `"Ayah/Ibu! Aku menjalankan tugasku sebagai ${child.professionLabel ?? 'Warga'}${ownHomeNote}${child.married && child.spouseName ? ` bersama ${child.spouseName}` : ''}.${heroNote}"`
+        : `"Halo Ayah/Ibu! Aku senang sekali bisa bertemu denganmu!"`;
+      this.npcDialogue = { name: `${child.name} (Gen-${child.generation ?? 1})`, text: roleMsg };
+      this.showToast(`${child.name}: ${roleMsg}`);
     } else {
+      const isGrown = child.stage === 'adult' || child.stage === 'elder';
       child.bond = Math.min(100, child.bond + 6);
-      this.showToast(`Talked with ${child.name}! (+6 Bond)`);
+      this.showToast(
+        isGrown
+          ? `Ngobrol dengan ${child.name} (${child.professionLabel ?? 'Dewasa'})! (+6 Bond)`
+          : `Talked with ${child.name}! (+6 Bond)`
+      );
     }
     child.lastInteractedDay = this.day;
+    ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
     sound.playPickup(false);
     this.saveGame();
     this.emitHud();
   }
 
-  private handleFaint(): void {
+  private getPlayerHomeInterior(): HouseInterior | null {
+    for (const intr of this.interiors.values()) {
+      if (intr.ownerType === 'player') return intr;
+    }
+    return null;
+  }
+
+  private findSafeChildExit(
+    home: HouseInterior | null,
+    offsetIdx = 0
+  ): { x: number; y: number; reasonBlocked?: string } {
+    const baseTx = home ? home.outdoorTx : Math.floor(this.player.x / TILE_SIZE);
+    const baseTy = home ? home.outdoorTy : Math.floor(this.player.y / TILE_SIZE);
+
+    if (home && home.exitWorldX !== undefined && home.exitWorldY !== undefined) {
+      const ox = home.exitWorldX + ((offsetIdx % 3) - 1) * 18;
+      const oy = home.exitWorldY + 12 + Math.floor(offsetIdx / 3) * 14;
+      if (this.isSafeOutdoorPosition(ox, oy)) return { x: ox, y: oy };
+    }
+
+    // Check front of house door first, then radius 1-3 tiles around the house
+    const preferred = [
+      { x: (baseTx + 0.5) * TILE_SIZE + ((offsetIdx % 3) - 1) * 18, y: (baseTy + 1.55) * TILE_SIZE },
+      { x: (baseTx + 0.5) * TILE_SIZE, y: (baseTy + 2.2) * TILE_SIZE },
+      { x: (baseTx - 0.8) * TILE_SIZE, y: (baseTy + 1.2) * TILE_SIZE },
+      { x: (baseTx + 1.8) * TILE_SIZE, y: (baseTy + 1.2) * TILE_SIZE },
+    ];
+    for (const p of preferred) {
+      if (this.isSafeOutdoorPosition(p.x, p.y)) return { x: p.x, y: p.y };
+    }
+    for (let r = 1; r <= 3; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const wx = (baseTx + dx + 0.5) * TILE_SIZE;
+          const wy = (baseTy + dy + 0.5) * TILE_SIZE;
+          if (this.isSafeOutdoorPosition(wx, wy)) return { x: wx, y: wy };
+        }
+      }
+    }
+    const fallback = this.findSafeOutdoorExit(baseTx, baseTy);
+    return { x: fallback.x, y: fallback.y, reasonBlocked: 'door_blocked_fallback' };
+  }
+
+  private getChildHomeInterior(c: ChildState): HouseInterior | null {
+    if (typeof c.ownHomeBuildingId === 'number') {
+      const ownIntr = this.interiors.get(`village_b_${c.ownHomeBuildingId}`);
+      if (ownIntr) return ownIntr;
+    }
+    return this.getPlayerHomeInterior();
+  }
+
+  private allocateIndependentHouseForChild(c: ChildState, offsetIdx = 0): void {
+    // Reuse already registered building if still present
+    if (typeof c.ownHomeBuildingId === 'number') {
+      const existing = this.village.buildings.find((b) => b.id === c.ownHomeBuildingId);
+      if (existing) {
+        c.homeId = `village_b_${existing.id}`;
+        c.homeTx = existing.tx;
+        c.homeTy = existing.ty;
+        this.ensureVillageInteriors();
+        return;
+      }
+    }
+
+    const isHero = Boolean(
+      c.isHeroPotential ||
+        c.heroAwakened ||
+        c.adultRole === 'true_hero' ||
+        c.adultRole === 'ordinary_hero' ||
+        c.villageRecognizedHero
+    );
+    const bType: VillageBuildingType = isHero
+      ? 'stone_house'
+      : c.adultRole === 'merchant'
+        ? 'merchant_house'
+        : 'small_house';
+    const def = VILLAGE_BUILDING_DEFS[bType];
+
+    let site = findBuildSite(this.village, this.world);
+    if (!site) {
+      // Deterministic ring fallback near village outskirts so adult child always gets a house
+      const baseTx = this.village.centerTx + 7 + (offsetIdx % 3) * 4;
+      const baseTy = this.village.centerTy + 5 + Math.floor(offsetIdx / 3) * 4;
+      site = {
+        tx: Math.max(4, Math.min(this.world.width - 5, baseTx)),
+        ty: Math.max(4, Math.min(this.world.height - 5, baseTy)),
+      };
+    }
+
+    const buildingId = this.village.nextBuildingId++;
+    const newBuilding = {
+      id: buildingId,
+      type: bType,
+      tx: site.tx,
+      ty: site.ty,
+      stage: 4,
+      progress: 100,
+      hp: def.maxHp,
+      maxHp: def.maxHp,
+      ownerId: null,
+      interiorId: `village_b_${buildingId}`,
+      needsWood: def.wood,
+      needsStone: def.stone,
+      needsPlanks: def.planks,
+      woodDelivered: def.wood,
+      stoneDelivered: def.stone,
+      planksDelivered: def.planks,
+    };
+    this.village.buildings.push(newBuilding);
+    this.ensureVillageInteriors();
+
+    c.ownHomeBuildingId = buildingId;
+    c.homeId = `village_b_${buildingId}`;
+    c.homeTx = site.tx;
+    c.homeTy = site.ty;
+
+    const ownIntr = this.interiors.get(`village_b_${buildingId}`) ?? null;
+    const exit = this.findSafeChildExit(ownIntr, offsetIdx);
+    c.worldX = exit.x;
+    c.worldY = exit.y;
+    c.roamTargetX = exit.x;
+    c.roamTargetY = exit.y;
+    c.isInsideHouse = false;
+    c.canRoamOutside = true;
+    c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
+    this.chunks.markTileDirty(site.tx, site.ty);
+  }
+
+  private syncPlayerChildrenState(migrateOnly = false): void {
+    const playerHome = this.getPlayerHomeInterior();
+    const playerHomeTx = playerHome?.outdoorTx ?? Math.floor(this.world.spawnX / TILE_SIZE);
+    const playerHomeTy = playerHome?.outdoorTy ?? Math.floor(this.world.spawnY / TILE_SIZE);
+
+    this.family.children.forEach((c, idx) => {
+      if (typeof c.birthDay !== 'number') c.birthDay = Math.max(0, this.day - c.ageDays);
+
+      if (c.alive === false || c.deathRecorded) {
+        c.alive = false;
+        c.deathRecorded = true;
+        c.isInsideHouse = false;
+        c.canRoamOutside = false;
+        c.reasonBlocked = 'deceased';
+        return;
+      }
+
+      // Adult/elder children live in their own registered house instead of player's home
+      const isGrown = c.stage === 'adult' || c.stage === 'elder';
+      if (isGrown) {
+        if (typeof c.ownHomeBuildingId !== 'number' || !this.village.buildings.some((b) => b.id === c.ownHomeBuildingId)) {
+          this.allocateIndependentHouseForChild(c, idx);
+        } else {
+          const ownB = this.village.buildings.find((b) => b.id === c.ownHomeBuildingId)!;
+          c.homeId = `village_b_${ownB.id}`;
+          c.homeTx = ownB.tx;
+          c.homeTy = ownB.ty;
+        }
+      } else {
+        if (!c.homeId && playerHome) c.homeId = playerHome.id;
+        if (typeof c.homeTx !== 'number') c.homeTx = playerHomeTx;
+        if (typeof c.homeTy !== 'number') c.homeTy = playerHomeTy;
+      }
+
+      const activeHome = this.getChildHomeInterior(c);
+      const eligibleOutside = c.stage !== 'baby' || c.ageDays >= 1 || c.canRoamOutside === true;
+      c.canRoamOutside = eligibleOutside;
+
+      // Migrate legacy saves or auto-release eligible children who were never explicitly sent inside
+      const needsRelease =
+        eligibleOutside &&
+        (c.isInsideHouse === undefined ||
+          (c.isInsideHouse === true && c.reasonBlocked !== 'inside_by_choice'));
+
+      if (needsRelease || (c.isInsideHouse === false && (typeof c.worldX !== 'number' || typeof c.worldY !== 'number'))) {
+        const exit = this.findSafeChildExit(activeHome, idx);
+        c.worldX = exit.x;
+        c.worldY = exit.y;
+        c.isInsideHouse = false;
+        c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
+        console.debug('[ChildSpawn]', {
+          childId: c.id,
+          name: c.name,
+          homeId: c.homeId,
+          ownHomeBuildingId: c.ownHomeBuildingId ?? null,
+          homeCoords: [c.homeTx, c.homeTy],
+          worldCoords: [Math.round(c.worldX), Math.round(c.worldY)],
+          isInsideHouse: c.isInsideHouse,
+          reasonBlocked: c.reasonBlocked,
+          migrated: migrateOnly,
+        });
+      } else if (c.isInsideHouse === undefined) {
+        c.isInsideHouse = Boolean(activeHome);
+        c.reasonBlocked = activeHome ? 'baby_resting' : 'ok_outside';
+      }
+
+      // Guarantee outdoor coordinates are always valid and never inside solid objects
+      if (!c.isInsideHouse && (typeof c.worldX !== 'number' || typeof c.worldY !== 'number' || !this.isSafeOutdoorPosition(c.worldX, c.worldY))) {
+        const exit = this.findSafeChildExit(activeHome, idx);
+        c.worldX = exit.x;
+        c.worldY = exit.y;
+        c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
+      }
+    });
+  }
+
+  public callChildOutside(childId: string): void {
+    const idx = this.family.children.findIndex((c) => c.id === childId);
+    if (idx === -1) return;
+    const c = this.family.children[idx];
+    if (c.alive === false || c.deathRecorded) {
+      this.showToast(`${c.name} telah berpulang.`);
+      return;
+    }
+    const home = this.getChildHomeInterior(c);
+    const exit = this.findSafeChildExit(home, idx);
+    c.canRoamOutside = true;
+    c.isInsideHouse = false;
+    c.homeId = home?.id ?? c.homeId;
+    c.homeTx = home?.outdoorTx ?? c.homeTx ?? Math.floor(exit.x / TILE_SIZE);
+    c.homeTy = home?.outdoorTy ?? c.homeTy ?? Math.floor(exit.y / TILE_SIZE);
+    c.worldX = exit.x;
+    c.worldY = exit.y;
+    c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
+    c.roamTargetX = exit.x;
+    c.roamTargetY = exit.y;
+    console.debug('[ChildSpawn]', {
+      childId: c.id,
+      name: c.name,
+      homeCoords: [c.homeTx, c.homeTy],
+      worldCoords: [Math.round(c.worldX), Math.round(c.worldY)],
+      isInsideHouse: c.isInsideHouse,
+      reasonBlocked: c.reasonBlocked,
+    });
+    sound.playClick();
+    this.showToast(`${c.name} keluar ke halaman depan rumah!`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public sendChildHome(childId: string): void {
+    const idx = this.family.children.findIndex((c) => c.id === childId);
+    if (idx === -1) return;
+    const c = this.family.children[idx];
+    if (c.alive === false || c.deathRecorded) return;
+    const home = this.getChildHomeInterior(c);
+    if (!home) {
+      this.showToast('Bangun rumah terlebih dahulu.');
+      return;
+    }
+    c.isInsideHouse = true;
+    c.homeId = home.id;
+    c.x = (3 + (idx % 3) * 1.4) * TILE_SIZE;
+    c.y = (3.4 + (idx % 2) * 0.6) * TILE_SIZE;
+    c.reasonBlocked = 'inside_by_choice';
+    console.debug('[ChildSpawn]', {
+      childId: c.id,
+      name: c.name,
+      homeCoords: [home.outdoorTx, home.outdoorTy],
+      worldCoords: c.worldX !== undefined && c.worldY !== undefined ? [Math.round(c.worldX), Math.round(c.worldY)] : null,
+      isInsideHouse: c.isInsideHouse,
+      reasonBlocked: c.reasonBlocked,
+    });
+    sound.playClick();
+    this.showToast(`${c.name} kembali masuk ke dalam rumah${c.ownHomeBuildingId ? 'nya sendiri' : ''}.`);
+    this.saveGame();
+    this.emitHud();
+  }
+
+  private updateOutdoorPlayerChildren(dt: number): void {
+    for (let i = 0; i < this.family.children.length; i++) {
+      const c = this.family.children[i];
+      if (c.alive === false || c.deathRecorded || c.isInsideHouse) continue;
+      if (typeof c.worldX !== 'number' || typeof c.worldY !== 'number') {
+        const home = this.getChildHomeInterior(c);
+        const exit = this.findSafeChildExit(home, i);
+        c.worldX = exit.x;
+        c.worldY = exit.y;
+        c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
+      }
+      c.roamTimer = (c.roamTimer ?? 0) - dt;
+      if (c.roamTimer <= 0 || c.roamTargetX === undefined || c.roamTargetY === undefined) {
+        c.roamTimer = 2.6 + Math.random() * 2.8;
+        const anchorX =
+          c.lastCommand?.startsWith('Menjaga Desa') && !this.activeInteriorId
+            ? this.player.x
+            : ((c.homeTx ?? Math.floor(this.world.spawnX / TILE_SIZE)) + 0.5) * TILE_SIZE;
+        const anchorY =
+          c.lastCommand?.startsWith('Menjaga Desa') && !this.activeInteriorId
+            ? this.player.y
+            : ((c.homeTy ?? Math.floor(this.world.spawnY / TILE_SIZE)) + 1.8) * TILE_SIZE;
+        const maxRad = c.stage === 'adult' ? 140 : c.stage === 'elder' ? 115 : 88;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 22 + Math.random() * (maxRad - 22);
+        const tx = anchorX + Math.cos(ang) * rad;
+        const ty = anchorY + Math.sin(ang) * rad;
+        if (this.isSafeOutdoorPosition(tx, ty)) {
+          c.roamTargetX = tx;
+          c.roamTargetY = ty;
+        }
+      }
+      const dx = (c.roamTargetX ?? c.worldX) - c.worldX;
+      const dy = (c.roamTargetY ?? c.worldY) - c.worldY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 6) {
+        const sp = c.stage === 'adult' ? 42 : c.stage === 'elder' ? 26 : c.stage === 'child' ? 34 : 24;
+        const nx = c.worldX + (dx / dist) * sp * dt;
+        const ny = c.worldY + (dy / dist) * sp * dt;
+        if (this.isSafeOutdoorPosition(nx, ny)) {
+          c.worldX = nx;
+          c.worldY = ny;
+        } else {
+          c.roamTimer = 0.2;
+        }
+      }
+    }
+
+    // Separation steering: keep outdoor children from stacking with each other or villagers
+    const MIN_CHILD_SEP = 22;
+    const MIN_CHILD_SEP_SQ = MIN_CHILD_SEP * MIN_CHILD_SEP;
+    const MAX_CHILD_PUSH = Math.max(1.0, 40 * dt);
+    const children = this.family.children;
+    for (let i = 0; i < children.length; i++) {
+      const a = children[i];
+      if (a.alive === false || a.deathRecorded || a.isInsideHouse) continue;
+      if (typeof a.worldX !== 'number' || typeof a.worldY !== 'number') continue;
+      for (let j = i + 1; j < children.length; j++) {
+        const b = children[j];
+        if (b.alive === false || b.deathRecorded || b.isInsideHouse) continue;
+        if (typeof b.worldX !== 'number' || typeof b.worldY !== 'number') continue;
+        let sx = a.worldX - b.worldX;
+        let sy = a.worldY - b.worldY;
+        let dSq = sx * sx + sy * sy;
+        if (dSq >= MIN_CHILD_SEP_SQ) continue;
+        if (dSq < 0.01) {
+          const ang = i * 2.39996 + j * 1.3;
+          sx = Math.cos(ang);
+          sy = Math.sin(ang);
+          dSq = 1;
+        }
+        const d = Math.sqrt(dSq);
+        const push = Math.min(MAX_CHILD_PUSH, (MIN_CHILD_SEP - d) * 0.45);
+        const nx = (sx / d) * push;
+        const ny = (sy / d) * push;
+        if (this.isSafeOutdoorPosition(a.worldX + nx, a.worldY + ny)) {
+          a.worldX += nx;
+          a.worldY += ny;
+        }
+        if (this.isSafeOutdoorPosition(b.worldX - nx, b.worldY - ny)) {
+          b.worldX -= nx;
+          b.worldY -= ny;
+        }
+      }
+      // Gently nudge away from nearby villagers too
+      let ax = a.worldX;
+      let ay = a.worldY;
+      for (let vi = 0; vi < this.village.villagers.length; vi++) {
+        const v = this.village.villagers[vi];
+        if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue;
+        const sx = ax - v.x;
+        const sy = ay - v.y;
+        const dSq = sx * sx + sy * sy;
+        if (dSq >= 20 * 20 || dSq < 0.001) continue;
+        const d = Math.sqrt(dSq);
+        const push = Math.min(MAX_CHILD_PUSH * 0.7, (20 - d) * 0.35);
+        const nx = ax + (sx / d) * push;
+        const ny = ay + (sy / d) * push;
+        if (this.isSafeOutdoorPosition(nx, ny)) {
+          ax = nx;
+          ay = ny;
+          a.worldX = nx;
+          a.worldY = ny;
+        }
+      }
+    }
+  }
+
+  private clearCemeteryTerrainObjects(markDirty = true): void {
+    const cem = this.village.cemetery;
+    if (!cem) return;
+    const minTx = cem.centerTx - Math.floor(cem.width / 2);
+    const maxTx = minTx + cem.width - 1;
+    const minTy = cem.centerTy - Math.floor(cem.height / 2);
+    const maxTy = minTy + cem.height - 1;
+    let removedAny = false;
+    this.world.objects = this.world.objects.filter((obj) => {
+      if (obj.tx < minTx || obj.tx > maxTx || obj.ty < minTy || obj.ty > maxTy) return true;
+      if (this.addedObjectMap.has(`${obj.tx},${obj.ty}`)) return true;
+      removedAny = true;
+      return false;
+    });
+    if (removedAny && markDirty && this.chunks) {
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        for (let tx = minTx; tx <= maxTx; tx++) {
+          this.chunks.markTileDirty(tx, ty);
+        }
+      }
+      this.rebuildObjectIndex();
+    }
+  }
+
+  private placeOverheadLabelY(cx: number, baseY: number, halfW: number, h = 9): number {
+    let y = baseY;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let overlaps = false;
+      for (let i = 0; i < this.overheadLabelCount; i++) {
+        const r = this.overheadLabelRects[i];
+        if (cx + halfW > r.x1 && cx - halfW < r.x2 && y > r.y1 && y - h < r.y2) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) break;
+      y -= h + 1;
+    }
+    if (this.overheadLabelCount < this.overheadLabelRects.length) {
+      const slot = this.overheadLabelRects[this.overheadLabelCount];
+      slot.x1 = cx - halfW;
+      slot.y1 = y - h;
+      slot.x2 = cx + halfW;
+      slot.y2 = y;
+    } else {
+      this.overheadLabelRects.push({ x1: cx - halfW, y1: y - h, x2: cx + halfW, y2: y });
+    }
+    this.overheadLabelCount++;
+    return y;
+  }
+
+  private clearDivineRealmFlags(): void {
+    this.civilization.inDivineRealm = false;
+    if (this.civilization.skyRealm) {
+      this.civilization.skyRealm.active = false;
+      this.civilization.skyRealm.inDivineRealm = false;
+      this.civilization.skyRealm.lastKillerType = undefined;
+    }
+  }
+
+  private handleFaint(killerOverride?: PlayerDamageSource): void {
+    const killerType: PlayerDamageSource = killerOverride ?? this.lastDamageSource ?? 'unknown';
+    this.civilization.lastDamageSource = killerType;
+
+    // Never double-trigger while a transition fade is already in progress
+    if (this.sleepCallback) return;
+
+    // If already inside Sky Realm, knock back to cloud checkpoint without looping
+    if (this.civilization.skyRealm?.active) {
+      const sr = this.civilization.skyRealm;
+      sr.playerX = sr.checkpointX;
+      sr.playerY = sr.checkpointY;
+      this.player.hp = Math.max(10, this.player.hp);
+      return;
+    }
+
+    // 1) ONLY death caused by Dewa routes to Alam Dewa (Sky Realm above the clouds)
+    if (killerType === 'divine') {
+      const withdrawMsg = withdrawDivineBoss(this.civilization, this.day);
+      sound.playBreak();
+      this.showToast(`Kamu tumbang di hadapan Dewa! ${withdrawMsg}`);
+      this.sleepFade = 0.01;
+      this.sleepCallback = () => {
+        this.enterSkyRealm();
+      };
+      return;
+    }
+
+    // Outside Divine context: strictly guarantee inDivineRealm is cleared so player never gets stuck!
+    this.clearDivineRealmFlags();
+
+    // 2) Defeated by village Guard while wanted/criminal -> arrest into Prison (iron bars + cell bed + return teleport)
+    const wanted = Math.max(
+      this.village.criminalRecord?.wantedLevel ?? 0,
+      this.ecosystem.empire?.law.wantedLevel ?? 0
+    );
+    const bounty = this.ecosystem.blackMarket?.bountyGold ?? 0;
+    if (killerType === 'guard' && !this.isPlayerKing() && (wanted > 0 || bounty > 0 || this.crimeAlertTimer > 0)) {
+      sound.playBreak();
+      this.player.hp = Math.max(25, Math.round(this.player.maxHp * 0.25));
+      this.surrenderToGuard();
+      return;
+    }
+
+    // 3) All non-Divine deaths (Guard non-wanted, mobs, The Stalker, dragon, fall, hazards, etc.) -> normal camp respawn
+    const sourceLabel =
+      killerType === 'stalker'
+        ? 'The Stalker'
+        : killerType === 'guard'
+          ? 'Guard Desa'
+          : killerType === 'dragon'
+            ? 'Naga'
+            : killerType === 'goblin'
+              ? 'Goblin'
+              : killerType === 'elf'
+                ? 'Elf'
+                : killerType === 'animal'
+                  ? (this.lastDamageLabel || 'Hewan liar')
+                  : killerType === 'environment'
+                    ? (this.lastDamageLabel || 'Bahaya alam')
+                    : killerType === 'monster'
+                      ? 'Monster'
+                      : 'Kelelahan';
     sound.playBreak();
-    this.showToast('You fainted! Returned to camp safely.');
+    this.showToast(`Kamu pingsan karena ${sourceLabel}! Kembali ke perkemahan dengan selamat.`);
     this.sleepFade = 0.01;
     this.sleepCallback = () => {
+      this.clearDivineRealmFlags();
       this.advanceToNextDay();
+      this.activeInteriorId = null;
       this.player.sitting = false;
       this.preSitPos = null;
       this.sittingBenchPos = null;
@@ -4316,9 +5468,12 @@ export class ElariaEngine {
       this.player.stamina = 70;
       this.player.hunger = 60;
       this.player.thirst = 60;
+      this.lastDamageSource = 'unknown';
+      this.lastDamageLabel = '';
       // Gentle penalty: lose up to 2 loose wood/stone
       this.consumeItem('wood', Math.min(2, this.countItem('wood')));
       this.consumeItem('stone', Math.min(2, this.countItem('stone')));
+      this.syncPlayerPrevPos();
       this.centerCameraImmediate();
       this.saveGame();
       this.emitHud();
@@ -4357,30 +5512,236 @@ export class ElariaEngine {
         this.player.coins += totalGold;
         this.family.familyProgress = Math.min(100, this.family.familyProgress + 16 + spouseIds.length * 6);
         const leadSpouse = this.village.villagers.find((v) => v.id === spouseIds[0]);
-        if (this.family.familyProgress >= 100 && this.family.children.length < 4 && !this.family.pendingChildName) {
+        if (this.family.familyProgress >= 100 && this.family.children.length < MAX_FAMILY_CHILDREN && !this.family.pendingChildName) {
           this.family.pendingChildName = true;
           this.showBanner('achievement', 'A New Life!', `${leadSpouse?.name ?? 'Your spouse'} has wonderful news — name your child!`);
         } else {
           this.showToast(`Household chores done (+${totalGold}g, +${spouseIds.length} Carrot).`);
         }
       }
-      for (const c of this.family.children) {
-        c.ageDays += 1;
-        if (c.ageDays >= 7 && c.stage !== 'child') {
-          c.stage = 'child';
-          this.showToast(`${c.name} has grown into a bright Child!`);
-        } else if (c.ageDays >= 3 && c.stage === 'baby') {
-          c.stage = 'toddler';
-          this.showToast(`${c.name} took their first steps as a Toddler!`);
-        }
-      }
     }
 
-    // Villager aging & next-generation progression
-    advanceVillageDay(this.village, (title, detail) => {
-      pushWorldEvent(this.civilization, { day: this.day, kind: 'generation', title, detail });
-      this.showToast(title);
-    });
+    // Player children growth (5 days -> Adult & own house, 7 days -> Marriage & Grandchildren, 10 days -> Elder, 11 days -> Peaceful passing)
+    const newGrandchildren: ChildState[] = [];
+    for (let cIdx = 0; cIdx < this.family.children.length; cIdx++) {
+      const c = this.family.children[cIdx];
+      if (c.alive === false || c.deathRecorded) continue;
+      if (typeof c.birthDay !== 'number') c.birthDay = Math.max(0, this.day - c.ageDays);
+      c.ageDays = Math.max(c.ageDays + 1, this.day - c.birthDay);
+
+      if (c.ageDays >= CHILD_ADULT_DAYS && c.stage !== 'adult' && c.stage !== 'elder') {
+        c.stage = 'adult';
+        if (!c.adultRole) {
+          if (c.isHeroPotential) {
+            c.adultRole = 'true_hero';
+            c.villageRecognizedHero = true;
+            c.professionLabel = c.heroTitle ? `Pahlawan ${c.heroTitle}` : 'Pahlawan Sejati';
+          } else {
+            const roll = Math.random();
+            if (roll < 0.35) {
+              c.adultRole = 'ordinary_hero';
+              c.villageRecognizedHero = true;
+              c.professionLabel = 'Pahlawan Desa';
+            } else if (roll < 0.7) {
+              c.adultRole = 'merchant';
+              c.professionLabel = pickChildMerchantRole(c.id);
+            } else {
+              c.adultRole = 'villager';
+              c.professionLabel = 'Villager Elaria';
+            }
+          }
+        }
+        if (c.adultRole === 'true_hero' || c.adultRole === 'ordinary_hero' || c.heroAwakened) {
+          c.villageRecognizedHero = true;
+        }
+        // Adult child moves out and occupies their own registered house
+        this.allocateIndependentHouseForChild(c, cIdx);
+        if (c.villageRecognizedHero) {
+          for (let vi = 0; vi < this.village.villagers.length && vi < 4; vi++) {
+            this.village.villagers[vi].dialogue = `Kami mengakui ${c.name} sebagai Pahlawan pelindung Elaria!`;
+          }
+        }
+        this.showBanner(
+          'levelup',
+          `${c.name} Tumbuh Dewasa!`,
+          c.villageRecognizedHero
+            ? `Kini ${c.name} diakui desa sebagai ${c.professionLabel} dan menempati rumah sendiri!`
+            : `Kini ${c.name} menjadi ${c.professionLabel} dan menempati rumah sendiri.`
+        );
+        pushWorldEvent(this.civilization, {
+          day: this.day,
+          kind: 'generation',
+          title: `${c.name} Dewasa (${c.professionLabel})`,
+          detail: c.villageRecognizedHero
+            ? `Anakmu kini diakui desa sebagai Pahlawan dan memiliki rumah sendiri di (${c.homeTx},${c.homeTy}).`
+            : `Anakmu kini dewasa sebagai ${c.professionLabel} di rumah sendiri (${c.homeTx},${c.homeTy}).`,
+        });
+      } else if (c.ageDays >= 3 && c.stage === 'baby') {
+        c.stage = 'toddler';
+        this.showToast(`${c.name} mulai melangkah sebagai balita!`);
+      } else if (c.ageDays >= 4 && c.stage === 'toddler') {
+        c.stage = 'child';
+        this.showToast(`${c.name} tumbuh menjadi anak yang ceria!`);
+      }
+
+      // Check if a player child with rare Hero potential can awaken (respects 20-day cooldown)
+      if (c.isHeroPotential && !c.heroAwakened && (c.stage === 'child' || c.stage === 'adult') && canSpawnHeroNow(this.civilization, this.day)) {
+        const aw = awakenPlayerChildAsHero(this.civilization, c, this.day, this.village.centerTx, this.village.centerTy);
+        if (aw.awakened) {
+          c.heroAwakened = true;
+          c.adultRole = 'true_hero';
+          c.villageRecognizedHero = true;
+          c.professionLabel = c.heroTitle ? `Pahlawan ${c.heroTitle}` : 'Pahlawan Sejati';
+          if (c.stage === 'adult') {
+            this.allocateIndependentHouseForChild(c, cIdx);
+          }
+          this.showBanner(
+            'achievement',
+            `Keturunan Pahlawan: ${c.name}!`,
+            `Anakmu ${c.name} (${c.heroTitle ?? 'Pewaris Cahaya'}) resmi bangkit dan diakui desa sebagai Pahlawan NPC Elaria!`
+          );
+        }
+      }
+
+      // Aging to elder at 10 days
+      if (c.ageDays >= CHILD_ELDER_DAYS && !c.elderRecorded) {
+        c.elderRecorded = true;
+        c.stage = 'elder';
+        c.appearance = { ...c.appearance, hairColor: '#cfd6db' };
+        pushWorldEvent(this.civilization, {
+          day: this.day,
+          kind: 'generation',
+          title: `${c.name} Memasuki Usia Lansia`,
+          detail: `Di usia ${c.ageDays} hari, rambut ${c.name} mulai memutih.`,
+        });
+        this.showToast(`${c.name} mulai menua di usia ${c.ageDays} hari.`);
+      }
+
+      // Peaceful passing at 11 days -> Makam Elaria (Hero Statue Grave if hero role)
+      if (c.ageDays >= CHILD_DEATH_DAYS && !c.deathRecorded) {
+        c.deathRecorded = true;
+        c.alive = false;
+        c.deathDay = this.day;
+        c.deathCause = `Wafat dengan damai di usia ${c.ageDays} hari`;
+        c.isInsideHouse = false;
+        c.canRoamOutside = false;
+        c.reasonBlocked = 'deceased';
+        const isHeroChild = Boolean(
+          c.isHeroPotential ||
+            c.heroAwakened ||
+            c.adultRole === 'true_hero' ||
+            c.adultRole === 'ordinary_hero' ||
+            c.villageRecognizedHero
+        );
+        const grave = addGraveToCemetery(this.village, this.world, {
+          id: `grave_child_${c.id}`,
+          name: c.name,
+          kind: isHeroChild ? 'hero' : 'villager',
+          roleLabel: c.professionLabel ?? (isHeroChild ? 'Pahlawan Desa' : 'Villager Elaria'),
+          deathDay: this.day,
+          cause: c.deathCause,
+          hasStatue: isHeroChild,
+          isHero: isHeroChild,
+          isHeroChild,
+        });
+        c.graveId = grave.id;
+        if (isHeroChild) {
+          this.startFuneralEvent(
+            grave,
+            `${c.name} (${c.professionLabel ?? 'Pahlawan'}) dimakamkan di bawah Patung Pahlawan. Rakyat menangis mengantar kepergiannya...`
+          );
+          this.showBanner('raid', `Duka Elaria — ${c.name}`, `Anak Pahlawanmu telah wafat di usia ${c.ageDays} hari dan dimakamkan dengan patung kehormatan.`);
+        } else {
+          pushWorldEvent(this.civilization, {
+            day: this.day,
+            kind: 'generation',
+            title: `Makam Baru: ${c.name}`,
+            detail: `${c.name} (${c.professionLabel ?? 'Anak Player'}) dimakamkan di Makam Elaria di usia ${c.ageDays} hari.`,
+          });
+          this.showToast(`${c.name} wafat dengan damai dan dimakamkan di Makam Elaria.`);
+        }
+        continue;
+      }
+
+      // Marriage at 7 days (birthDay + 7)
+      if (
+        (c.generation ?? 1) === 1 &&
+        (c.stage === 'adult' || c.stage === 'elder') &&
+        c.ageDays >= CHILD_MARRIAGE_DAYS &&
+        !c.married
+      ) {
+        const partnerName = pickPartnerName(cIdx + this.day);
+        c.married = true;
+        c.marriedDay = this.day;
+        c.spouseName = partnerName;
+        pushWorldEvent(this.civilization, {
+          day: this.day,
+          kind: 'generation',
+          title: `Pernikahan ${c.name} & ${partnerName}`,
+          detail: `Anakmu ${c.name} kini menikah dengan ${partnerName}!`,
+        });
+        this.showToast(`${c.name} telah menikah dengan ${partnerName}!`);
+      }
+
+      // Grandchildren after marriage (safe population cap!)
+      if (
+        c.married &&
+        (c.generation ?? 1) === 1 &&
+        this.day - (c.marriedDay ?? this.day) >= 1 &&
+        (c.childrenIds?.length ?? 0) < 2 &&
+        this.family.children.length + newGrandchildren.length < MAX_FAMILY_CHILDREN &&
+        Math.random() < 0.45
+      ) {
+        const gcId = `grandchild_${this.day}_${newGrandchildren.length}_${Math.floor(Math.random() * 999)}`;
+        const gcName = pickPartnerName(this.family.children.length + newGrandchildren.length + 3);
+        const gcGen = (c.generation ?? 1) + 1;
+        c.childrenIds = [...(c.childrenIds ?? []), gcId];
+        newGrandchildren.push({
+          id: gcId,
+          name: gcName,
+          stage: 'baby',
+          ageDays: 0,
+          birthDay: this.day,
+          appearance: makeDefaultChildAppearance(c.appearance, this.player.appearance, this.family.children.length + newGrandchildren.length),
+          bond: 25,
+          lastInteractedDay: this.day,
+          x: c.x,
+          y: c.y,
+          parentIds: [c.id, `spouse_of_${c.id}`],
+          parentNames: [c.name, c.spouseName ?? 'Pasangan'],
+          generation: gcGen,
+          childrenIds: [],
+          alive: true,
+        });
+        pushWorldEvent(this.civilization, {
+          day: this.day,
+          kind: 'birth',
+          title: `Kelahiran Cucu: ${gcName}`,
+          detail: `${c.name} & ${c.spouseName ?? 'pasangannya'} dikaruniai anak bernama ${gcName} (Gen-${gcGen})!`,
+        });
+        this.showBanner('achievement', `Cucu Lahir: ${gcName}!`, `Garis keturunan keluargamu bertambah ke Generasi ${gcGen}!`);
+      }
+    }
+    for (const gc of newGrandchildren) this.family.children.push(gc);
+    this.syncPlayerChildrenState(false);
+    ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
+
+    // Villager aging, Farmer garden growth, natural death -> cemetery, & next-generation progression
+    advanceVillageDay(
+      this.village,
+      (title, detail) => {
+        pushWorldEvent(this.civilization, { day: this.day, kind: 'generation', title, detail });
+        this.showToast(title);
+      },
+      (deceased, cause) => {
+        this.recordNpcDeath(deceased, cause);
+      }
+    );
+    if (Array.isArray(this.village.farmerGardens)) {
+      for (const plot of this.village.farmerGardens) {
+        syncFarmerGardenToWorld(plot, this.village, this.world, (tx, ty) => this.chunks.markTileDirty(tx, ty));
+      }
+    }
 
     // Autonomous civilization & world events
     const event = advanceCivilizationDay(this.civilization, this.day, this.village.reputation);
@@ -4745,7 +6106,21 @@ export class ElariaEngine {
       this.showToast(ev.title);
     }
     if (empRes.prisonReleased) {
-      this.showBanner('levelup', 'Bebas dari Penjara!', 'Masa hukumanmu di Penjara Kekaisaran telah selesai.');
+      this.releasePlayerFromPrison('Masa hukumanmu di Penjara Kekaisaran telah selesai.');
+    }
+    this.advanceRoyalRuleDay();
+    // Complete scheduled Divine rebirth exactly 6 days after defeat (remains hidden in Stage 0)
+    const rebirthMsg = tryCompleteDivineRebirth(this.civilization, this.day);
+    if (rebirthMsg) {
+      pushWorldEvent(this.civilization, {
+        day: this.day,
+        kind: 'crime',
+        title: `Kelahiran Ulang Dewa (Gen-${this.civilization.divineEntity?.generation ?? 1})`,
+        detail: rebirthMsg,
+      });
+      this.showBanner('achievement', 'Siklus Dewa Baru Dimulai', rebirthMsg);
+      this.showToast(rebirthMsg);
+      this.hudSlowCacheDirty = true;
     }
     // Advance Living World (fixed persistent NPC schedules, kingdoms, defense wear, aura expiry)
     const lw = this.ensureLivingWorld();
@@ -4770,11 +6145,57 @@ export class ElariaEngine {
     const heroDayRes = advanceNpcHeroDay(this.civilization, this.day, this.village.centerTx, this.village.centerTy);
     if (heroDayRes.notice) {
       if (heroDayRes.event === 'born') {
+        const h = this.civilization.npcHero?.active;
+        if (h) {
+          this.triggerDivineBeam(
+            (h.homeTx + 0.5) * TILE_SIZE,
+            (h.homeTy + 0.5) * TILE_SIZE,
+            `Berkah Dewa · ${h.name}`,
+            6.5
+          );
+        }
         this.showBanner('levelup', 'Cahaya Lahir!', heroDayRes.notice);
       } else if (heroDayRes.event === 'matured') {
         this.showBanner('achievement', 'Pahlawan Bangkit!', heroDayRes.notice);
       } else if (heroDayRes.event === 'died') {
-        this.showBanner('raid', 'Duka di Elaria', heroDayRes.notice);
+        const deadHeroName = heroDayRes.heroName ?? 'Pahlawan Elaria';
+        const deadHeroTitle = heroDayRes.heroTitle ?? 'Pelindung';
+        // Match player child first to prevent duplicate graves/funerals
+        const matchChild = this.family.children.find(
+          (c) => c.name === deadHeroName && (c.heroAwakened || c.adultRole === 'true_hero' || c.villageRecognizedHero)
+        );
+        if (matchChild?.deathRecorded) {
+          this.showToast(`${deadHeroName} dikenang di Makam Elaria.`);
+        } else {
+          const detId = matchChild
+            ? `grave_child_${matchChild.id}`
+            : `grave_hero_${deadHeroName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${this.day}`;
+          // Build Hero Statue Grave in the village cemetery + weeping villagers reaction!
+          const grave = addGraveToCemetery(this.village, this.world, {
+            id: detId,
+            name: deadHeroName,
+            kind: 'hero',
+            roleLabel: `Pahlawan (${deadHeroTitle})`,
+            deathDay: this.day,
+            cause: 'Mengakhiri masa baktinya dengan terhormat',
+            hasStatue: true,
+            isHero: true,
+            isHeroChild: Boolean(matchChild),
+          });
+          if (matchChild) {
+            matchChild.alive = false;
+            matchChild.deathRecorded = true;
+            matchChild.deathDay = this.day;
+            matchChild.deathCause = 'Gugur sebagai Pahlawan Elaria';
+            matchChild.graveId = grave.id;
+            matchChild.isInsideHouse = false;
+            matchChild.canRoamOutside = false;
+            matchChild.reasonBlocked = 'deceased';
+            ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
+          }
+          this.startFuneralEvent(grave, `${deadHeroName} dimakamkan di bawah Patung Pahlawan. Rakyat menangis mengantar kepergiannya...`);
+          this.showBanner('raid', 'Duka di Elaria — Patung Makam Pahlawan', heroDayRes.notice);
+        }
       } else {
         this.showToast(heroDayRes.notice);
       }
@@ -5263,6 +6684,15 @@ export class ElariaEngine {
           return;
         }
       }
+      // Direct mythic blessing interaction with the rare Luminous Stag (Rusa Bersinar)
+      if (
+        this.luminousStag.active &&
+        !this.luminousStag.interacted &&
+        Math.hypot(this.luminousStag.x - this.player.x, this.luminousStag.y - this.player.y) <= 64
+      ) {
+        this.interactWithLuminousStag();
+        return;
+      }
       // Fallback: if player holds a usable Black Market / tactical / consumable item, USE triggers it directly!
       if (this.getHeldItemUseLabel()) {
         this.useSlot(this.selectedSlot);
@@ -5363,6 +6793,13 @@ export class ElariaEngine {
       const v = this.village.villagers.find((x) => x.id === target.villagerId);
       if (v) {
         sound.playClick();
+        if (this.isPlayerKing() && !v.enslavedByPlayer) {
+          if (v.profession === 'guard' && (v.angryTimer ?? 0) > 0) {
+            v.dialogue = `${v.name} menggeram tertahan: "Yang Mulia, hamba tidak berani melawan Anda... namun warga desa sedang resah!"`;
+          } else {
+            v.dialogue = `${v.name} membungkuk hormat: "Selamat datang, Raja Kaisar yang agung!"`;
+          }
+        }
         this.activeVillagerId = v.id;
         this.npcDialogue = { name: `${v.name} (${v.profession})`, text: v.dialogue };
         this.onOpenModal?.('shop');
@@ -5929,6 +7366,23 @@ export class ElariaEngine {
       evalCandidate('dragon', d.id, d.name, dWx, dWy, d.hp, d.maxHp, reach, reach, true, -10);
     }
 
+    // Allow counter-attacking hostile/chasing village guards (non-lethal surrender when defeated!)
+    for (const v of this.village.villagers) {
+      if (v.profession !== 'guard' || v.surrendered) continue;
+      const hostileGuard =
+        this.crimeAlertTimer > 0 ||
+        (this.village.criminalRecord?.wantedLevel ?? 0) > 0 ||
+        (v.angryTimer ?? 0) > 0;
+      if (!hostileGuard) continue;
+      evalCandidate('guard', v.id, `Guard ${v.name}`, v.x, v.y, v.hp, v.maxHp, 58, 38, true, 4);
+    }
+
+    // Manifested Divine entity (colossal humanoid boss)
+    const de = this.civilization.divineEntity;
+    if (de && de.manifested) {
+      evalCandidate('divine', de.id, `Sang Dewa (Gen-${de.generation})`, de.bossX, de.bossY, de.bossHp, de.bossMaxHp, 108, 86, true, -18);
+    }
+
     if (candidates.length === 0) return null;
     candidates.sort((a, b) => a.score - b.score);
     return candidates[0].info;
@@ -6259,6 +7713,62 @@ export class ElariaEngine {
           }
         } else if (e.isRaider && e.hp < e.maxHp * 0.3) {
           e.fleeing = true;
+        }
+      }
+    }
+
+    // Counter-attack hostile village Guards (defeated guards NEVER die permanently — they surrender & cower!)
+    for (let i = 0; i < this.village.villagers.length; i++) {
+      const v = this.village.villagers[i];
+      if (v.profession !== 'guard' || v.surrendered) continue;
+      const hostileGuard =
+        this.crimeAlertTimer > 0 ||
+        (this.village.criminalRecord?.wantedLevel ?? 0) > 0 ||
+        (v.angryTimer ?? 0) > 0;
+      if (!hostileGuard) continue;
+      const isPrimary = primary?.kind === 'guard' && primary.id === v.id;
+      if (isPrimary || this.isInAttackArc(v.x, v.y, reachX, reachY, 40, 36)) {
+        hit = true;
+        hitHostile = true;
+        v.hp = Math.max(1, v.hp - baseDmg);
+        v.angryTimer = Math.max(v.angryTimer ?? 0, 20);
+        this.spawnFloatingText(v.x, v.y - 30, `-${baseDmg}`, '#ffd27d');
+        this.spawnParticles(v.x, v.y - 12, '#ffe082', 6, 55);
+        if (v.hp <= 1) {
+          v.surrendered = true;
+          v.surrenderTimer = 30;
+          v.activity = 'surrendering';
+          v.emotionalState = 'afraid';
+          v.fearOfPlayer = 100;
+          sound.playBreak();
+          this.spawnFloatingText(v.x, v.y - 44, 'MENYERAH!', '#ffffff');
+          this.showToast(`Guard ${v.name} ketakutan dan menyerah! (Tidak mati permanen)`);
+          this.saveGame();
+        }
+        const guardEsc = addDivineWrath(this.civilization, 18, 'Menyerang Guard');
+        if (guardEsc === 'stage1_warning') {
+          this.triggerDivineStage1Warning('Menyerang Guard Desa');
+        } else if (guardEsc === 'stage2_manifest') {
+          this.tryManifestDivine();
+        }
+      }
+    }
+
+    // Attack Manifested Divine Boss
+    const de = this.civilization.divineEntity;
+    if (de && de.manifested) {
+      const isPrimary = primary?.kind === 'divine';
+      if (isPrimary || this.isInAttackArc(de.bossX, de.bossY, reachX, reachY, 82, 76)) {
+        hit = true;
+        hitHostile = true;
+        const dmg = Math.max(10, Math.round(baseDmg * 1.15));
+        de.bossHp = Math.max(0, de.bossHp - dmg);
+        this.shakeTimer = Math.max(this.shakeTimer, 0.14);
+        this.shakeStrength = 3.8;
+        this.spawnFloatingText(de.bossX, de.bossY - 96, `-${dmg}`, '#fff0a8');
+        this.spawnParticles(de.bossX, de.bossY - 48, '#ffe680', 12, 85);
+        if (de.bossHp <= 0) {
+          this.handleDivineDefeated();
         }
       }
     }
@@ -7259,6 +8769,26 @@ export class ElariaEngine {
     if (this.smokeStealthTimer > 0) this.smokeStealthTimer = Math.max(0, this.smokeStealthTimer - dt);
     if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
     if (this.attackBuffTimer > 0) this.attackBuffTimer = Math.max(0, this.attackBuffTimer - dt);
+    if (this.shieldFlashTimer > 0) this.shieldFlashTimer = Math.max(0, this.shieldFlashTimer - dt);
+    // Tick Perisai Tak Kasat Mata & Relic Kuno cooldown (persisted in civilization.mythicState)
+    const msTick = this.civilization.mythicState;
+    if (msTick) {
+      if (msTick.activeShieldTimer > 0) {
+        msTick.activeShieldTimer = Math.max(0, msTick.activeShieldTimer - dt);
+        if (msTick.activeShieldTimer === 0 && msTick.shieldHitsRemaining > 0) {
+          msTick.shieldHitsRemaining = 0;
+          this.showToast('Perisai Tak Kasat Mata mereda.');
+        }
+      }
+      if (msTick.shieldCooldownTimer > 0) {
+        msTick.shieldCooldownTimer = Math.max(0, msTick.shieldCooldownTimer - dt);
+      }
+    }
+    // Tick active Hero NPC combat skill VFX
+    for (let vi = this.heroSkillVfx.length - 1; vi >= 0; vi--) {
+      this.heroSkillVfx[vi].life -= dt;
+      if (this.heroSkillVfx[vi].life <= 0) this.heroSkillVfx.splice(vi, 1);
+    }
     // Step active Hunter's Snare traps (cap 12)
     for (let ti = this.activeTraps.length - 1; ti >= 0; ti--) {
       const trap = this.activeTraps[ti];
@@ -7337,6 +8867,112 @@ export class ElariaEngine {
         }
       } else {
         this.sleepFade = Math.max(0, this.sleepFade - dt * 1.1);
+      }
+    }
+
+    // Prison iron-bar transition animation timer
+    if (this.prisonAnimTimer > 0) {
+      this.prisonAnimTimer = Math.max(0, this.prisonAnimTimer - dt);
+      if (this.prisonAnimTimer <= 0) this.prisonAnimMode = 'none';
+    }
+    // Coup deposition animation timer
+    if (this.coupAnimTimer > 0) {
+      this.coupAnimTimer = Math.max(0, this.coupAnimTimer - dt);
+    }
+    if (this.funeralEvent && this.funeralEvent.active) {
+      this.funeralEvent.timer = Math.max(0, this.funeralEvent.timer - dt);
+      if (this.funeralEvent.timer <= 0) {
+        this.funeralEvent = null;
+        this.hudSlowCacheDirty = true;
+      }
+    }
+    // Royal Guard escort/combat allies update + royal greetings / guard reaction cooldowns
+    if (this.royalGuardAlertCooldown > 0) this.royalGuardAlertCooldown = Math.max(0, this.royalGuardAlertCooldown - dt);
+    if (this.royalGreetingCooldown > 0) this.royalGreetingCooldown = Math.max(0, this.royalGreetingCooldown - dt);
+    if (this.guardAngryKingCooldown > 0) this.guardAngryKingCooldown = Math.max(0, this.guardAngryKingCooldown - dt);
+    if (this.royalGreetingNpcCooldowns.size > 0) {
+      for (const [npcId, cd] of this.royalGreetingNpcCooldowns) {
+        const next = cd - dt;
+        if (next <= 0) this.royalGreetingNpcCooldowns.delete(npcId);
+        else this.royalGreetingNpcCooldowns.set(npcId, next);
+      }
+    }
+    if (this.mode === 'PLAYING' && !this.activeInteriorId && this.royalGuardUnits.length > 0) {
+      this.updateRoyalGuards(dt);
+    }
+    if (this.mode === 'PLAYING' && !this.activeInteriorId && this.family.children.length > 0) {
+      this.updateOutdoorPlayerChildren(dt);
+    }
+    if (
+      this.mode === 'PLAYING' &&
+      !this.activeInteriorId &&
+      !this.civilization.skyRealm?.active &&
+      this.isPlayerKing() &&
+      this.royalGreetingCooldown <= 0
+    ) {
+      this.checkRoyalGreetingProximity();
+    }
+
+    // Real-time prison sentence countdown (works alongside sleeping in the cell bed!)
+    if (this.mode === 'PLAYING' && this.ecosystem.empire?.law.playerPrison.jailed) {
+      const pp = this.ecosystem.empire.law.playerPrison;
+      if (typeof pp.remainingRealSec !== 'number') pp.remainingRealSec = Math.max(45, pp.remainingDays * 45);
+      pp.remainingRealSec = Math.max(0, pp.remainingRealSec - dt);
+      if (pp.remainingRealSec <= 0) {
+        this.releasePlayerFromPrison('Masa hukuman penjara selesai — kamu kembali ke lokasi semula!');
+      }
+    }
+
+    // Update directed white-gold Hero blessing beam & Divine shockwave VFX
+    if (this.divineBeam && this.divineBeam.active) {
+      this.divineBeam.life -= dt;
+      if (this.divineBeam.life <= 0) this.divineBeam = null;
+    }
+    if (this.divineShockwaveVfx) {
+      this.divineShockwaveVfx.life -= dt;
+      const p = 1 - Math.max(0, this.divineShockwaveVfx.life / this.divineShockwaveVfx.maxLife);
+      this.divineShockwaveVfx.radius = this.divineShockwaveVfx.maxRadius * p;
+      if (this.divineShockwaveVfx.life <= 0) this.divineShockwaveVfx = null;
+    }
+    if (this.skyRealmHurtCooldown > 0) {
+      this.skyRealmHurtCooldown = Math.max(0, this.skyRealmHurtCooldown - dt);
+    }
+
+    // Dedicated Sky Realm ("Alam Dewa") escape sequence above the clouds
+    if (this.mode === 'PLAYING' && this.civilization.skyRealm?.active) {
+      this.updateSkyRealm(dt);
+      return;
+    }
+
+    // Manifested Divine Boss combat & attack patterns
+    if (this.mode === 'PLAYING' && this.civilization.divineEntity?.manifested && !this.activeInteriorId) {
+      this.updateDivineBoss(dt);
+    }
+
+    // Hidden Divine entity ("Voice of the Divine") periodic whisper check (strict cooldown, no sprite!)
+    if (this.mode === 'PLAYING') {
+      this.divineCheckAccum += dt;
+      if (this.divineCheckAccum >= 30) {
+        this.divineCheckAccum = 0;
+        const lw = this.ecosystem.livingWorld;
+        const cr = this.village.criminalRecord;
+        const whisper = maybeTriggerDivineWhisper(this.civilization, {
+          nowSec: this.playTimeSeconds,
+          day: this.day,
+          isNight: isNightHour(this.minute),
+          isAntiHero: Boolean(lw?.moralAlignment.isAntiHero),
+          goodDeeds: lw?.moralAlignment.goodDeeds ?? 0,
+          evilDeeds: lw?.moralAlignment.evilDeeds ?? 0,
+          wantedLevel: Math.max(cr?.wantedLevel ?? 0, this.ecosystem.empire?.law.wantedLevel ?? 0),
+          jailed: Boolean(this.ecosystem.empire?.law.playerPrison.jailed),
+          murders: cr?.murders ?? 0,
+          enslavements: cr?.enslavements ?? 0,
+          imperialRecognized: this.civilization.imperialHero?.status === 'recognized',
+        });
+        if (whisper) {
+          sound.playClick();
+          this.showBanner('rare', 'Suara dari Langit', whisper.message);
+        }
       }
     }
 
@@ -7558,10 +9194,9 @@ export class ElariaEngine {
           this.player.isDiving = false;
           this.player.diveTimer = 0;
           this.activityBar = null;
-          this.player.hp = Math.max(0, this.player.hp - 8);
-          this.spawnFloatingText(this.player.x, this.player.y - 34, 'Out of Air! -8', '#63d1ff');
-          sound.playHit();
-          if (this.player.hp <= 0) this.handleFaint();
+          const taken = this.applyDamageToPlayer(8, { countAsShieldHit: false, label: 'Out of Air!', color: '#63d1ff', source: 'environment' });
+          if (taken > 0) sound.playHit();
+          if (this.player.hp <= 0) this.handleFaint('environment');
         } else if (this.player.diveTimer <= 0) {
           this.player.isDiving = false;
           this.activityBar = null;
@@ -7664,12 +9299,12 @@ export class ElariaEngine {
       if (this.player.isSwimming) {
         this.player.stamina = Math.max(0, this.player.stamina - dt * (this.player.moving ? 4.2 : 1.6));
         if (this.player.stamina <= 0) {
-          this.player.hp = Math.max(0, this.player.hp - dt * 6);
+          this.applyDamageToPlayer(dt * 6, { countAsShieldHit: false, silent: true, label: 'Drowning', source: 'environment' });
           if (Math.random() < dt * 2.5) {
             this.spawnFloatingText(this.player.x, this.player.y - 34, 'Drowning!', '#63d1ff');
             sound.playSplash();
           }
-          if (this.player.hp <= 0) this.handleFaint();
+          if (this.player.hp <= 0) this.handleFaint('environment');
         }
       } else if (canSprint) {
         const sMods = getSeasonalModifiers(this.season);
@@ -7786,6 +9421,9 @@ export class ElariaEngine {
       this.crimeAlertTimer,
       (b) => {
         this.ensureVillageInteriors();
+        if (b.type === 'farmer_house') {
+          ensureFarmerGardens(this.village, this.world, this.day, (tx, ty) => this.chunks.markTileDirty(tx, ty));
+        }
         this.showBanner('levelup', 'Village Built!', `Elaria Village completed a ${b.type.replace('_', ' ')}!`);
         if (this.village.buildings.filter((x) => x.stage >= 4).length >= 3) {
           this.unlockAchievement('village_founder');
@@ -7809,12 +9447,12 @@ export class ElariaEngine {
         }
       },
       (dmg) => {
+        if (this.civilization.divineEntity?.manifested || this.isPlayerKing()) return;
         if (this.player.invulnTimer <= 0 && !this.activeInteriorId) {
-          this.player.hp = Math.max(0, this.player.hp - dmg);
           this.player.invulnTimer = 0.65;
-          sound.playHit();
-          this.spawnFloatingText(this.player.x, this.player.y - 34, `Guard -${dmg}`, '#ff8a80');
-          if (this.player.hp <= 0) this.handleFaint();
+          const taken = this.applyDamageToPlayer(dmg, { label: 'Guard', color: '#ff8a80', source: 'guard' });
+          if (taken > 0) sound.playHit();
+          if (this.player.hp <= 0) this.handleFaint('guard');
         }
       },
       (b, dmg) => {
@@ -7830,7 +9468,15 @@ export class ElariaEngine {
       this.ecosystem.panicMode,
       this.ecosystem.panicPhase ?? 'calm',
       this.ecosystem.elfCiv?.villageDefenseBoost ?? 0,
-      this.ecosystem.elfCiv?.evacuationActive ?? false
+      this.ecosystem.elfCiv?.evacuationActive ?? false,
+      this.isPlayerKing(),
+      (guard) => {
+        if (this.guardAngryKingCooldown <= 0) {
+          this.guardAngryKingCooldown = 8;
+          this.spawnFloatingText(guard.x, guard.y - 40, '!', '#ff944d');
+          this.showToast(`Guard ${guard.name}: "Yang Mulia, hamba murka... namun kami tak berani menyentuh Raja!"`);
+        }
+      }
     );
     if (!this.achievements.village_founder?.unlocked) {
       let doneCnt = 0;
@@ -7853,11 +9499,12 @@ export class ElariaEngine {
           this.lavaTick += dt;
           if (this.lavaTick >= 0.7) {
             this.lavaTick = 0;
-            this.player.hp = Math.max(0, this.player.hp - 7);
-            this.spawnFloatingText(this.player.x, this.player.y - 30, 'Burn -7', '#ff7b3b');
-            this.spawnParticles(this.player.x, this.player.y, '#ff8e3c', 6, 48);
-            sound.playHit();
-            if (this.player.hp <= 0) this.handleFaint();
+            const taken = this.applyDamageToPlayer(7, { countAsShieldHit: false, label: 'Burn', color: '#ff7b3b', source: 'environment' });
+            if (taken > 0) {
+              this.spawnParticles(this.player.x, this.player.y, '#ff8e3c', 6, 48);
+              sound.playHit();
+            }
+            if (this.player.hp <= 0) this.handleFaint('environment');
           }
         } else {
           this.lavaTick = 0;
@@ -8274,11 +9921,14 @@ export class ElariaEngine {
           ) {
             if (distPlayer < 24 && a.hurtTimer <= 0.05 && this.player.invulnTimer <= 0) {
               const dmg = a.kind === 'anaconda' ? 11 : 5;
-              this.player.hp = Math.max(0, this.player.hp - dmg);
               this.player.invulnTimer = 1.05;
-              sound.playHit();
-              this.spawnFloatingText(this.player.x, this.player.y - 34, `${a.kind === 'anaconda' ? 'Anaconda' : 'Snake'} -${dmg}`, '#ff9494');
-              if (this.player.hp <= 0) this.handleFaint();
+              const taken = this.applyDamageToPlayer(dmg, {
+                label: a.kind === 'anaconda' ? 'Anaconda' : 'Snake',
+                color: '#ff9494',
+                source: 'animal',
+              });
+              if (taken > 0) sound.playHit();
+              if (this.player.hp <= 0) this.handleFaint('animal');
             } else if (a.kind === 'anaconda' && distPlayer < 95) {
               a.state = 'stalk';
               const sp = 56;
@@ -8569,6 +10219,17 @@ export class ElariaEngine {
       activeMonsters++;
       if (m.hurtTimer > 0) m.hurtTimer = Math.max(0, m.hurtTimer - dt);
       if (m.attackCooldown > 0) m.attackCooldown = Math.max(0, m.attackCooldown - dt);
+      if (m.stunTimer && m.stunTimer > 0) {
+        m.stunTimer = Math.max(0, m.stunTimer - dt);
+        m.vx = 0;
+        m.vy = 0;
+        continue;
+      }
+      if (this.isEntityKneeling(m.x, m.y)) {
+        m.vx = 0;
+        m.vy = 0;
+        continue;
+      }
 
       const isNear = dSqToPlayer <= NEAR_MONSTER_SQ || this.village.raidActive || Boolean(def.isBoss);
       if (!isNear) {
@@ -8631,16 +10292,18 @@ export class ElariaEngine {
             const rawDmg = def.damage * dayScale * (isNight && !def.isBoss ? 1.15 : 1);
             // Fair mitigation: never one-shot above 38% of maxHp
             const mitigated = Math.max(4, Math.min(Math.round(this.player.maxHp * 0.38), Math.round(rawDmg * (1 - defense * 0.01))));
-            this.player.hp = Math.max(0, this.player.hp - mitigated);
+            const taken = this.applyDamageToPlayer(mitigated, { color: '#ff5e5e', source: 'monster', label: MONSTER_DEFS[m.kind]?.name ?? 'Monster' });
             this.lastAttackerMonsterId = m.id;
             this.lastAttackerStalker = false;
             this.lastAttackerTimer = 6.0;
-            this.shakeTimer = 0.16;
-            this.shakeStrength = def.isBoss ? 5 : 3;
-            sound.playHit();
-            this.spawnFloatingText(this.player.x, this.player.y - 34, `-${mitigated}`, '#ff5e5e');
-            this.spawnParticles(this.player.x, this.player.y - 12, '#ff6e6e', 8, 60);
-            if (this.player.hp <= 0) this.handleFaint();
+            this.onPlayerDamagedBy({ kind: 'monster', id: m.id });
+            if (taken > 0) {
+              this.shakeTimer = 0.16;
+              this.shakeStrength = def.isBoss ? 5 : 3;
+              sound.playHit();
+              this.spawnParticles(this.player.x, this.player.y - 12, '#ff6e6e', 8, 60);
+            }
+            if (this.player.hp <= 0) this.handleFaint('monster');
             this.emitHud();
           }
         } else {
@@ -8779,6 +10442,12 @@ export class ElariaEngine {
     st.phase += dt * (st.behavior === 'telegraph' ? 8 : 3.4);
     if (st.hurtTimer > 0) st.hurtTimer = Math.max(0, st.hurtTimer - dt);
     if (st.attackCooldown > 0) st.attackCooldown = Math.max(0, st.attackCooldown - dt);
+    if (st.stunTimer && st.stunTimer > 0) {
+      st.stunTimer = Math.max(0, st.stunTimer - dt);
+      st.vx = 0;
+      st.vy = 0;
+      return;
+    }
     if (st.distractTimer > 0) {
       st.distractTimer = Math.max(0, st.distractTimer - dt);
       if (st.distractTimer <= 0 && st.behavior === 'distracted') st.behavior = 'stalking';
@@ -8819,16 +10488,18 @@ export class ElariaEngine {
         if (d < 46 && this.player.invulnTimer <= 0 && !playerInLight) {
           const def = this.getDefense();
           const dmg = Math.max(10, Math.min(Math.round(this.player.maxHp * 0.36), Math.round(28 * (1 - def * 0.01))));
-          this.player.hp = Math.max(0, this.player.hp - dmg);
           this.lastAttackerStalker = true;
           this.lastAttackerMonsterId = null;
           this.lastAttackerTimer = 7.0;
           this.player.invulnTimer = 0.75;
-          this.shakeTimer = 0.25;
-          this.shakeStrength = 5;
-          sound.playHit();
-          this.spawnFloatingText(this.player.x, this.player.y - 36, `-${dmg}`, '#ff4a6b');
-          if (this.player.hp <= 0) this.handleFaint();
+          const taken = this.applyDamageToPlayer(dmg, { color: '#ff4a6b', source: 'stalker', label: 'The Stalker' });
+          this.onPlayerDamagedBy({ kind: 'stalker', id: 'stalker' });
+          if (taken > 0) {
+            this.shakeTimer = 0.25;
+            this.shakeStrength = 5;
+            sound.playHit();
+          }
+          if (this.player.hp <= 0) this.handleFaint('stalker');
         }
         st.behavior = 'recoiling';
         st.attackCooldown = 2.6;
@@ -9079,6 +10750,10 @@ export class ElariaEngine {
   private render(): void {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
+    if (this.civilization.skyRealm?.active) {
+      this.renderSkyRealm(ctx);
+      return;
+    }
     if (this.activeInteriorId) {
       const intr = this.interiors.get(this.activeInteriorId);
       if (intr) {
@@ -9114,7 +10789,9 @@ export class ElariaEngine {
           intr,
           this.player,
           spouse,
-          intr.ownerType === 'player' ? this.family.children : [],
+          intr.ownerType === 'player'
+            ? this.family.children.filter((c) => c.alive !== false && c.isInsideHouse === true)
+            : [],
           this.worldAnimTime,
           isNightHour(this.minute),
           sel,
@@ -9125,6 +10802,26 @@ export class ElariaEngine {
           this.dpr,
           ownerNpc
         );
+        if (intr.isPrisonCell) {
+          // Subtle iron cell bars along top wall & HUD reminder
+          ctx.save();
+          ctx.fillStyle = 'rgba(28, 34, 42, 0.72)';
+          const barGap = Math.max(24, Math.floor(this.viewWidth / 14));
+          for (let bx = barGap; bx < this.viewWidth; bx += barGap) {
+            ctx.fillRect(bx, 0, 5, Math.floor(this.viewHeight * 0.16));
+          }
+          ctx.fillRect(0, Math.floor(this.viewHeight * 0.16), this.viewWidth, 6);
+          ctx.restore();
+        }
+        if (this.divineBeam?.active && intr.ownerType === 'player') {
+          const alpha = Math.max(0, Math.min(1, this.divineBeam.life / this.divineBeam.maxLife)) * 0.35;
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 255, 240, ${alpha})`;
+          ctx.fillRect(Math.floor(this.viewWidth * 0.42), 0, Math.floor(this.viewWidth * 0.16), Math.floor(this.viewHeight * 0.68));
+          ctx.restore();
+        }
+        this.renderPrisonTransitionBars(ctx);
+        this.renderCoupAnimation(ctx);
         return;
       }
     }
@@ -9226,6 +10923,60 @@ export class ElariaEngine {
         const stage = ratio >= 1 ? 3 : ratio >= 0.62 ? 2 : ratio >= 0.28 ? 1 : 0;
         const sprites = this.atlas.crops[fp.cropId];
         if (sprites) ctx.drawImage(sprites[stage], pxX, pxY - 2);
+      }
+    }
+
+    // Reset zero-GC overhead label stagger tracker every frame
+    this.overheadLabelCount = 0;
+
+    // Draw Village Cemetery ground plot (physical gravestones & hero mini-statues are Y-sorted in renderQueue!)
+    if (this.village.cemetery) {
+      drawVillageCemeteryGround(
+        ctx,
+        this.village.cemetery,
+        camX,
+        camY,
+        viewWWorld,
+        viewHWorld,
+        interpPx,
+        interpPy
+      );
+    }
+    if (this.funeralEvent && this.funeralEvent.active) {
+      drawFuneralWeepingOverlay(ctx, this.funeralEvent, camX, camY, this.worldAnimTime);
+    }
+
+    // Draw Farmer backyard rectangular garden crops (bound to Farmer's house!)
+    if (Array.isArray(this.village.farmerGardens)) {
+      for (let gi = 0; gi < this.village.farmerGardens.length; gi++) {
+        const plot = this.village.farmerGardens[gi];
+        if (
+          plot.tx + plot.width < startTx ||
+          plot.tx > endTx ||
+          plot.ty + plot.height < startTy ||
+          plot.ty > endTy
+        ) {
+          continue;
+        }
+        // Subtle wooden corner stakes bounding the backyard plot
+        const gx = plot.tx * TILE_SIZE;
+        const gy = plot.ty * TILE_SIZE;
+        ctx.fillStyle = '#5e3c23';
+        ctx.fillRect(gx - 2, gy - 2, 4, 6);
+        ctx.fillRect(gx + plot.width * TILE_SIZE - 2, gy - 2, 4, 6);
+        ctx.fillRect(gx - 2, gy + plot.height * TILE_SIZE - 4, 4, 6);
+        ctx.fillRect(gx + plot.width * TILE_SIZE - 2, gy + plot.height * TILE_SIZE - 4, 4, 6);
+        for (let ci = 0; ci < plot.cells.length; ci++) {
+          const c = plot.cells[ci];
+          const tx = plot.tx + c.dx;
+          const ty = plot.ty + c.dy;
+          if (tx < startTx || tx > endTx || ty < startTy || ty > endTy) continue;
+          const sprites = this.atlas.crops[c.cropId];
+          if (sprites) {
+            const st = Math.max(0, Math.min(3, Math.floor(c.stage)));
+            ctx.drawImage(sprites[st], tx * TILE_SIZE, ty * TILE_SIZE - 2);
+          }
+        }
       }
     }
 
@@ -9335,6 +11086,14 @@ export class ElariaEngine {
     for (const b of this.village.buildings) {
       if (b.tx < startTx - 2 || b.tx > endTx + 2 || b.ty < startTy - 2 || b.ty > endTy + 3) continue;
       this.pushRenderEntry((b.ty + 0.92) * TILE_SIZE, 'building', b);
+    }
+
+    // Physical graves in Makam Elaria (Y-sorted so trees/NPCs/player layer cleanly around tombstones!)
+    if (this.village.cemetery && Array.isArray(this.village.cemetery.graves)) {
+      for (const g of this.village.cemetery.graves) {
+        if (g.x < camX - 48 || g.x > camX + viewWWorld + 48 || g.y < camY - 48 || g.y > camY + viewHWorld + 48) continue;
+        this.pushRenderEntry(g.y + 4, 'grave', g);
+      }
     }
 
     // Autonomous villagers (skip abducted captives)
@@ -9462,7 +11221,7 @@ export class ElariaEngine {
             vy + 6,
             v.dir,
             v.animTime,
-            Math.hypot(v.targetX - v.x, v.targetY - v.y) > 4,
+            isVillagerActuallyMoving(v),
             v.appearance,
             0,
             'hand',
@@ -9485,26 +11244,49 @@ export class ElariaEngine {
             ctx.fillRect(vx - 5, vy - 12, 10, 3);
             ctx.fillRect(vx + 2, vy - 9, 2, 4);
           }
-          const panicJitter = v.panicTimer && v.panicTimer > 0 ? Math.round(Math.sin(this.worldAnimTime * 28 + vx) * 1.4) : 0;
+          const surrenderJitter = v.surrendered ? Math.round(Math.sin(this.worldAnimTime * 36 + vx) * 1.6) : 0;
+          const panicJitter = (v.panicTimer && v.panicTimer > 0 ? Math.round(Math.sin(this.worldAnimTime * 28 + vx) * 1.4) : 0) + surrenderJitter;
           ctx.fillStyle =
-            v.panicTimer && v.panicTimer > 0
-              ? '#ff574a'
-              : v.profession === 'guard'
-                ? '#ff9d94'
-                : v.angryTimer && v.angryTimer > 0
-                  ? '#ff6b6b'
-                  : '#e6f5ff';
+            v.surrendered
+              ? '#ffffff'
+              : v.panicTimer && v.panicTimer > 0
+                ? '#ff574a'
+                : v.profession === 'guard'
+                  ? '#ff9d94'
+                  : v.angryTimer && v.angryTimer > 0
+                    ? '#ff6b6b'
+                    : '#e6f5ff';
           const vLabel =
-            v.panicTimer && v.panicTimer > 0 && v.profession !== 'guard'
-              ? `! ${v.name}`
-              : v.angryTimer && v.angryTimer > 0
+            v.surrendered
+              ? `🏳 ${v.name}`
+              : v.panicTimer && v.panicTimer > 0 && v.profession !== 'guard'
                 ? `! ${v.name}`
-                : v.name;
-          ctx.fillText(vLabel, vx + panicJitter, vy - 34);
-          if (v.isEvacuating && v.profession !== 'guard') {
-            ctx.fillStyle = '#ffdf4a';
-            ctx.fillText('EVAKUASI!', vx + panicJitter, vy - 44);
+                : v.angryTimer && v.angryTimer > 0
+                  ? `! ${v.name}`
+                  : v.name;
+          const vKneeling = this.isEntityKneeling(v.x, v.y);
+          const vAlerting = Boolean(v.surrendered || (v.panicTimer && v.panicTimer > 0) || (v.angryTimer && v.angryTimer > 0) || v.isEvacuating || vKneeling);
+          const vNearPlayer = (v.x - interpPx) * (v.x - interpPx) + (v.y - interpPy) * (v.y - interpPy) < 128 * 128;
+          if (vNearPlayer || vAlerting) {
+            const clampedVx = Math.max(camX + 26, Math.min(camX + viewWWorld - 26, vx + panicJitter));
+            const vLabelY = this.placeOverheadLabelY(clampedVx, vy - 34, Math.max(18, vLabel.length * 2.7), 9);
+            ctx.fillText(vLabel, clampedVx, vLabelY);
+            if (vKneeling) {
+              ctx.fillStyle = '#ffe680';
+              ctx.fillText('BERLUTUT', clampedVx, vLabelY - 10);
+            } else if (v.surrendered) {
+              ctx.fillStyle = '#fde68a';
+              ctx.fillText('MENYERAH!', clampedVx, vLabelY - 10);
+            } else if (v.isEvacuating && v.profession !== 'guard') {
+              ctx.fillStyle = '#ffdf4a';
+              ctx.fillText('EVAKUASI!', clampedVx, vLabelY - 10);
+            }
           }
+          break;
+        }
+        case 'grave': {
+          const gr = entry.ref as GraveRecord;
+          drawGraveSprite(ctx, gr, interpPx, interpPy, this.worldAnimTime);
           break;
         }
         case 'npc': {
@@ -9526,8 +11308,9 @@ export class ElariaEngine {
             false,
             false
           );
+          const rLabelY = this.placeOverheadLabelY(nx, ny - 34, 18, 9);
           ctx.fillStyle = '#fff5b8';
-          ctx.fillText('Rowan', nx, ny - 34);
+          ctx.fillText('Rowan', nx, rLabelY);
           break;
         }
         case 'monster': {
@@ -9544,6 +11327,12 @@ export class ElariaEngine {
             ctx.fillStyle = isBoss ? '#5ce1e6' : '#e84848';
             ctx.fillRect(mx - bw / 2 + 1, by + 1, (bw - 2) * Math.max(0, m.hp / m.maxHp), 2);
           }
+          if (m.stunTimer && m.stunTimer > 0) {
+            drawStunStars(ctx, mx, my - (isBoss ? 58 : 34), this.worldAnimTime);
+          }
+          if (this.isEntityKneeling(m.x, m.y)) {
+            drawKneelingMarker(ctx, mx, my - (isBoss ? 64 : 40), this.worldAnimTime);
+          }
           break;
         }
         case 'stalker': {
@@ -9556,6 +11345,9 @@ export class ElariaEngine {
             ctx.fillRect(sx - 16, sy - 68, 32, 4);
             ctx.fillStyle = '#a86bff';
             ctx.fillRect(sx - 15, sy - 67, 30 * Math.max(0, s.hp / s.maxHp), 2);
+          }
+          if (s.stunTimer && s.stunTimer > 0) {
+            drawStunStars(ctx, sx, sy - 74, this.worldAnimTime);
           }
           break;
         }
@@ -9609,6 +11401,14 @@ export class ElariaEngine {
             false
           );
           ctx.globalAlpha = 1;
+          drawInvisibleShieldOnPlayer(
+            ctx,
+            pDrawX,
+            pDrawY,
+            this.worldAnimTime,
+            (this.civilization.mythicState?.activeShieldTimer ?? 0) > 0,
+            this.shieldFlashTimer
+          );
           break;
         }
         case 'drop': {
@@ -9671,6 +11471,9 @@ export class ElariaEngine {
         ctx.fillStyle = g.isRaider ? '#ff574a' : '#7ac756';
         ctx.fillRect(bx + 1, by + 1, Math.max(0, Math.round(18 * (g.hp / g.maxHp))), 1);
       }
+      if (g.stunTimer && g.stunTimer > 0) {
+        drawStunStars(ctx, gx, gy - 34, this.worldAnimTime);
+      }
     }
     // Elf Settlements & Active Elf NPCs (strict viewport culling)
     const elfSettles = this.ecosystem.elfCiv?.settlements ?? [];
@@ -9701,6 +11504,9 @@ export class ElariaEngine {
         ctx.fillRect(ex - 10, ey - 32, 20, 3);
         ctx.fillStyle = e.isRaider ? '#ff4a6b' : e.isAlliedAid ? '#52d6b6' : '#c75eff';
         ctx.fillRect(ex - 9, ey - 31, Math.max(0, Math.round(18 * (e.hp / e.maxHp))), 1);
+      }
+      if (e.stunTimer && e.stunTimer > 0) {
+        drawStunStars(ctx, ex, ey - 37, this.worldAnimTime);
       }
     }
     const ecoDragons = this.ecosystem.dragons;
@@ -9794,9 +11600,18 @@ export class ElariaEngine {
         const ndx = n.x - this.player.x;
         const ndy = n.y - this.player.y;
         const ndSq = ndx * ndx + ndy * ndy;
-        const nearPlayer = ndSq < 12100;
+        const nearPlayer = ndSq < 110 * 110;
         const distLod: 0 | 1 = ndSq > 90000 ? 1 : 0;
-        drawSettlementNpcSprite(ctx, n, snapRelX(n.x), snapRelY(n.y), this.worldAnimTime, isWinNpc, nearPlayer, distLod);
+        const snx = snapRelX(n.x);
+        const sny = snapRelY(n.y);
+        let labelOffsetY = 0;
+        if (nearPlayer && distLod === 0 && !(n.speechText && n.speechTimer && n.speechTimer > 0)) {
+          const baseLabelY = Math.round(sny) - 27;
+          const clampedSnx = Math.max(camX + 28, Math.min(camX + viewWWorld - 28, snx));
+          const placedY = this.placeOverheadLabelY(clampedSnx, baseLabelY, Math.max(24, n.name.length * 2.5), 9);
+          labelOffsetY = placedY - baseLabelY;
+        }
+        drawSettlementNpcSprite(ctx, n, snx, sny, this.worldAnimTime, isWinNpc, nearPlayer, distLod, labelOffsetY);
       }
     }
 
@@ -9814,14 +11629,46 @@ export class ElariaEngine {
       drawNpcHeroSprite(ctx, activeHero, snapRelX(activeHero.x), snapRelY(activeHero.y), this.worldAnimTime, hdx * hdx + hdy * hdy < 16900);
     }
 
+    // Outdoor Player Children & Descendants (rendered directly from family registry so culling never skips them!)
+    for (let ci = 0; ci < this.family.children.length; ci++) {
+      const ch = this.family.children[ci];
+      if (ch.alive === false || ch.isInsideHouse) continue;
+      const wx = ch.worldX ?? ch.x;
+      const wy = ch.worldY ?? ch.y;
+      if (
+        wx >= camX - 120 &&
+        wx <= camX + viewWWorld + 120 &&
+        wy >= camY - 120 &&
+        wy <= camY + viewHWorld + 120
+      ) {
+        drawChildSprite(ctx, ch, this.worldAnimTime, snapRelX(wx), snapRelY(wy));
+      }
+    }
+
+    // Hero NPC Combat Skill VFX (AoE shockwaves, dash trails, barrier pulses, stun bursts)
+    for (let vi = 0; vi < this.heroSkillVfx.length; vi++) {
+      const vfx = this.heroSkillVfx[vi];
+      drawHeroSkillVfx(
+        ctx,
+        vfx,
+        snapRelX(vfx.x),
+        snapRelY(vfx.y),
+        vfx.toX !== undefined ? snapRelX(vfx.toX) : undefined,
+        vfx.toY !== undefined ? snapRelY(vfx.toY) : undefined
+      );
+    }
+
     // Friendly Mythic Night Guide (Luminous Stag) & Glowing Sprites/Butterflies
     if (this.luminousStag.active) {
+      const nearStag =
+        Math.hypot(this.luminousStag.x - this.player.x, this.luminousStag.y - this.player.y) <= 72;
       drawLuminousStagSprite(
         ctx,
         this.luminousStag,
         snapRelX(this.luminousStag.x),
         snapRelY(this.luminousStag.y),
-        this.worldAnimTime
+        this.worldAnimTime,
+        nearStag
       );
     }
     for (let si = 0; si < this.glowingSprites.length; si++) {
@@ -9984,6 +11831,73 @@ export class ElariaEngine {
       ctx.restore();
     }
 
+    // Directed white-gold blessing beam anchored strictly to the blessed Hero house
+    if (this.divineBeam?.active) {
+      drawDivineBeamVfx(ctx, this.divineBeam, this.divineBeam.targetX, this.divineBeam.targetY, this.worldAnimTime);
+    }
+
+    // Manifested colossal dragon-sized humanoid Divine Boss & attack telegraphs
+    const divBoss = this.civilization.divineEntity;
+    if (divBoss && divBoss.manifested) {
+      if (divBoss.bossTelegraphTimer > 0 && divBoss.bossTelegraphType === 'lance') {
+        const pulse = 0.4 + Math.sin(this.worldAnimTime * 22) * 0.25;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 250, 190, ${pulse})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(divBoss.bossTelegraphX, divBoss.bossTelegraphY, 34, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255, 240, 140, ${pulse * 0.28})`;
+        ctx.beginPath();
+        ctx.arc(divBoss.bossTelegraphX, divBoss.bossTelegraphY, 34, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      if (this.divineShockwaveVfx) {
+        const sv = this.divineShockwaveVfx;
+        const a = Math.max(0, sv.life / sv.maxLife);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 232, 130, ${a * 0.85})`;
+        ctx.lineWidth = 4 * a + 1;
+        ctx.beginPath();
+        ctx.arc(sv.x, sv.y, sv.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawDivineBossSprite(ctx, divBoss, divBoss.bossX, divBoss.bossY, this.worldAnimTime);
+    }
+
+    // Active Royal Guard allies (golden-armored escorts/attackers)
+    for (const rg of this.royalGuardUnits) {
+      const gx = Math.round(rg.x);
+      const gy = Math.round(rg.y);
+      drawPlayerSprite(
+        ctx,
+        gx,
+        gy + 6,
+        rg.dir,
+        rg.anim,
+        Boolean(rg.moving),
+        { skin: '#f0caa6', hairStyle: 'short', hairColor: '#3a2b1f', shirtColor: '#b91c1c', pantsColor: '#374151' },
+        0,
+        'sword',
+        1,
+        false,
+        false,
+        false,
+        false
+      );
+      ctx.save();
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(gx - 5, gy - 25, 10, 4);
+      ctx.fillRect(gx - 2, gy - 29, 4, 4);
+      ctx.font = 'bold 6px "Silkscreen", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('PENGAWAL', gx, gy - 33);
+      ctx.restore();
+    }
+
     ctx.restore();
 
     // Subtle seasonal atmosphere tint & ambient seasonal particles (Spring petals, Summer sun, Autumn leaves, Winter snow)
@@ -10038,6 +11952,34 @@ export class ElariaEngine {
       ctx.fillStyle = `rgba(12, 16, 26, ${Math.min(1, this.sleepFade)})`;
       ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
     }
+    this.renderPrisonTransitionBars(ctx);
+    this.renderCoupAnimation(ctx);
+  }
+
+  private renderPrisonTransitionBars(ctx: CanvasRenderingContext2D): void {
+    if (this.prisonAnimTimer <= 0 || this.prisonAnimMode === 'none') return;
+    const t = 1 - Math.max(0, Math.min(1, this.prisonAnimTimer / this.prisonAnimDuration));
+    // Closing bars drop down 0 -> 1 -> hold; opening bars slide up 1 -> 0
+    const cover = this.prisonAnimMode === 'enter'
+      ? Math.min(1, t * 1.6)
+      : Math.max(0, 1 - t * 1.35);
+    const h = Math.floor(this.viewHeight * cover);
+    ctx.save();
+    ctx.fillStyle = `rgba(10, 14, 20, ${0.55 * cover})`;
+    ctx.fillRect(0, 0, this.viewWidth, h);
+    ctx.fillStyle = '#2c3642';
+    const gap = Math.max(28, Math.floor(this.viewWidth / 12));
+    for (let x = gap / 2; x < this.viewWidth; x += gap) {
+      ctx.fillRect(Math.floor(x), 0, 8, h);
+      ctx.fillStyle = '#4f5e6e';
+      ctx.fillRect(Math.floor(x) + 1, 0, 2, h);
+      ctx.fillStyle = '#2c3642';
+    }
+    if (h > 40) {
+      ctx.fillRect(0, Math.floor(h * 0.35), this.viewWidth, 8);
+      ctx.fillRect(0, Math.floor(h * 0.72), this.viewWidth, 8);
+    }
+    ctx.restore();
   }
 
   private renderWeatherOverlay(ctx: CanvasRenderingContext2D): void {
@@ -10576,6 +12518,12 @@ export class ElariaEngine {
       if (tribe) g.disposition = g.isRaider ? 'aggressive' : tribe.disposition;
       if (g.hurtTimer > 0) g.hurtTimer = Math.max(0, g.hurtTimer - dt);
       if (g.attackCooldown > 0) g.attackCooldown = Math.max(0, g.attackCooldown - dt);
+      if (g.stunTimer && g.stunTimer > 0) {
+        g.stunTimer = Math.max(0, g.stunTimer - dt);
+        g.vx = 0;
+        g.vy = 0;
+        continue;
+      }
       g.vx *= 0.85;
       g.vy *= 0.85;
 
@@ -10717,11 +12665,11 @@ export class ElariaEngine {
         g.attackCooldown = 1.15;
         const raw = g.role === 'chief' ? 12 : 7;
         const dmg = Math.max(2, raw - Math.floor(this.getDefense() * 0.5));
-        this.player.hp = Math.max(0, this.player.hp - dmg);
         this.player.invulnTimer = 0.55;
-        sound.playHit();
-        this.spawnFloatingText(this.player.x, this.player.y - 32, `-${dmg}`, '#ff847d');
-        if (this.player.hp <= 0) this.handleFaint();
+        const taken = this.applyDamageToPlayer(dmg, { color: '#ff847d', source: 'goblin', label: 'Goblin' });
+        this.onPlayerDamagedBy({ kind: 'goblin', id: g.id });
+        if (taken > 0) sound.playHit();
+        if (this.player.hp <= 0) this.handleFaint('goblin');
       }
     }
   }
@@ -11272,6 +13220,12 @@ export class ElariaEngine {
       const e = this.activeElves[i];
       if (e.hurtTimer > 0) e.hurtTimer = Math.max(0, e.hurtTimer - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      if (e.stunTimer && e.stunTimer > 0) {
+        e.stunTimer = Math.max(0, e.stunTimer - dt);
+        e.vx = 0;
+        e.vy = 0;
+        continue;
+      }
       e.vx *= 0.85;
       e.vy *= 0.85;
 
@@ -11438,11 +13392,11 @@ export class ElariaEngine {
       if (!e.fleeing && !e.isAlliedAid && (e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war') && pDistSq < 26 * 26 && e.attackCooldown <= 0 && this.player.invulnTimer <= 0) {
         e.attackCooldown = 1.15;
         const dmg = Math.max(3, (e.role === 'leader' ? 14 : 9) - Math.floor(this.getDefense() * 0.5));
-        this.player.hp = Math.max(0, this.player.hp - dmg);
         this.player.invulnTimer = 0.55;
-        sound.playHit();
-        this.spawnFloatingText(this.player.x, this.player.y - 32, `-${dmg}`, '#e3a8ff');
-        if (this.player.hp <= 0) this.handleFaint();
+        const taken = this.applyDamageToPlayer(dmg, { color: '#e3a8ff', source: 'elf', label: 'Elf' });
+        this.onPlayerDamagedBy({ kind: 'elf', id: e.id });
+        if (taken > 0) sound.playHit();
+        if (this.player.hp <= 0) this.handleFaint('elf');
       }
     }
   }
@@ -11478,11 +13432,11 @@ export class ElariaEngine {
       const reach = ab === 'wing_gust' ? 145 : ab === 'ground_slam' ? 120 : 155;
       if (pDistSq < reach * reach && this.player.invulnTimer <= 0) {
         const dmg = Math.max(6, d.damage - Math.floor(this.getDefense() * 0.65));
-        this.player.hp = Math.max(0, this.player.hp - dmg);
         this.player.invulnTimer = 0.75;
-        sound.playHit();
-        this.spawnFloatingText(this.player.x, this.player.y - 38, `${d.name.split(' ')[0]} -${dmg}`, '#ff6b4a');
-        if (this.player.hp <= 0) this.handleFaint();
+        const taken = this.applyDamageToPlayer(dmg, { label: d.name.split(' ')[0], color: '#ff6b4a', source: 'dragon' });
+        this.onPlayerDamagedBy({ kind: 'dragon', id: d.id });
+        if (taken > 0) sound.playHit();
+        if (this.player.hp <= 0) this.handleFaint('dragon');
       }
       if (vilX < 0) {
         vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
@@ -13125,92 +15079,260 @@ export class ElariaEngine {
     this.emitHud();
   }
 
+  /**
+   * Centralized damage pipeline for the player so "Perisai Tak Kasat Mata" (Relic Kuno)
+   * consistently absorbs combat hits and reduces environmental DoT across every source.
+   */
+  private applyDamageToPlayer(
+    rawDmg: number,
+    opts?: {
+      label?: string;
+      color?: string;
+      countAsShieldHit?: boolean;
+      silent?: boolean;
+      bypassShield?: boolean;
+      source?: PlayerDamageSource;
+    }
+  ): number {
+    if (rawDmg <= 0) return 0;
+    this.lastDamageSource = opts?.source ?? 'unknown';
+    this.lastDamageLabel = opts?.label ?? '';
+    this.civilization.lastDamageSource = this.lastDamageSource;
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const ms = this.civilization.mythicState!;
+
+    if (!opts?.bypassShield && ms.activeShieldTimer > 0) {
+      if (opts?.countAsShieldHit !== false && ms.shieldHitsRemaining > 0) {
+        ms.shieldHitsRemaining = Math.max(0, ms.shieldHitsRemaining - 1);
+        ms.shieldTotalBlocked += Math.round(rawDmg);
+        this.shieldFlashTimer = 0.45;
+        if (!opts?.silent) {
+          this.spawnFloatingText(this.player.x, this.player.y - 36, 'TERSERAP!', '#9ef4ff');
+          this.spawnParticles(this.player.x, this.player.y - 10, '#8ef5ff', 9, 64);
+          sound.playClick();
+        }
+        if (ms.shieldHitsRemaining <= 0) {
+          ms.activeShieldTimer = 0;
+          this.showToast('Perisai Tak Kasat Mata pecah setelah menahan 5 serangan!');
+        }
+        return 0;
+      } else {
+        // Continuous/environmental hazards reduced by 75%
+        const reduced = Math.max(opts?.silent ? 0.1 : 1, rawDmg * 0.25);
+        ms.shieldTotalBlocked += Math.round(rawDmg - reduced);
+        this.shieldFlashTimer = Math.max(this.shieldFlashTimer, 0.24);
+        this.player.hp = Math.max(0, this.player.hp - reduced);
+        if (!opts?.silent) {
+          const text = opts?.label ? `${opts.label} -${Math.round(reduced)} (75% Ditahan)` : `-${Math.round(reduced)} (Perisai)`;
+          this.spawnFloatingText(this.player.x, this.player.y - 34, text, '#8ef5ff');
+        }
+        return reduced;
+      }
+    }
+
+    this.player.hp = Math.max(0, this.player.hp - rawDmg);
+    if (!opts?.silent) {
+      const text = opts?.label ? `${opts.label} -${Math.round(rawDmg)}` : `-${Math.round(rawDmg)}`;
+      this.spawnFloatingText(this.player.x, this.player.y - 34, text, opts?.color ?? '#ff5e5e');
+    }
+    return rawDmg;
+  }
+
+  private pushHeroVfx(vfx: HeroSkillVfx): void {
+    if (this.heroSkillVfx.length >= 14) this.heroSkillVfx.shift();
+    this.heroSkillVfx.push(vfx);
+  }
+
+  private grantRelicKuno(sourceLabel: string): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const ms = this.civilization.mythicState!;
+    ms.lastRelicDropDay = this.day;
+    ms.relicDropsCount += 1;
+    const added = this.addItem('ancient_relic', 1, true);
+    if (!added) {
+      this.spawnDrop('ancient_relic', 1, this.player.x, this.player.y);
+    }
+    sound.playAchievement();
+    this.spawnParticles(this.player.x, this.player.y - 12, '#7df9ff', 24, 96);
+    this.spawnFloatingText(this.player.x, this.player.y - 42, '+Relic Kuno!', '#ffe680');
+    this.showBanner(
+      'rare',
+      'Relic Kuno Ditemukan!',
+      `${sourceLabel} menganugerahkan Relic Kuno. Aktifkan untuk Perisai Tak Kasat Mata.`
+    );
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  private interactWithLuminousStag(): void {
+    const stag = this.luminousStag;
+    if (!stag.active || stag.interacted) return;
+    stag.interacted = true;
+    stag.life = Math.max(stag.life, stag.maxLife - 4.2);
+
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const ms = this.civilization.mythicState!;
+
+    // Always reward the rare encounter with a generous spirit blessing
+    this.player.hp = Math.min(this.player.maxHp, this.player.hp + 28);
+    this.player.mana = Math.min(this.player.maxMana, this.player.mana + 40);
+    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 35);
+    this.spawnParticles(stag.x, stag.y - 12, '#a8f8ff', 22, 74);
+    sound.playLevelUp();
+
+    const relicEligible = this.day - ms.lastRelicDropDay >= RELIC_DROP_DAY_COOLDOWN;
+    const dropChance = ms.relicDropsCount === 0 ? 0.55 : 0.28;
+    if (relicEligible && Math.random() < dropChance) {
+      this.grantRelicKuno('Rusa Bersinar');
+    } else {
+      const bonus = this.addItem('crystal', 1, true);
+      if (!bonus) this.spawnDrop('crystal', 1, stag.x, stag.y);
+      this.spawnFloatingText(this.player.x, this.player.y - 36, '+Berkat Rusa Suci', '#9ef4ff');
+      this.showToast('Rusa Bersinar memberkatimu! HP/Mana/Stamina pulih & +1 Kristal.');
+      void this.saveGame();
+      this.emitHud();
+    }
+  }
+
+  private handleStalkerDefeatedByHero(): void {
+    if (!this.stalker) return;
+    this.spawnDrop('shadow_relic', 1, this.stalker.x, this.stalker.y);
+    this.spawnDrop('crystal', 3, this.stalker.x, this.stalker.y);
+    this.stalker = null;
+    this.journal.stalkerSurvived += 1;
+    this.unlockAchievement('stalker_survive');
+    sound.playAchievement();
+    this.showBanner('boss', 'The Stalker Diusir!', 'Sang Pahlawan NPC memusnahkan bayangan dan menjatuhkan Shadow Relic!');
+  }
+
   private updateMagicalCreaturesAndNpcHero(dt: number, isNight: boolean): void {
-    // 1. Friendly Mythic Creatures (pooled caps: 1 Luminous Stag, 6 Glowing Sprites)
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const ms = this.civilization.mythicState!;
+
+    // 1. Rare Friendly Mythic Creatures (pooled caps: 1 Luminous Stag, 6 Glowing Sprites)
     const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
     const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
     const distFromVilSq =
       (this.player.x - vilX) * (this.player.x - vilX) + (this.player.y - vilY) * (this.player.y - vilY);
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const curBiome = biomeAt(this.world, ptx, pty);
+    const isMysticBiome =
+      curBiome === 'ancient_forest' || curBiome === 'crystal_forest' || curBiome === 'secret';
+    const isWildBiome =
+      isMysticBiome ||
+      curBiome === 'forest' ||
+      curBiome === 'dense_forest' ||
+      curBiome === 'dark_forest' ||
+      curBiome === 'snow_mountains';
+    const hNow = (this.minute % 1440) / 60;
+    const isDeepNight = hNow >= 19.5 || hNow < 4.5;
 
     this.magicCreatureSpawnAccum += dt;
-    if (this.magicCreatureSpawnAccum >= 4.5) {
+    if (this.magicCreatureSpawnAccum >= 12.0) {
       this.magicCreatureSpawnAccum = 0;
 
-      // Spawn Luminous Stag occasionally at night (only 1 at a time)
-      if (isNight && !this.luminousStag.active && Math.random() < 0.28) {
-        const ang = Math.random() * Math.PI * 2;
-        const rad = 135 + Math.random() * 85;
-        const sx = this.player.x + Math.cos(ang) * rad;
-        const sy = this.player.y + Math.sin(ang) * rad;
-        this.luminousStag.active = true;
-        this.luminousStag.x = sx;
-        this.luminousStag.y = sy;
-        this.luminousStag.vx = 0;
-        this.luminousStag.vy = 0;
-        this.luminousStag.life = 0;
-        this.luminousStag.maxLife = 28 + Math.random() * 14;
-        this.luminousStag.alpha = 0;
-        this.luminousStag.guiding = distFromVilSq > (20 * TILE_SIZE) * (20 * TILE_SIZE);
-        if (this.luminousStag.guiding) {
-          this.luminousStag.targetX = vilX;
-          this.luminousStag.targetY = vilY;
-          this.showToast('Rusa Bersinar muncul di kegelapan... ia tampak menuntun ke arah desa.');
-        } else {
-          const tang = ang + Math.PI * 0.55;
-          this.luminousStag.targetX = this.player.x + Math.cos(tang) * 170;
-          this.luminousStag.targetY = this.player.y + Math.sin(tang) * 170;
+      // Ultra-rare Luminous Stag (Rusa Bersinar) — night/wild chunk only + strict day & realtime cooldowns
+      const stagReady =
+        isDeepNight &&
+        isWildBiome &&
+        distFromVilSq > (12 * TILE_SIZE) * (12 * TILE_SIZE) &&
+        !this.luminousStag.active &&
+        this.day - ms.lastStagSpawnDay >= STAG_MIN_DAY_COOLDOWN &&
+        this.playTimeSeconds >= ms.lastStagCooldownUntil;
+
+      if (stagReady) {
+        const stagChance = isMysticBiome ? 0.045 : 0.022;
+        if (Math.random() < stagChance) {
+          ms.lastStagSpawnDay = this.day;
+          ms.lastStagCooldownUntil = this.playTimeSeconds + STAG_REALTIME_COOLDOWN_SEC;
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 140 + Math.random() * 80;
+          const sx = Math.max(8 * TILE_SIZE, Math.min((this.world.width - 8) * TILE_SIZE, this.player.x + Math.cos(ang) * rad));
+          const sy = Math.max(8 * TILE_SIZE, Math.min((this.world.height - 8) * TILE_SIZE, this.player.y + Math.sin(ang) * rad));
+          this.luminousStag.active = true;
+          this.luminousStag.x = sx;
+          this.luminousStag.y = sy;
+          this.luminousStag.vx = 0;
+          this.luminousStag.vy = 0;
+          this.luminousStag.life = 0;
+          this.luminousStag.maxLife = 38 + Math.random() * 14;
+          this.luminousStag.alpha = 0;
+          this.luminousStag.interacted = false;
+          this.luminousStag.guiding = distFromVilSq > (22 * TILE_SIZE) * (22 * TILE_SIZE);
+          if (this.luminousStag.guiding) {
+            this.luminousStag.targetX = vilX;
+            this.luminousStag.targetY = vilY;
+          } else {
+            const tang = ang + Math.PI * 0.55;
+            this.luminousStag.targetX = this.player.x + Math.cos(tang) * 165;
+            this.luminousStag.targetY = this.player.y + Math.sin(tang) * 165;
+          }
+          this.showToast('Cahaya langka muncul... Rusa Bersinar terlihat di kegelapan! Dekati & tekan E.');
+          sound.playStalkerWhisper();
         }
       }
 
-      // Spawn gentle Glowing Sprites/Butterflies in nature/night (pool cap 6)
-      if ((isNight || Math.random() < 0.45) && distFromVilSq > (6 * TILE_SIZE) * (6 * TILE_SIZE)) {
-        for (let si = 0; si < this.glowingSprites.length; si++) {
-          const sp = this.glowingSprites[si];
-          if (sp.active) continue;
-          const ang = Math.random() * Math.PI * 2;
-          const rad = 85 + Math.random() * 105;
-          sp.active = true;
-          sp.x = this.player.x + Math.cos(ang) * rad;
-          sp.y = this.player.y + Math.sin(ang) * rad;
-          sp.baseY = sp.y;
-          sp.vx = (Math.random() - 0.5) * 18;
-          sp.life = 0;
-          sp.maxLife = 16 + Math.random() * 10;
-          sp.alpha = 0;
-          sp.buffed = false;
-          break;
+      // Ultra-rare Glowing Sprites (Peri Bersinar) — night or special mystic biome + cooldown
+      const spriteReady =
+        (isNight || isMysticBiome) &&
+        distFromVilSq > (9 * TILE_SIZE) * (9 * TILE_SIZE) &&
+        this.playTimeSeconds >= ms.lastSpriteCooldownUntil;
+
+      if (spriteReady) {
+        const spriteChance = isMysticBiome ? 0.055 : 0.03;
+        if (Math.random() < spriteChance) {
+          ms.lastSpriteSpawnDay = this.day;
+          ms.lastSpriteCooldownUntil = this.playTimeSeconds + SPRITE_REALTIME_COOLDOWN_SEC;
+          const spawnCount = Math.random() < 0.35 ? 2 : 1;
+          let spawned = 0;
+          for (let si = 0; si < this.glowingSprites.length && spawned < spawnCount; si++) {
+            const sp = this.glowingSprites[si];
+            if (sp.active) continue;
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 85 + Math.random() * 95;
+            sp.active = true;
+            sp.x = this.player.x + Math.cos(ang) * rad;
+            sp.y = this.player.y + Math.sin(ang) * rad;
+            sp.baseY = sp.y;
+            sp.vx = (Math.random() - 0.5) * 16;
+            sp.life = 0;
+            sp.maxLife = 20 + Math.random() * 10;
+            sp.alpha = 0;
+            sp.buffed = false;
+            spawned++;
+          }
         }
       }
     }
 
-    // Update Luminous Stag
+    // Update Luminous Stag (clean chunk-safe despawn if player moves far away without resetting cooldowns)
     const stag = this.luminousStag;
     if (stag.active) {
       stag.life += dt;
       stag.animTime += dt;
-      const fadeOut = !isNight || stag.life >= stag.maxLife - 4;
+      const pDx = stag.x - this.player.x;
+      const pDy = stag.y - this.player.y;
+      const pDSq = pDx * pDx + pDy * pDy;
+      const fadeOut = !isNight || stag.life >= stag.maxLife - 4 || pDSq > 460 * 460;
       if (fadeOut) {
-        stag.alpha = Math.max(0, stag.alpha - dt * 0.3);
+        stag.alpha = Math.max(0, stag.alpha - dt * 0.35);
         if (stag.alpha <= 0.02) {
-          this.spawnParticles(stag.x, stag.y - 8, '#a8f6ff', 8, 28);
+          if (pDSq <= 420 * 420) this.spawnParticles(stag.x, stag.y - 8, '#a8f6ff', 8, 28);
           stag.active = false;
         }
       } else {
-        stag.alpha = Math.min(0.92, stag.alpha + dt * 0.45);
+        stag.alpha = Math.min(0.94, stag.alpha + dt * 0.45);
       }
 
       if (stag.active) {
         const dx = stag.targetX - stag.x;
         const dy = stag.targetY - stag.y;
         const dSq = dx * dx + dy * dy;
-        const pDx = stag.x - this.player.x;
-        const pDy = stag.y - this.player.y;
-        const pDSq = pDx * pDx + pDy * pDy;
-        // Wait gently if player falls behind while guiding
-        const waiting = stag.guiding && pDSq > 190 * 190;
+        const waiting = (stag.guiding && pDSq > 190 * 190) || (pDSq < 72 * 72 && !stag.interacted);
         if (!waiting && dSq > 900) {
           const d = Math.sqrt(dSq);
-          const speed = stag.guiding ? 42 : 24;
+          const speed = stag.guiding ? 40 : 22;
           stag.vx = (dx / d) * speed;
           stag.vy = (dy / d) * speed;
           stag.x += stag.vx * dt;
@@ -13219,7 +15341,7 @@ export class ElariaEngine {
         } else {
           stag.vx = 0;
           stag.vy = 0;
-          if (stag.guiding && dSq <= 1600) {
+          if (stag.guiding && dSq <= 1600 && stag.interacted) {
             stag.life = Math.max(stag.life, stag.maxLife - 3.5);
           }
         }
@@ -13237,31 +15359,38 @@ export class ElariaEngine {
       sp.life += dt;
       sp.x += sp.vx * dt;
       sp.y = sp.baseY + Math.sin(this.worldAnimTime * 2.2 + sp.phase) * 9;
-      if (sp.life > sp.maxLife - 3 || sp.buffed) {
+      const farSq = (sp.x - this.player.x) * (sp.x - this.player.x) + (sp.y - this.player.y) * (sp.y - this.player.y);
+      if (sp.life > sp.maxLife - 3 || sp.buffed || farSq > 420 * 420) {
         sp.alpha = Math.max(0, sp.alpha - dt * 0.45);
         if (sp.alpha <= 0.02) sp.active = false;
       } else {
         sp.alpha = Math.min(0.95, sp.alpha + dt * 0.65);
       }
-      if (sp.active && !sp.buffed) {
-        const dx = sp.x - this.player.x;
-        const dy = sp.y - this.player.y;
-        if (dx * dx + dy * dy < 24 * 24) {
-          sp.buffed = true;
-          this.player.mana = Math.min(this.player.maxMana, this.player.mana + 6);
-          this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 8);
-          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4);
-          this.spawnParticles(sp.x, sp.y, sp.color, 6, 26);
-          this.spawnFloatingText(this.player.x, this.player.y - 24, '+Berkat Peri', sp.color);
+      if (sp.active && !sp.buffed && farSq < 28 * 28) {
+        sp.buffed = true;
+        this.player.mana = Math.min(this.player.maxMana, this.player.mana + 10);
+        this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 12);
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 8);
+        this.spawnParticles(sp.x, sp.y, sp.color, 10, 32);
+        this.spawnFloatingText(this.player.x, this.player.y - 24, '+Berkat Peri', sp.color);
+        if (this.day - ms.lastRelicDropDay >= RELIC_DROP_DAY_COOLDOWN + 1 && Math.random() < 0.06) {
+          this.grantRelicKuno('Peri Bersinar');
         }
       }
     }
 
-    // 2. Active True Hero NPC AI (throttled to ~0.25s intervals for zero overhead)
+    // 2. Active True Hero NPC AI (invulnerable while active; priority threat hunting & high-tier skills)
     const hero = this.civilization.npcHero?.active;
     if (!hero) return;
+    // Enforce active-lifecycle invulnerability unconditionally (immune to mob damage & bugs)
+    hero.invulnerable = true;
+    hero.hp = hero.maxHp;
+    if (hero.barrierTimer && hero.barrierTimer > 0) {
+      hero.barrierTimer = Math.max(0, hero.barrierTimer - dt);
+    }
+
     this.heroNpcAiAccum += dt;
-    if (this.heroNpcAiAccum < 0.25) return;
+    if (this.heroNpcAiAccum < 0.2) return;
     const stepDt = this.heroNpcAiAccum;
     this.heroNpcAiAccum = 0;
 
@@ -13269,42 +15398,257 @@ export class ElariaEngine {
     const homeY = (hero.homeTy + 0.5) * TILE_SIZE;
 
     if (hero.stage === 'adult') {
-      // Seek nearest monster around village/hero
-      let nearestM: Monster | null = null;
-      let bestDSq = 230 * 230;
-      for (let mi = 0; mi < this.monsters.length; mi++) {
-        const m = this.monsters[mi];
-        const dx = m.x - hero.x;
-        const dy = m.y - hero.y;
-        const dSq = dx * dx + dy * dy;
-        if (dSq < bestDSq) {
-          bestDSq = dSq;
-          nearestM = m;
+      const raidActive = Boolean(
+        this.village.raidActive ||
+          this.ecosystem.activeRaidTribeId ||
+          this.ecosystem.elfCiv?.activeRaidSettlementId
+      );
+      const maxVilDist = raidActive ? 420 : 340;
+      const maxHeroDist = raidActive ? 380 : 320;
+
+      // Priority target selection:
+      // 1) The Stalker -> 2) Active Raiders (Goblin/Dark Elf) -> 3) Hostile Monsters (boss/mythic first) -> 4) Aggressive camp threats near village
+      type HeroTarget =
+        | { kind: 'stalker'; x: number; y: number; dist: number; priority: number }
+        | { kind: 'goblin'; ref: ActiveGoblin; x: number; y: number; dist: number; priority: number }
+        | { kind: 'elf'; ref: ActiveElfNpc; x: number; y: number; dist: number; priority: number }
+        | { kind: 'monster'; ref: Monster; x: number; y: number; dist: number; priority: number };
+
+      let bestTarget: HeroTarget | null = null;
+      const consider = (cand: HeroTarget) => {
+        if (!bestTarget || cand.priority > bestTarget.priority || (cand.priority === bestTarget.priority && cand.dist < bestTarget.dist)) {
+          bestTarget = cand;
+        }
+      };
+
+      if (this.stalker && this.stalker.active) {
+        const dH = Math.hypot(this.stalker.x - hero.x, this.stalker.y - hero.y);
+        const dV = Math.hypot(this.stalker.x - vilX, this.stalker.y - vilY);
+        if (dH <= maxHeroDist + 60 || dV <= maxVilDist + 60) {
+          consider({ kind: 'stalker', x: this.stalker.x, y: this.stalker.y, dist: dH, priority: 100 });
         }
       }
-      if (nearestM) {
-        const dx = nearestM.x - hero.x;
-        const dy = nearestM.y - hero.y;
-        const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-        if (d > 28) {
-          hero.x += (dx / d) * 62 * stepDt;
-          hero.y += (dy / d) * 62 * stepDt;
-          hero.facingLeft = dx < 0;
-        } else if (this.worldAnimTime - (hero.lastActionTime ?? 0) >= 1.15) {
-          hero.lastActionTime = this.worldAnimTime;
-          const dmg = hero.power === 'storm_blade' ? 34 : 22;
-          nearestM.hp -= dmg;
-          nearestM.hurtTimer = 0.2;
-          this.spawnParticles(nearestM.x, nearestM.y - 6, '#ffe680', 5, 36);
-          if (nearestM.hp <= 0) {
-            hero.deeds += 1;
-            const idx = this.monsters.indexOf(nearestM);
-            if (idx >= 0) this.monsters.splice(idx, 1);
-            this.showToast(`${hero.name} (${NPC_HERO_POWER_LABELS[hero.power]}) melindungi desa!`);
+
+      for (let gi = 0; gi < this.activeGoblins.length; gi++) {
+        const g = this.activeGoblins[gi];
+        if (g.hp <= 0 || (!g.isRaider && g.disposition !== 'aggressive')) continue;
+        const dH = Math.hypot(g.x - hero.x, g.y - hero.y);
+        const dV = Math.hypot(g.x - vilX, g.y - vilY);
+        if (dH <= maxHeroDist || dV <= maxVilDist) {
+          consider({ kind: 'goblin', ref: g, x: g.x, y: g.y, dist: dH, priority: g.isRaider && !g.fleeing ? 85 : 55 });
+        }
+      }
+
+      for (let ei = 0; ei < this.activeElves.length; ei++) {
+        const e = this.activeElves[ei];
+        if (e.hp <= 0 || e.isAlliedAid) continue;
+        const isHostile = e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war';
+        if (!isHostile) continue;
+        const dH = Math.hypot(e.x - hero.x, e.y - hero.y);
+        const dV = Math.hypot(e.x - vilX, e.y - vilY);
+        if (dH <= maxHeroDist || dV <= maxVilDist) {
+          consider({ kind: 'elf', ref: e, x: e.x, y: e.y, dist: dH, priority: e.isRaider && !e.fleeing ? 88 : 58 });
+        }
+      }
+
+      for (let mi = 0; mi < this.monsters.length; mi++) {
+        const m = this.monsters[mi];
+        if (m.hp <= 0) continue;
+        const dH = Math.hypot(m.x - hero.x, m.y - hero.y);
+        const dV = Math.hypot(m.x - vilX, m.y - vilY);
+        if (dH <= maxHeroDist || dV <= maxVilDist) {
+          const def = MONSTER_DEFS[m.kind];
+          const pri = def?.isBoss || this.isMythicMonsterKind(m.kind) ? 78 : raidActive || dV < 210 ? 72 : 60;
+          consider({ kind: 'monster', ref: m, x: m.x, y: m.y, dist: dH, priority: pri });
+        }
+      }
+
+      const target = bestTarget as HeroTarget | null;
+      if (target) {
+        const dx = target.x - hero.x;
+        const dy = target.y - hero.y;
+        const d = Math.max(1, target.dist);
+        hero.facingLeft = dx < 0;
+
+        // High-tier Skill 1: Dash / Blink Strike when closing mid-range distance
+        if (d > 82 && d <= 240 && this.worldAnimTime - (hero.lastDashTime ?? -99) >= 5.2) {
+          const fromX = hero.x;
+          const fromY = hero.y;
+          const stopDist = 26;
+          hero.x = Math.max(8 * TILE_SIZE, Math.min((this.world.width - 8) * TILE_SIZE, target.x - (dx / d) * stopDist));
+          hero.y = Math.max(8 * TILE_SIZE, Math.min((this.world.height - 8) * TILE_SIZE, target.y - (dy / d) * stopDist));
+          hero.lastDashTime = this.worldAnimTime;
+          hero.barrierTimer = Math.max(hero.barrierTimer ?? 0, 2.2);
+          this.pushHeroVfx({
+            kind: 'dash_trail',
+            x: fromX,
+            y: fromY,
+            toX: hero.x,
+            toY: hero.y,
+            radius: 10,
+            life: 0.36,
+            maxLife: 0.36,
+            color: hero.power === 'storm_blade' ? '#7df9ff' : '#ffe680',
+          });
+          this.spawnParticles(hero.x, hero.y - 8, '#ffe680', 7, 46);
+        }
+
+        const newDist = Math.hypot(target.x - hero.x, target.y - hero.y);
+        if (newDist > 34) {
+          const moveSpeed = raidActive ? 96 : 78;
+          hero.x += ((target.x - hero.x) / Math.max(1, newDist)) * moveSpeed * stepDt;
+          hero.y += ((target.y - hero.y) / Math.max(1, newDist)) * moveSpeed * stepDt;
+        } else {
+          // High-tier Skill 2: AoE Radiant Wave + Stun + Sacred Barrier (every 4.8s)
+          const skillReady = this.worldAnimTime - (hero.lastSkillTime ?? -99) >= 4.8;
+          if (skillReady) {
+            hero.lastSkillTime = this.worldAnimTime;
+            hero.lastActionTime = this.worldAnimTime;
+            hero.barrierTimer = 3.2;
+            const aoeRadius = hero.power === 'storm_blade' ? 105 : 92;
+            const aoeDmg = hero.power === 'storm_blade' ? 48 : hero.power === 'shield_bearer' ? 38 : 36;
+            const stunDur = hero.power === 'shield_bearer' ? 2.4 : 1.7;
+            const color =
+              hero.power === 'storm_blade' ? '#7df9ff' : hero.power === 'guardian_aura' ? '#ffe066' : hero.power === 'sun_heal' ? '#ffb347' : '#90caf9';
+
+            this.pushHeroVfx({ kind: 'aoe_ring', x: hero.x, y: hero.y - 6, radius: aoeRadius, life: 0.48, maxLife: 0.48, color });
+            this.pushHeroVfx({ kind: 'barrier_pulse', x: hero.x, y: hero.y, radius: 28, life: 0.55, maxLife: 0.55, color: '#a8f8ff' });
+            this.pushHeroVfx({ kind: 'stun_burst', x: target.x, y: target.y - 10, radius: 24, life: 0.35, maxLife: 0.35, color: '#ffe680' });
+            this.spawnFloatingText(hero.x, hero.y - 34, NPC_HERO_POWER_LABELS[hero.power] + '!', color);
+
+            // Damage & stun The Stalker
+            if (this.stalker && this.stalker.active && Math.hypot(this.stalker.x - hero.x, this.stalker.y - hero.y) <= aoeRadius) {
+              this.stalker.hp -= aoeDmg;
+              this.stalker.hurtTimer = 0.28;
+              this.stalker.stunTimer = Math.max(this.stalker.stunTimer ?? 0, stunDur);
+              this.stalker.behavior = 'recoiling';
+              this.spawnFloatingText(this.stalker.x, this.stalker.y - 54, `-${aoeDmg} STUN`, color);
+              if (this.stalker.hp <= 0) {
+                hero.deeds += 3;
+                this.handleStalkerDefeatedByHero();
+              }
+            }
+            // Damage & stun nearby monsters
+            for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
+              const m = this.monsters[mi];
+              const md = Math.hypot(m.x - hero.x, m.y - hero.y);
+              if (md <= aoeRadius) {
+                m.hp -= aoeDmg;
+                m.hurtTimer = 0.28;
+                m.stunTimer = Math.max(m.stunTimer ?? 0, stunDur);
+                if (md > 1) {
+                  m.x += ((m.x - hero.x) / md) * 18;
+                  m.y += ((m.y - hero.y) / md) * 18;
+                }
+                if (m.hp <= 0) {
+                  hero.deeds += 1;
+                  this.monsters.splice(mi, 1);
+                }
+              }
+            }
+            // Damage & stun nearby hostile goblins
+            for (let gi = this.activeGoblins.length - 1; gi >= 0; gi--) {
+              const g = this.activeGoblins[gi];
+              if (!g.isRaider && g.disposition !== 'aggressive') continue;
+              if (Math.hypot(g.x - hero.x, g.y - hero.y) <= aoeRadius) {
+                g.hp -= aoeDmg;
+                g.hurtTimer = 0.28;
+                g.stunTimer = Math.max(g.stunTimer ?? 0, stunDur);
+                if (g.hp <= 0) {
+                  hero.deeds += 1;
+                  const tid = g.tribeId;
+                  this.activeGoblins.splice(gi, 1);
+                  if (this.ecosystem.activeRaidTribeId === tid && !this.activeGoblins.some((o) => o.isRaider && o.tribeId === tid)) {
+                    this.ecosystem.activeRaidTribeId = null;
+                    this.hudSlowCacheDirty = true;
+                    this.showToast(`${hero.name} memukul mundur serbuan goblin!`);
+                  }
+                }
+              }
+            }
+            // Damage & stun nearby hostile dark elves
+            for (let ei = this.activeElves.length - 1; ei >= 0; ei--) {
+              const e = this.activeElves[ei];
+              if (e.isAlliedAid || (!e.isRaider && e.diplomacy !== 'hostile' && e.diplomacy !== 'at_war')) continue;
+              if (Math.hypot(e.x - hero.x, e.y - hero.y) <= aoeRadius) {
+                e.hp -= aoeDmg;
+                e.hurtTimer = 0.28;
+                e.stunTimer = Math.max(e.stunTimer ?? 0, stunDur);
+                if (e.hp <= 0) {
+                  hero.deeds += 1;
+                  const sid = e.settlementId;
+                  this.activeElves.splice(ei, 1);
+                  if (this.ecosystem.elfCiv?.activeRaidSettlementId === sid && !this.activeElves.some((o) => o.isRaider && o.settlementId === sid && !o.fleeing)) {
+                    this.ecosystem.elfCiv.activeRaidSettlementId = null;
+                    this.showToast(`${hero.name} menggagalkan serangan Dark Elf!`);
+                  }
+                }
+              }
+            }
+            // Sun Heal also restores nearby player
+            if (hero.power === 'sun_heal' && Math.hypot(this.player.x - hero.x, this.player.y - hero.y) <= 150) {
+              this.player.hp = Math.min(this.player.maxHp, this.player.hp + 12);
+              this.player.mana = Math.min(this.player.maxMana, this.player.mana + 10);
+            }
+          } else if (this.worldAnimTime - (hero.lastActionTime ?? 0) >= 0.95) {
+            // Crisp basic hero strike with brief micro-stun
+            hero.lastActionTime = this.worldAnimTime;
+            const dmg = hero.power === 'storm_blade' ? 36 : 26;
+            if (target.kind === 'stalker' && this.stalker) {
+              this.stalker.hp -= dmg;
+              this.stalker.hurtTimer = 0.24;
+              this.stalker.stunTimer = Math.max(this.stalker.stunTimer ?? 0, 0.7);
+              this.stalker.behavior = 'recoiling';
+              this.spawnParticles(this.stalker.x, this.stalker.y - 18, '#ffe680', 6, 40);
+              if (this.stalker.hp <= 0) {
+                hero.deeds += 3;
+                this.handleStalkerDefeatedByHero();
+              }
+            } else if (target.kind === 'monster') {
+              target.ref.hp -= dmg;
+              target.ref.hurtTimer = 0.22;
+              target.ref.stunTimer = Math.max(target.ref.stunTimer ?? 0, 0.65);
+              this.spawnParticles(target.ref.x, target.ref.y - 6, '#ffe680', 5, 36);
+              if (target.ref.hp <= 0) {
+                hero.deeds += 1;
+                const idx = this.monsters.indexOf(target.ref);
+                if (idx >= 0) this.monsters.splice(idx, 1);
+                this.showToast(`${hero.name} (${NPC_HERO_POWER_LABELS[hero.power]}) melindungi desa!`);
+              }
+            } else if (target.kind === 'goblin') {
+              target.ref.hp -= dmg;
+              target.ref.hurtTimer = 0.22;
+              target.ref.stunTimer = Math.max(target.ref.stunTimer ?? 0, 0.75);
+              this.spawnParticles(target.ref.x, target.ref.y - 6, '#ffe680', 5, 36);
+              if (target.ref.hp <= 0) {
+                hero.deeds += 1;
+                const tid = target.ref.tribeId;
+                const idx = this.activeGoblins.indexOf(target.ref);
+                if (idx >= 0) this.activeGoblins.splice(idx, 1);
+                if (this.ecosystem.activeRaidTribeId === tid && !this.activeGoblins.some((o) => o.isRaider && o.tribeId === tid)) {
+                  this.ecosystem.activeRaidTribeId = null;
+                  this.hudSlowCacheDirty = true;
+                }
+              }
+            } else if (target.kind === 'elf') {
+              target.ref.hp -= dmg;
+              target.ref.hurtTimer = 0.22;
+              target.ref.stunTimer = Math.max(target.ref.stunTimer ?? 0, 0.75);
+              this.spawnParticles(target.ref.x, target.ref.y - 6, '#ffe680', 5, 36);
+              if (target.ref.hp <= 0) {
+                hero.deeds += 1;
+                const sid = target.ref.settlementId;
+                const idx = this.activeElves.indexOf(target.ref);
+                if (idx >= 0) this.activeElves.splice(idx, 1);
+                if (this.ecosystem.elfCiv?.activeRaidSettlementId === sid && !this.activeElves.some((o) => o.isRaider && o.settlementId === sid && !o.fleeing)) {
+                  this.ecosystem.elfCiv.activeRaidSettlementId = null;
+                }
+              }
+            }
           }
         }
       } else {
-        // Gentle patrol around village center
+        // Gentle patrol around village center (always safe & anchored even after chunk unload/reload)
         const patX = vilX + Math.cos(this.worldAnimTime * 0.25) * 68;
         const patY = vilY + Math.sin(this.worldAnimTime * 0.22) * 52;
         const dx = patX - hero.x;
@@ -13312,23 +15656,28 @@ export class ElariaEngine {
         const dSq = dx * dx + dy * dy;
         if (dSq > 16) {
           const d = Math.sqrt(dSq);
-          hero.x += (dx / d) * 32 * stepDt;
-          hero.y += (dy / d) * 32 * stepDt;
+          hero.x += (dx / d) * 38 * stepDt;
+          hero.y += (dy / d) * 38 * stepDt;
           hero.facingLeft = dx < 0;
         }
       }
 
+      // Clamp safely inside world bounds and confirm invulnerability guard
+      hero.x = Math.max(8 * TILE_SIZE, Math.min((this.world.width - 8) * TILE_SIZE, hero.x));
+      hero.y = Math.max(8 * TILE_SIZE, Math.min((this.world.height - 8) * TILE_SIZE, hero.y));
+      damageNpcHero(hero, 0);
+
       // Passive Hero Aura / Blessing for nearby player
       const pdx = this.player.x - hero.x;
       const pdy = this.player.y - hero.y;
-      if (pdx * pdx + pdy * pdy < 110 * 110 && this.worldAnimTime - (hero.lastActionTime ?? 0) > 2.4) {
-        if (hero.power === 'sun_heal') this.player.hp = Math.min(this.player.maxHp, this.player.hp + 3);
-        else if (hero.power === 'guardian_aura') this.player.mana = Math.min(this.player.maxMana, this.player.mana + 4);
-        else this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 5);
+      if (pdx * pdx + pdy * pdy < 120 * 120 && this.worldAnimTime - (hero.lastActionTime ?? 0) > 2.4) {
+        if (hero.power === 'sun_heal') this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4);
+        else if (hero.power === 'guardian_aura') this.player.mana = Math.min(this.player.maxMana, this.player.mana + 5);
+        else this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 6);
         hero.lastActionTime = this.worldAnimTime;
       }
     } else {
-      // Child or Elder gently stays near home
+      // Child or Elder gently stays near home (also invulnerable until natural lifecycle end!)
       const swayX = homeX + Math.cos(this.worldAnimTime * (hero.stage === 'elder' ? 0.14 : 0.35)) * (hero.stage === 'elder' ? 22 : 34);
       const swayY = homeY + Math.sin(this.worldAnimTime * (hero.stage === 'elder' ? 0.12 : 0.3)) * 20;
       const dx = swayX - hero.x;
@@ -13341,6 +15690,7 @@ export class ElariaEngine {
         hero.y += (dy / d) * speed * stepDt;
         hero.facingLeft = dx < 0;
       }
+      damageNpcHero(hero, 0);
     }
   }
 
@@ -13505,8 +15855,16 @@ export class ElariaEngine {
       law.playerPrison.jailed = false;
       law.courtVerdict = `Denda ${totalFine}g lunas — bebas murni.`;
       sound.playCoin();
-      this.showToast(law.courtVerdict);
+      if (this.activeInteriorId === (law.playerPrison.cellInteriorId ?? 'empire_prison_cell')) {
+        this.releasePlayerFromPrison(law.courtVerdict);
+      } else {
+        this.showToast(law.courtVerdict);
+      }
     } else if (action === 'serve_jail') {
+      if (this.isPlayerKing()) {
+        this.showToast('Guard desa tidak berani menangkap atau memenjarakan Raja Elaria!');
+        return;
+      }
       const days = Math.max(1, law.activeCharges.reduce((s, c) => s + c.jailDays, 0) || law.wantedLevel);
       const illegal = getConfiscatableItems(this.inventory.filter((x): x is InventorySlot => Boolean(x)));
       const confiscated: { itemId: ItemId; count: number }[] = [];
@@ -13517,17 +15875,7 @@ export class ElariaEngine {
           confiscated.push({ itemId: id, count: cnt });
         }
       }
-      law.playerPrison = {
-        jailed: true,
-        sentenceDays: days,
-        remainingDays: days,
-        fineAmount: totalFine,
-        confiscatedItems: confiscated,
-        escapeAttempts: 0,
-      };
-      law.courtVerdict = `Divonis ${days} hari penjara. ${confiscated.length} jenis barang ilegal disita.`;
-      this.village.reputation = Math.max(-100, this.village.reputation - 8);
-      this.showBanner('raid', 'Ditahan di Penjara!', law.courtVerdict);
+      this.imprisonPlayer(days, totalFine, confiscated);
     } else if (action === 'escape_jail') {
       if (!law.playerPrison.jailed) {
         this.showToast('Kamu tidak sedang di penjara.');
@@ -13535,17 +15883,1415 @@ export class ElariaEngine {
       }
       law.playerPrison.escapeAttempts += 1;
       if (Math.random() < 0.55) {
-        law.playerPrison.jailed = false;
         addImperialCharge(emp, 'prison_escape', 'Melarikan diri dari Penjara Kekaisaran', 3, this.day);
-        this.showBanner('raid', 'Kabur dari Penjara!', 'Wanted Level meningkat drastis akibat pelarian!');
+        this.releasePlayerFromPrison('Kabur dari Penjara! Wanted Level meningkat drastis.');
       } else {
         law.playerPrison.remainingDays += 1;
+        law.playerPrison.remainingRealSec = (law.playerPrison.remainingRealSec ?? 45) + 45;
         this.showToast('Percobaan kabur gagal! Hukuman ditambah 1 hari.');
       }
     }
     this.hudSlowCacheDirty = true;
     this.saveGame();
     this.emitHud();
+  }
+
+  private ensurePrisonCellInterior(): HouseInterior {
+    const id = 'empire_prison_cell';
+    const existing = this.interiors.get(id);
+    if (existing) return existing;
+    const cell: HouseInterior = {
+      id,
+      name: 'Sel Penjara Kekaisaran',
+      ownerType: 'village',
+      ownerId: null,
+      houseType: 'stone_prison',
+      outdoorTx: this.village.centerTx,
+      outdoorTy: this.village.centerTy,
+      roomW: 6,
+      roomH: 5,
+      level: 1,
+      furniture: [
+        {
+          id: 'prison_bed_1',
+          kind: 'bed_simple',
+          tx: 1,
+          ty: 1,
+          ownedByVillage: true,
+        },
+        {
+          id: 'prison_table_1',
+          kind: 'table',
+          tx: 4,
+          ty: 1,
+          ownedByVillage: true,
+        },
+        {
+          id: 'prison_lamp_1',
+          kind: 'lamp',
+          tx: 3,
+          ty: 0,
+          lit: true,
+          ownedByVillage: true,
+        },
+      ],
+      floorTint: '#5b616a',
+      wallTint: '#363b42',
+      lampLit: true,
+      isPrisonCell: true,
+    };
+    this.interiors.set(id, cell);
+    return cell;
+  }
+
+  public imprisonPlayer(
+    days: number,
+    fineAmount: number,
+    confiscated: { itemId: ItemId; count: number }[]
+  ): void {
+    this.clearDivineRealmFlags();
+    const emp = this.ensureEmpire();
+    const law = emp.law;
+    const preX = this.player.x;
+    const preY = this.player.y;
+    const preInteriorId = this.activeInteriorId;
+    const chunkPx = TILE_SIZE * 16;
+    const preChunk = {
+      cx: Math.floor(preX / chunkPx),
+      cy: Math.floor(preY / chunkPx),
+    };
+    const cell = this.ensurePrisonCellInterior();
+    law.playerPrison = {
+      jailed: true,
+      sentenceDays: days,
+      remainingDays: days,
+      remainingRealSec: Math.max(45, days * 45),
+      fineAmount,
+      confiscatedItems: confiscated,
+      escapeAttempts: 0,
+      prePrisonPosition: { x: preX, y: preY, interiorId: preInteriorId },
+      prePrisonChunk: preChunk,
+      cellInteriorId: cell.id,
+    };
+    law.courtVerdict = `Divonis ${days} hari penjara. ${confiscated.length} jenis barang ilegal disita.`;
+    this.village.reputation = Math.max(-100, this.village.reputation - 8);
+    this.prisonAnimMode = 'enter';
+    this.prisonAnimTimer = this.prisonAnimDuration;
+    this.sleepFade = 0.01;
+    this.sleepCallback = () => {
+      this.activeInteriorId = cell.id;
+      this.player.x = 3.0 * TILE_SIZE;
+      this.player.y = 2.6 * TILE_SIZE;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.dir = 'up';
+      this.syncPlayerPrevPos();
+      this.centerCameraImmediate();
+      const whisper = maybeTriggerDivineWhisper(this.civilization, {
+        nowSec: this.playTimeSeconds,
+        day: this.day,
+        isNight: isNightHour(this.minute),
+        isAntiHero: Boolean(this.ecosystem.livingWorld?.moralAlignment.isAntiHero),
+        goodDeeds: this.ecosystem.livingWorld?.moralAlignment.goodDeeds ?? 0,
+        evilDeeds: this.ecosystem.livingWorld?.moralAlignment.evilDeeds ?? 0,
+        wantedLevel: law.wantedLevel,
+        jailed: true,
+        murders: this.village.criminalRecord?.murders ?? 0,
+        enslavements: this.village.criminalRecord?.enslavements ?? 0,
+        imperialRecognized: this.civilization.imperialHero?.status === 'recognized',
+        force: true,
+      });
+      this.showBanner('raid', 'Ditahan di Penjara!', `${law.courtVerdict} Tidur di kasur sel untuk mempercepat waktu.`);
+      if (whisper) this.showToast(`Suara Gaib: "${whisper.message}"`);
+      this.saveGame();
+      this.emitHud();
+    };
+  }
+
+  public getSurrenderGuardPrompt(): { guardId: string; guardName: string; wantedLevel: number; bountyGold: number } | null {
+    if (this.activeInteriorId || this.civilization.skyRealm?.active || this.isPlayerKing()) return null;
+    const wanted = Math.max(
+      this.village.criminalRecord?.wantedLevel ?? 0,
+      this.ecosystem.empire?.law.wantedLevel ?? 0
+    );
+    const bounty = this.ecosystem.blackMarket?.bountyGold ?? 0;
+    if (wanted <= 0 && bounty <= 0 && this.crimeAlertTimer <= 0) return null;
+    const nearGuard = this.village.villagers.find(
+      (v) => v.profession === 'guard' && !v.surrendered && Math.hypot(v.x - this.player.x, v.y - this.player.y) < 120
+    );
+    if (!nearGuard) return null;
+    return { guardId: nearGuard.id, guardName: nearGuard.name, wantedLevel: Math.max(1, wanted), bountyGold: bounty };
+  }
+
+  public surrenderToGuard(guardId?: string): void {
+    if (this.isPlayerKing()) {
+      this.showToast('Guard desa tidak berani menangkap Raja Elaria!');
+      return;
+    }
+    const emp = this.ensureEmpire();
+    const law = emp.law;
+    if (law.playerPrison.jailed) {
+      this.showToast('Kamu sudah berada di dalam sel penjara.');
+      return;
+    }
+    const wanted = Math.max(1, this.village.criminalRecord?.wantedLevel ?? 0, law.wantedLevel);
+    const totalFine = law.activeCharges.reduce((s, c) => s + c.fineAmount, 0) || wanted * 60;
+    const days = Math.max(1, law.activeCharges.reduce((s, c) => s + c.jailDays, 0) || wanted);
+    const illegal = getConfiscatableItems(this.inventory.filter((x): x is InventorySlot => Boolean(x)));
+    const confiscated: { itemId: ItemId; count: number }[] = [];
+    for (const id of illegal) {
+      const cnt = this.countItem(id);
+      if (cnt > 0) {
+        this.consumeItem(id, cnt);
+        confiscated.push({ itemId: id, count: cnt });
+      }
+    }
+    const guard = guardId ? this.village.villagers.find((v) => v.id === guardId) : undefined;
+    for (const v of this.village.villagers) {
+      if (v.profession === 'guard') {
+        v.angryTimer = 0;
+        v.emotionalState = 'normal';
+      }
+    }
+    this.crimeAlertTimer = 0;
+    if (this.village.criminalRecord) this.village.criminalRecord.wantedLevel = 0;
+    if (this.ecosystem.blackMarket) this.ecosystem.blackMarket.bountyGold = 0;
+    this.showToast(
+      guard
+        ? `Kamu menyerah kepada Guard ${guard.name}. Proses penangkapan dimulai...`
+        : 'Kamu menyerahkan diri kepada penjaga desa. Proses penangkapan dimulai...'
+    );
+    this.imprisonPlayer(days, totalFine, confiscated);
+  }
+
+  public triggerDivineBeam(targetX: number, targetY: number, label: string, duration = 6.5): void {
+    this.divineBeam = {
+      active: true,
+      targetX,
+      targetY,
+      life: duration,
+      maxLife: duration,
+      label,
+    };
+  }
+
+  public isEntityKneeling(x: number, y: number): boolean {
+    const de = this.civilization.divineEntity;
+    if (!de || !de.manifested || !de.kneelingActive) return false;
+    return Math.hypot(x - de.bossX, y - de.bossY) <= 440;
+  }
+
+  public triggerDivineStage1Warning(reason: string): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const de = this.civilization.divineEntity!;
+    if (de.awaitingRebirth) return;
+    de.wrathStage = 1;
+    de.hidden = true;
+    de.physicallySpawned = false;
+    de.stage1TriggeredAtDay = this.day;
+    const msg = `Langit menggelegar! "${reason}... Hentikan dosamu sebelum Aku turun menghakimimu!"`;
+    de.lastMessage = msg;
+    de.history.unshift({ day: this.day, message: msg, mood: 'warning' });
+    if (de.history.length > 10) de.history.length = 10;
+
+    // Local earthquake + thunder audio (NO physical Dewa sprite yet!)
+    this.shakeTimer = 1.1;
+    this.shakeStrength = 4.5;
+    sound.playThunder();
+
+    // Frighten nearby villagers & monsters; villagers react/scold the player
+    for (const v of this.village.villagers) {
+      if (v.enslavedByPlayer) continue;
+      if (Math.hypot(v.x - this.player.x, v.y - this.player.y) < 360) {
+        v.fearOfPlayer = Math.min(100, (v.fearOfPlayer ?? 0) + 45);
+        v.panicTimer = Math.max(v.panicTimer ?? 0, 12);
+        v.emotionalState = 'afraid';
+        v.dialogue = `${v.name} berteriak ketakutan: "Apa yang telah kau lakukan?! Dewa marah dan bumi bergetar!"`;
+      }
+    }
+    for (const m of this.monsters) {
+      if (Math.hypot(m.x - this.player.x, m.y - this.player.y) < 340) {
+        m.stunTimer = Math.max(m.stunTimer ?? 0, 3.0);
+      }
+    }
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'crime',
+      title: 'Peringatan Dewa Tahap 1!',
+      detail: `Gempa lokal & guntur mengguncang Elaria akibat: ${reason}. Dewa belum menampakkan wujud fisiknya.`,
+    });
+    this.showBanner('raid', 'PERINGATAN DEWA (TAHAP 1)', `${reason}! Bumi bergetar & mob ketakutan — jangan ulangi atau Dewa akan turun!`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public claimRoyalArsenal(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing || !rr.royalArsenalUnlocked) {
+      this.showToast('Hanya Raja Elaria yang dapat membuka gudang senjata kerajaan.');
+      return;
+    }
+    if (rr.royalArsenalClaimed) {
+      this.showToast('Perlengkapan kerajaan sudah diambil pada masa pemerintahan ini.');
+      return;
+    }
+    rr.royalArsenalClaimed = true;
+    this.addItem('crystal_blade', 1, false);
+    this.addItem('iron_armor', 1, false);
+    this.addItem('royal_medal', 1, false);
+    this.addItem('healing_potion', 4, false);
+    sound.playAchievement();
+    this.showBanner('achievement', 'Perlengkapan Kerajaan Dibuka!', 'Menerima Crystal Blade, Iron Armor, Royal Medal & 4x Healing Potion.');
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public summonRoyalGuards(count = 2, order: RoyalGuardOrder = 'escort'): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) {
+      this.showToast('Hanya Raja Elaria yang dapat memanggil Pengawal Kerajaan.');
+      return;
+    }
+    const cost = count * 90;
+    if (rr.royalTreasury < cost && this.player.coins < cost) {
+      this.showToast(`Butuh ${cost}g dari Kas Kerajaan atau kantongmu untuk memanggil ${count} Pengawal.`);
+      return;
+    }
+    if (rr.royalTreasury >= cost) rr.royalTreasury -= cost;
+    else this.player.coins -= cost;
+
+    rr.royalGuardOrder = order;
+    for (let i = 0; i < count; i++) {
+      if (this.royalGuardUnits.length >= 6) break;
+      this.royalGuardUnits.push({
+        x: this.player.x + (i % 2 === 0 ? -28 : 28),
+        y: this.player.y + 18 + Math.floor(i / 2) * 18,
+        atkCd: 0.4,
+        dir: 'down',
+        anim: 0,
+      });
+    }
+    rr.royalGuardsActive = this.royalGuardUnits.length;
+    sound.playAchievement();
+    this.showToast(`Memanggil Pengawal Kerajaan (${rr.royalGuardsActive} aktif · perintah: ${order}).`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public setRoyalGuardOrder(order: RoyalGuardOrder): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) return;
+    rr.royalGuardOrder = order;
+    this.showToast(`Perintah Pengawal Kerajaan: ${order === 'attack' ? 'SERANG' : order === 'hold' ? 'TAHAN' : 'KAWAL'}.`);
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  private startFuneralEvent(grave: GraveRecord, message: string): void {
+    this.funeralEvent = {
+      active: true,
+      graveId: grave.id,
+      deceasedName: grave.name,
+      kind: grave.kind,
+      x: grave.x,
+      y: grave.y,
+      timer: grave.kind === 'hero' || grave.kind === 'spouse' ? 14 : 7,
+      duration: grave.kind === 'hero' || grave.kind === 'spouse' ? 14 : 7,
+      mourningMessage: message,
+    };
+    // Gather nearby villagers briefly around the grave with weeping/sad reactions
+    let gathered = 0;
+    for (const v of this.village.villagers) {
+      if (gathered >= 6) break;
+      if (v.surrendered || v.profession === 'guard') continue;
+      if (Math.hypot(v.x - grave.x, v.y - grave.y) < 420 || grave.kind === 'hero' || grave.kind === 'spouse') {
+        const ang = (gathered / 6) * Math.PI * 2;
+        v.targetX = grave.x + Math.cos(ang) * 34;
+        v.targetY = grave.y + Math.sin(ang) * 26;
+        v.emotionalState = 'sad';
+        v.dialogue =
+          grave.kind === 'hero'
+            ? `${v.name} menangis terisak: "Selamat jalan, ${grave.name}... Patung makammu akan selalu kami jaga!"`
+            : `${v.name} menunduk berduka: "Turut berduka cita atas kepergian ${grave.name}..."`;
+        this.spawnFloatingText(
+          v.x,
+          v.y - 36,
+          grave.kind === 'hero' ? '😢 Selamat jalan...' : '🕊️ Berduka...',
+          grave.kind === 'hero' ? '#ffe066' : '#c7dbff'
+        );
+        gathered++;
+      }
+    }
+    this.hudSlowCacheDirty = true;
+  }
+
+  private recordNpcDeath(v: Villager, cause: string): void {
+    const detId = `grave_villager_${v.id}`;
+    if (this.village.cemetery?.graves?.some((g) => g.id === detId)) {
+      v.deathRecorded = true;
+      return;
+    }
+    v.deathRecorded = true;
+    const isSpouse = Boolean(v.marriedToPlayer || this.getSpouseIds().includes(v.id));
+    const kind: GraveKind = isSpouse ? 'spouse' : v.enslavedByPlayer ? 'slave' : 'villager';
+    const roleLabel = isSpouse
+      ? `Pasangan (${v.profession})`
+      : v.enslavedByPlayer
+        ? `Budak (${v.profession})`
+        : v.profession;
+
+    const grave = addGraveToCemetery(this.village, this.world, {
+      id: detId,
+      name: v.name,
+      kind,
+      roleLabel,
+      deathDay: this.day,
+      cause,
+      hasStatue: false,
+      isPlayerWife: isSpouse,
+      isHero: false,
+      isHeroChild: false,
+    });
+
+    if (isSpouse) {
+      this.family.spouseIds = (this.family.spouseIds ?? []).filter((sid) => sid !== v.id);
+      if (this.family.spouseId === v.id) this.family.spouseId = this.family.spouseIds[0] ?? null;
+      const lin = ensureFamilyLineage(this.family, this.village.villagers, this.day, this.playerName);
+      upsertLineageNode(lin, {
+        id: v.id,
+        name: v.name,
+        role: 'spouse',
+        profession: roleLabel,
+        generation: 0,
+        alive: false,
+        deathDay: this.day,
+        deathCause: cause,
+        isSlave: Boolean(v.enslavedByPlayer),
+        parentIds: [],
+        spouseIds: ['player'],
+      });
+      addLineageEdge(lin, 'player', v.id, 'spouse');
+      this.startFuneralEvent(grave, `Pemakaman istri tercinta ${v.name} di Makam Elaria. Warga berkumpul mengiringi dengan duka.`);
+      this.showBanner('raid', `Pemakaman ${v.name}`, `Pasanganmu telah dimakamkan di Makam Elaria (${cause}).`);
+    } else {
+      if (this.funeralEvent === null) {
+        this.spawnFloatingText(grave.x, grave.y - 26, `Makam: ${v.name}`, '#d9dde2');
+      }
+      pushWorldEvent(this.civilization, {
+        day: this.day,
+        kind: 'generation',
+        title: `Makam Baru: ${v.name}`,
+        detail: `${v.name} (${roleLabel}) dimakamkan di Makam Elaria (${cause}).`,
+      });
+    }
+    this.hudSlowCacheDirty = true;
+  }
+
+  private isPlayerKing(): boolean {
+    return Boolean(this.civilization.royalRule?.isKing);
+  }
+
+  private onPlayerDamagedBy(
+    attacker: { kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine'; id: string | number }
+  ): void {
+    if (!this.isPlayerKing() || this.royalGuardUnits.length === 0) return;
+    this.royalGuardTarget = attacker;
+    this.royalGuardTargetTimer = 16;
+    if (this.royalGuardAlertCooldown <= 0) {
+      this.royalGuardAlertCooldown = 4.5;
+      this.showToast('Pengawal Kerajaan segera mengejar penyerang Raja!');
+    }
+  }
+
+  private checkRoyalGreetingProximity(): void {
+    for (const v of this.village.villagers) {
+      if (v.enslavedByPlayer || v.surrendered) continue;
+      if (v.profession === 'guard' && (v.angryTimer ?? 0) > 0) continue;
+      if (this.royalGreetingNpcCooldowns.has(v.id)) continue;
+      if (Math.hypot(v.x - this.player.x, v.y - this.player.y) < 95) {
+        this.royalGreetingCooldown = 16;
+        this.royalGreetingNpcCooldowns.set(v.id, 48);
+        const line = 'Selamat datang, Raja Kaisar yang agung!';
+        v.dialogue = `${v.name} membungkuk hormat: "${line}"`;
+        this.spawnFloatingText(v.x, v.y - 40, line, '#ffe680');
+        this.showToast(`${v.name}: "${line}"`);
+        break;
+      }
+    }
+  }
+
+  private resolveRoyalGuardTargetPos(
+    ref: { kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine'; id: string | number }
+  ): { x: number; y: number; reach: number } | null {
+    if (ref.kind === 'monster') {
+      const m = this.monsters.find((x) => x.id === ref.id);
+      return m ? { x: m.x, y: m.y, reach: 34 } : null;
+    }
+    if (ref.kind === 'stalker') {
+      return this.stalker && this.stalker.active
+        ? { x: this.stalker.x, y: this.stalker.y, reach: 44 }
+        : null;
+    }
+    if (ref.kind === 'goblin') {
+      const g = this.activeGoblins.find((x) => x.id === ref.id);
+      return g ? { x: g.x, y: g.y, reach: 32 } : null;
+    }
+    if (ref.kind === 'elf') {
+      const e = this.activeElves.find((x) => x.id === ref.id);
+      return e ? { x: e.x, y: e.y, reach: 32 } : null;
+    }
+    if (ref.kind === 'dragon') {
+      const d = this.ecosystem.dragons.find((x) => x.id === ref.id && x.state !== 'dead');
+      return d ? { x: (d.tx + 0.5) * TILE_SIZE, y: (d.ty + 0.5) * TILE_SIZE, reach: 54 * d.size } : null;
+    }
+    if (ref.kind === 'divine') {
+      const de = this.civilization.divineEntity;
+      return de && de.manifested ? { x: de.bossX, y: de.bossY, reach: 82 } : null;
+    }
+    return null;
+  }
+
+  private strikeRoyalGuardTarget(
+    ref: { kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine'; id: string | number },
+    dmg: number
+  ): boolean {
+    if (ref.kind === 'monster') {
+      const idx = this.monsters.findIndex((x) => x.id === ref.id);
+      if (idx === -1) return true;
+      const m = this.monsters[idx];
+      m.hp -= dmg;
+      m.hurtTimer = 0.2;
+      this.spawnFloatingText(m.x, m.y - 26, `-${dmg}`, '#fde047');
+      this.spawnParticles(m.x, m.y - 12, '#ffd966', 5, 45);
+      if (m.hp <= 0) {
+        this.monsters.splice(idx, 1);
+        recordHeroThreatDefeat(this.civilization);
+        return true;
+      }
+      return false;
+    }
+    if (ref.kind === 'stalker') {
+      if (!this.stalker || !this.stalker.active) return true;
+      this.stalker.hp -= dmg;
+      this.stalker.hurtTimer = 0.2;
+      this.spawnFloatingText(this.stalker.x, this.stalker.y - 50, `-${dmg}`, '#fde047');
+      this.spawnParticles(this.stalker.x, this.stalker.y - 24, '#ffd966', 7, 55);
+      if (this.stalker.hp <= 0) {
+        this.spawnDrop('shadow_relic', 1, this.stalker.x, this.stalker.y);
+        this.spawnDrop('crystal', 3, this.stalker.x, this.stalker.y);
+        this.stalker = null;
+        this.journal.stalkerSurvived += 1;
+        this.unlockAchievement('stalker_survive');
+        sound.playAchievement();
+        this.showBanner('boss', 'The Stalker Banished!', 'Pengawal Kerajaan menumpas The Stalker!');
+        return true;
+      }
+      return false;
+    }
+    if (ref.kind === 'goblin') {
+      const idx = this.activeGoblins.findIndex((x) => x.id === ref.id);
+      if (idx === -1) return true;
+      const g = this.activeGoblins[idx];
+      g.hp -= dmg;
+      g.hurtTimer = 0.2;
+      this.spawnFloatingText(g.x, g.y - 24, `-${dmg}`, '#fde047');
+      if (g.hp <= 0) {
+        this.activeGoblins.splice(idx, 1);
+        return true;
+      }
+      return false;
+    }
+    if (ref.kind === 'elf') {
+      const idx = this.activeElves.findIndex((x) => x.id === ref.id);
+      if (idx === -1) return true;
+      const e = this.activeElves[idx];
+      e.hp -= dmg;
+      e.hurtTimer = 0.2;
+      this.spawnFloatingText(e.x, e.y - 24, `-${dmg}`, '#fde047');
+      if (e.hp <= 0) {
+        this.activeElves.splice(idx, 1);
+        return true;
+      }
+      return false;
+    }
+    if (ref.kind === 'dragon') {
+      const d = this.ecosystem.dragons.find((x) => x.id === ref.id && x.state !== 'dead');
+      if (!d) return true;
+      const dWx = (d.tx + 0.5) * TILE_SIZE;
+      const dWy = (d.ty + 0.5) * TILE_SIZE;
+      d.hp -= dmg;
+      this.spawnFloatingText(dWx, dWy - 42, `-${dmg}`, '#fde047');
+      if (d.hp <= 0) {
+        d.hp = 0;
+        d.state = 'dead';
+        d.respawnDay = this.day + 14;
+        if (this.ecosystem.activeDragonDisasterId === d.id) this.ecosystem.activeDragonDisasterId = null;
+        this.spawnDrop('dragon_scale', 3, dWx, dWy);
+        this.spawnDrop('dragon_bone', 2, dWx, dWy);
+        return true;
+      }
+      return false;
+    }
+    if (ref.kind === 'divine') {
+      const de = this.civilization.divineEntity;
+      if (!de || !de.manifested) return true;
+      de.bossHp = Math.max(0, de.bossHp - dmg);
+      this.spawnFloatingText(de.bossX, de.bossY - 90, `-${dmg}`, '#fde047');
+      if (de.bossHp <= 0) {
+        this.handleDivineDefeated();
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private updateRoyalGuards(dt: number): void {
+    const rr = this.civilization.royalRule;
+    if (!rr || !rr.isKing) {
+      this.royalGuardUnits = [];
+      this.royalGuardTarget = null;
+      return;
+    }
+    const order = rr.royalGuardOrder;
+    const LEASH_RANGE = 420;
+    const DETECT_RANGE = order === 'attack' ? 320 : 210;
+
+    if (this.royalGuardTargetTimer > 0) {
+      this.royalGuardTargetTimer = Math.max(0, this.royalGuardTargetTimer - dt);
+      if (this.royalGuardTargetTimer <= 0) this.royalGuardTarget = null;
+    }
+
+    // Validate locked attacker target (keep chasing until defeated or beyond leash)
+    let activeTarget: { kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine'; id: string | number } | null = null;
+    let activePos: { x: number; y: number; reach: number } | null = null;
+    if (this.royalGuardTarget) {
+      const pos = this.resolveRoyalGuardTargetPos(this.royalGuardTarget);
+      if (pos && Math.hypot(pos.x - this.player.x, pos.y - this.player.y) <= LEASH_RANGE) {
+        activeTarget = this.royalGuardTarget;
+        activePos = pos;
+      } else {
+        this.royalGuardTarget = null;
+      }
+    }
+
+    // If no locked attacker, scan nearest hostile threat around the King
+    if (!activeTarget && order !== 'hold') {
+      let bestDist = DETECT_RANGE;
+      const tryPick = (
+        kind: 'monster' | 'stalker' | 'goblin' | 'elf' | 'dragon' | 'divine',
+        id: string | number,
+        x: number,
+        y: number,
+        reach: number
+      ) => {
+        const d = Math.hypot(x - this.player.x, y - this.player.y);
+        if (d < bestDist) {
+          bestDist = d;
+          activeTarget = { kind, id };
+          activePos = { x, y, reach };
+        }
+      };
+      for (const m of this.monsters) tryPick('monster', m.id, m.x, m.y, 34);
+      if (this.stalker && this.stalker.active) tryPick('stalker', 'stalker', this.stalker.x, this.stalker.y, 44);
+      for (const g of this.activeGoblins) {
+        if (!g.fleeing && (g.isRaider || g.disposition === 'aggressive')) {
+          tryPick('goblin', g.id, g.x, g.y, 32);
+        }
+      }
+      for (const e of this.activeElves) {
+        if (!e.fleeing && !e.isAlliedAid && (e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war')) {
+          tryPick('elf', e.id, e.x, e.y, 32);
+        }
+      }
+      for (const d of this.ecosystem.dragons) {
+        if (d.state === 'attacking') {
+          tryPick('dragon', d.id, (d.tx + 0.5) * TILE_SIZE, (d.ty + 0.5) * TILE_SIZE, 54 * d.size);
+        }
+      }
+      const de = this.civilization.divineEntity;
+      if (de && de.manifested) tryPick('divine', de.id, de.bossX, de.bossY, 82);
+    }
+
+    for (let i = 0; i < this.royalGuardUnits.length; i++) {
+      const rg = this.royalGuardUnits[i];
+      rg.prevX = rg.x;
+      rg.prevY = rg.y;
+      if (rg.atkCd > 0) rg.atkCd = Math.max(0, rg.atkCd - dt);
+
+      // Anti-stuck leash snap back to King if drifted far (e.g., teleport/fast escape)
+      const distToKing = Math.hypot(rg.x - this.player.x, rg.y - this.player.y);
+      if (distToKing > LEASH_RANGE + 80) {
+        rg.x = this.player.x + Math.cos(i * 1.6 + 0.5) * 32;
+        rg.y = this.player.y + Math.sin(i * 1.6 + 0.5) * 32;
+      }
+
+      let targetX = this.player.x + Math.cos(i * 1.6 + 0.5) * 34;
+      let targetY = this.player.y + Math.sin(i * 1.6 + 0.5) * 34;
+      let speed = 116;
+
+      if (activeTarget && activePos && (order !== 'hold' || this.royalGuardTarget !== null)) {
+        targetX = activePos.x;
+        targetY = activePos.y;
+        speed = 142; // brisk intercept pursuit
+        const dAtk = Math.hypot(activePos.x - rg.x, activePos.y - rg.y);
+        if (dAtk <= activePos.reach && rg.atkCd <= 0) {
+          rg.atkCd = 0.78;
+          const killed = this.strikeRoyalGuardTarget(activeTarget, 26);
+          if (killed) {
+            if (this.royalGuardTarget && this.royalGuardTarget.kind === activeTarget.kind && this.royalGuardTarget.id === activeTarget.id) {
+              this.royalGuardTarget = null;
+            }
+            activeTarget = null;
+            activePos = null;
+          }
+        }
+      }
+
+      if (order !== 'hold' || activeTarget !== null) {
+        const dx = targetX - rg.x;
+        const dy = targetY - rg.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 14) {
+          rg.x += (dx / dist) * speed * dt;
+          rg.y += (dy / dist) * speed * dt;
+          rg.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+        }
+      }
+    }
+
+    // Separation steering so Royal Guards never stack into 1 sprite during combat or formation
+    const RG_SEP = 22;
+    const RG_SEP_SQ = RG_SEP * RG_SEP;
+    const RG_PUSH = Math.max(1.0, 48 * dt);
+    for (let i = 0; i < this.royalGuardUnits.length; i++) {
+      const a = this.royalGuardUnits[i];
+      for (let j = i + 1; j < this.royalGuardUnits.length; j++) {
+        const b = this.royalGuardUnits[j];
+        let sx = a.x - b.x;
+        let sy = a.y - b.y;
+        let dSq = sx * sx + sy * sy;
+        if (dSq >= RG_SEP_SQ) continue;
+        if (dSq < 0.01) {
+          const ang = i * 2.39996 + j * 1.4;
+          sx = Math.cos(ang);
+          sy = Math.sin(ang);
+          dSq = 1;
+        }
+        const d = Math.sqrt(dSq);
+        const push = Math.min(RG_PUSH, (RG_SEP - d) * 0.42);
+        const nx = (sx / d) * push;
+        const ny = (sy / d) * push;
+        a.x += nx;
+        a.y += ny;
+        b.x -= nx;
+        b.y -= ny;
+      }
+    }
+
+    // Update real moving flag & pause walk animation when holding formation or blocked
+    const rgMinMove = Math.max(0.08, 10 * dt);
+    for (let i = 0; i < this.royalGuardUnits.length; i++) {
+      const rg = this.royalGuardUnits[i];
+      const moved = Math.hypot(rg.x - (rg.prevX ?? rg.x), rg.y - (rg.prevY ?? rg.y));
+      rg.moving = moved >= rgMinMove;
+      if (rg.moving) {
+        rg.anim += dt * 7.5;
+      }
+    }
+  }
+
+  public setRoyalTaxRate(rate: RoyalTaxRate): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) return;
+    rr.taxRate = rate;
+    if (rate === 'extreme') {
+      this.adjustRoyalUnrest(16, 'Pajak kerajaan ekstrem');
+    } else if (rate === 'low') {
+      rr.unrest = Math.max(0, rr.unrest - 10);
+    }
+    this.showToast(`Pajak kerajaan diubah ke: ${rate.toUpperCase()}.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public toggleRoyalSubsidy(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) return;
+    rr.subsidyActive = !rr.subsidyActive;
+    if (rr.subsidyActive) rr.unrest = Math.max(0, rr.unrest - 8);
+    this.showToast(rr.subsidyActive ? 'Subsidi rakyat diaktifkan (-unrest harian).' : 'Subsidi rakyat dinonaktifkan.');
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public withdrawRoyalTreasury(amount = 200): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) return;
+    const take = Math.min(rr.royalTreasury, Math.max(0, amount));
+    if (take <= 0) {
+      this.showToast('Kas kerajaan kosong.');
+      return;
+    }
+    rr.royalTreasury -= take;
+    this.player.coins += take;
+    sound.playCoin();
+    this.showToast(`Mencairkan ${take}g dari Kas Kerajaan.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public launchRoyalInvasion(targetName: string, kind: string, brutal = false): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) {
+      this.showToast('Hanya Raja Elaria yang berhak melancarkan invasi.');
+      return;
+    }
+    const cost = 150;
+    if (rr.royalTreasury < cost) {
+      this.showToast(`Butuh ${cost}g di Kas Kerajaan untuk membiayai invasi.`);
+      return;
+    }
+    rr.royalTreasury -= cost;
+    const lootGold = brutal ? 460 : 280;
+    rr.royalTreasury += lootGold;
+    rr.invasionLog.unshift({ day: this.day, targetName, kind, lootGold, brutal });
+    if (rr.invasionLog.length > 10) rr.invasionLog.length = 10;
+
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'crime',
+      title: `Invasi ${brutal ? 'Brutal ' : ''}ke ${targetName}!`,
+      detail: `Pasukan kerajaan menaklukkan ${targetName} (${kind}) dan merampas +${lootGold}g ke Kas Kerajaan.`,
+    });
+    sound.playThunder();
+    this.showBanner(
+      'boss',
+      `INVASI: ${targetName.toUpperCase()}`,
+      `Jarahan +${lootGold}g masuk Kas Kerajaan${brutal ? ' — ketidakpuasan rakyat melonjak!' : '.'}`
+    );
+    if (brutal) {
+      this.village.reputation = Math.max(-100, this.village.reputation - 18);
+      this.adjustRoyalUnrest(32, `Invasi brutal ke ${targetName}`);
+    } else {
+      this.adjustRoyalUnrest(12, `Invasi ke ${targetName}`);
+    }
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  private adjustRoyalUnrest(delta: number, reason: string): void {
+    const rr = this.civilization.royalRule;
+    if (!rr || !rr.isKing) return;
+    rr.unrest = Math.max(0, Math.min(100, rr.unrest + delta));
+    if (rr.unrest >= 100) {
+      this.triggerRoyalCoup(reason);
+    }
+  }
+
+  private advanceRoyalRuleDay(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing || rr.lastEconomyDay === this.day) return;
+    rr.lastEconomyDay = this.day;
+
+    const taxIncome =
+      rr.taxRate === 'low' ? 140 : rr.taxRate === 'normal' ? 280 : rr.taxRate === 'high' ? 460 : 720;
+    const subsidyCost = rr.subsidyActive ? 160 : 0;
+    rr.royalTreasury = Math.max(0, rr.royalTreasury + taxIncome - subsidyCost);
+
+    let unrestDelta =
+      rr.taxRate === 'low' ? -8 : rr.taxRate === 'normal' ? -2 : rr.taxRate === 'high' ? 10 : 22;
+    if (rr.subsidyActive) unrestDelta -= 10;
+    if (this.village.reputation < 0) unrestDelta += 10;
+    this.adjustRoyalUnrest(unrestDelta, rr.taxRate === 'extreme' ? 'Pajak ekstrem mencekik rakyat' : 'Ketidakpuasan pemerintahan');
+  }
+
+  public triggerRoyalCoup(reason: string): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const rr = this.civilization.royalRule!;
+    if (!rr.isKing) return;
+    rr.isKing = false;
+    rr.royalArsenalUnlocked = false;
+    rr.royalArsenalClaimed = false;
+    rr.royalGuardsActive = 0;
+    rr.unrest = 0;
+    rr.coupCount += 1;
+    rr.lastCoupDay = this.day;
+    rr.coupHistory.unshift({ day: this.day, reason });
+    if (rr.coupHistory.length > 8) rr.coupHistory.length = 8;
+    this.royalGuardUnits = [];
+    this.civilization.royalTitle = undefined;
+    this.civilization.heroTitle = 'Traveler';
+    this.village.reputation = Math.max(-100, this.village.reputation - 25);
+
+    this.coupAnimTimer = this.coupAnimDuration;
+    this.shakeTimer = 0.85;
+    this.shakeStrength = 5;
+    sound.playThunder();
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'crime',
+      title: 'KUDETA RAKYAT! Raja Digulingkan!',
+      detail: `Rakyat memberontak karena: ${reason}. Gelar Raja & pengawal dicabut.`,
+    });
+    this.showBanner('raid', 'KUDETA! TAHTA DIRUNTUHKAN!', `Rakyat menggulingkanmu karena ${reason}. Semua atribut Raja dicabut.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  private renderCoupAnimation(ctx: CanvasRenderingContext2D): void {
+    if (this.coupAnimTimer <= 0) return;
+    const t = 1 - Math.max(0, Math.min(1, this.coupAnimTimer / this.coupAnimDuration));
+    const w = this.viewWidth;
+    const h = this.viewHeight;
+    ctx.save();
+    // Dark crimson rebellion vignette
+    const vignette = Math.sin(t * Math.PI) * 0.62;
+    ctx.fillStyle = `rgba(60, 10, 14, ${vignette})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // Falling, shattering golden crown in the center
+    const cx = w / 2;
+    const cy = h * 0.42 + t * t * 140;
+    const split = t * 54;
+    ctx.globalAlpha = Math.max(0, 1 - Math.pow(t, 1.8));
+    // Left half of crown
+    ctx.save();
+    ctx.translate(cx - split, cy);
+    ctx.rotate(-t * 1.1);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(-24, -10, 22, 18);
+    ctx.fillRect(-24, -22, 8, 12);
+    ctx.fillRect(-10, -26, 8, 16);
+    ctx.restore();
+    // Right half of crown
+    ctx.save();
+    ctx.translate(cx + split, cy);
+    ctx.rotate(t * 1.1);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(2, -10, 22, 18);
+    ctx.fillRect(2, -26, 8, 16);
+    ctx.fillRect(16, -22, 8, 12);
+    ctx.restore();
+
+    // Dramatic deposition banner
+    ctx.globalAlpha = Math.sin(t * Math.PI);
+    ctx.font = 'bold 16px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#1f0608';
+    ctx.fillText('KUDETA! RAJA DIGULINGKAN', cx + 2, h * 0.28 + 2);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('KUDETA! RAJA DIGULINGKAN', cx, h * 0.28);
+    ctx.restore();
+  }
+
+  public promoteImperialCareer(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const ic = this.civilization.imperialCareer ?? createInitialImperialCareerState();
+    this.civilization.imperialCareer = ic;
+    const curIdx = IMPERIAL_CAREER_TIERS.findIndex((t) => t.rank === ic.rank);
+    const next = IMPERIAL_CAREER_TIERS[curIdx + 1];
+    if (!next) {
+      this.showToast('Kamu sudah mencapai puncak jabatan dewan Kekaisaran!');
+      return;
+    }
+    const contrib = this.civilization.contributionScore ?? 0;
+    if (this.village.reputation < next.reqRep || contrib < next.reqContrib || this.player.coins < next.reqGold) {
+      this.showToast(
+        `Syarat ${next.label}: Rep ${next.reqRep}, Kontribusi ${next.reqContrib}, ${next.reqGold}g.`
+      );
+      return;
+    }
+    this.player.coins -= next.reqGold;
+    ic.rank = next.rank;
+    ic.level = next.level;
+    ic.promotedDay = this.day;
+    if (next.powerKey && !ic.unlockedPowers.includes(next.powerKey)) {
+      ic.unlockedPowers.push(next.powerKey);
+    }
+    const emp = this.ensureEmpire();
+    emp.empireRelation = Math.min(100, emp.empireRelation + 12);
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'treaty',
+      title: `Promosi Jabatan: ${next.label}`,
+      detail: `Membuka kekuasaan khusus: ${next.powerLabel} — ${next.powerDesc}`,
+    });
+    sound.playAchievement();
+    this.showBanner('achievement', `Jabatan Baru: ${next.label}!`, `Kekuasaan terbuka: ${next.powerLabel}`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public useImperialPower(powerKey: ImperialPowerKey): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const ic = this.civilization.imperialCareer!;
+    if (!ic.unlockedPowers.includes(powerKey)) {
+      this.showToast('Kekuasaan ini belum terbuka — tingkatkan jabatanmu dulu!');
+      return;
+    }
+    const lastDay = ic.powerCooldownDay[powerKey] ?? -99;
+    if (this.day <= lastDay) {
+      this.showToast('Kekuasaan ini sudah digunakan hari ini. Bisa dipakai lagi besok.');
+      return;
+    }
+    ic.powerCooldownDay[powerKey] = this.day;
+    ic.decreesIssued += 1;
+    const emp = this.ensureEmpire();
+
+    if (powerKey === 'petition_pardon') {
+      emp.law.wantedLevel = Math.max(0, emp.law.wantedLevel - 1);
+      if (this.village.criminalRecord) {
+        this.village.criminalRecord.wantedLevel = Math.max(0, this.village.criminalRecord.wantedLevel - 1);
+      }
+      this.crimeAlertTimer = 0;
+      this.showToast('Petisi Pengampunan disahkan: Wanted Level turun & penjaga tenang!');
+    } else if (powerKey === 'patrol_budget') {
+      this.player.coins += 140;
+      for (const v of this.village.villagers) {
+        v.panicTimer = 0;
+        v.fearOfPlayer = Math.max(0, (v.fearOfPlayer ?? 0) - 25);
+      }
+      sound.playCoin();
+      this.showToast('Anggaran Daerah cair: +140g & warga desa kembali tenang!');
+    } else if (powerKey === 'trade_policy') {
+      this.player.coins += 260;
+      this.village.reputation = Math.min(100, this.village.reputation + 8);
+      if (this.civilization.royalRule) {
+        this.civilization.royalRule.unrest = Math.max(0, this.civilization.royalRule.unrest - 18);
+      }
+      sound.playCoin();
+      this.showToast('Stimulus Dagang & Pajak berlaku: +260g, +8 Rep, unrest turun!');
+    } else if (powerKey === 'command_garrison') {
+      emp.law.wantedLevel = 0;
+      emp.law.activeCharges = [];
+      if (this.village.criminalRecord) this.village.criminalRecord.wantedLevel = 0;
+      this.village.raidActive = false;
+      this.village.raidTimer = 0;
+      this.crimeAlertTimer = 0;
+      this.showBanner('levelup', 'Komando Pasukan Lokal!', 'Garnisun Kekaisaran mengamankan desa, menghentikan raid & memulihkan ketertiban.');
+    }
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public tryManifestDivine(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const de = this.civilization.divineEntity!;
+    if (de.manifested || de.awaitingRebirth || this.civilization.skyRealm?.active) return;
+    const spawnX = this.player.x + 150;
+    const spawnY = this.player.y - 40;
+    manifestDivineBoss(this.civilization, spawnX, spawnY);
+    this.triggerDivineBeam(spawnX, spawnY, 'MURKA SANG DEWA', 3.6);
+    this.shakeTimer = 0.65;
+    this.shakeStrength = 5.5;
+    sound.playThunder();
+    this.showBanner(
+      'boss',
+      `SANG DEWA (GEN-${de.generation}) TURUN!`,
+      'Kemarahan Dewa memuncak! Semua makhluk berlutut tunduk — bersiaplah bertarung!'
+    );
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'crime',
+      title: `Manifestasi Agung Dewa Gen-${de.generation}!`,
+      detail: 'Wujud humanoid raksasa sebesar naga turun ke Elaria. Semua mob & NPC berlutut.',
+    });
+    this.saveGame();
+    this.emitHud();
+  }
+
+  private updateDivineBoss(dt: number): void {
+    const de = this.civilization.divineEntity;
+    if (!de || !de.manifested) return;
+    const dx = this.player.x - de.bossX;
+    const dy = this.player.y - de.bossY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 140 && dist < 680) {
+      de.bossX += (dx / dist) * 32 * dt;
+      de.bossY += (dy / dist) * 32 * dt;
+    }
+
+    // Resolve active telegraph attack
+    if (de.bossTelegraphTimer > 0) {
+      de.bossTelegraphTimer -= dt;
+      if (de.bossTelegraphTimer <= 0) {
+        if (de.bossTelegraphType === 'lance') {
+          this.triggerDivineBeam(de.bossTelegraphX, de.bossTelegraphY, 'TOMBAK LANGIT', 0.9);
+          sound.playThunder();
+          this.shakeTimer = 0.25;
+          this.shakeStrength = 4;
+          if (Math.hypot(this.player.x - de.bossTelegraphX, this.player.y - de.bossTelegraphY) < 42 && this.player.invulnTimer <= 0) {
+            this.player.invulnTimer = 0.7;
+            this.applyDamageToPlayer(24, { label: 'Tombak Dewa', color: '#ffe680', source: 'divine' });
+            this.onPlayerDamagedBy({ kind: 'divine', id: de.id });
+            if (this.player.hp <= 0) this.handleFaint('divine');
+          }
+        } else if (de.bossTelegraphType === 'shockwave') {
+          this.divineShockwaveVfx = { x: de.bossX, y: de.bossY, radius: 16, maxRadius: 210, life: 0.65, maxLife: 0.65 };
+          sound.playThunder();
+          if (dist < 200 && this.player.invulnTimer <= 0) {
+            this.player.invulnTimer = 0.75;
+            this.applyDamageToPlayer(18, { label: 'Gelombang Suci', color: '#fff3b0', source: 'divine' });
+            this.onPlayerDamagedBy({ kind: 'divine', id: de.id });
+            if (this.player.hp <= 0) this.handleFaint('divine');
+          }
+        } else if (de.bossTelegraphType === 'orbs') {
+          if (dist < 290 && this.player.invulnTimer <= 0) {
+            this.player.invulnTimer = 0.65;
+            this.applyDamageToPlayer(14, { label: 'Cahaya Penghakiman', color: '#ffe98a', source: 'divine' });
+            this.onPlayerDamagedBy({ kind: 'divine', id: de.id });
+            if (this.player.hp <= 0) this.handleFaint('divine');
+          }
+        }
+        de.bossTelegraphType = 'none';
+      }
+      return;
+    }
+
+    de.bossAttackCooldown -= dt;
+    if (de.bossAttackCooldown <= 0 && dist < 440) {
+      de.bossAttackCooldown = 3.2;
+      const roll = Math.random();
+      if (roll < 0.45) {
+        de.bossTelegraphType = 'lance';
+        de.bossTelegraphX = this.player.x;
+        de.bossTelegraphY = this.player.y;
+        de.bossTelegraphTimer = 1.15;
+      } else if (roll < 0.8) {
+        de.bossTelegraphType = 'shockwave';
+        de.bossTelegraphTimer = 0.65;
+      } else {
+        de.bossTelegraphType = 'orbs';
+        de.bossTelegraphTimer = 0.55;
+      }
+    }
+  }
+
+  private handleDivineDefeated(): void {
+    const de = this.civilization.divineEntity;
+    if (!de) return;
+    const defeatedGen = de.generation;
+    const rumor = `Gosip Global: Sang Dewa (Gen-${defeatedGen}) telah dikalahkan oleh ${this.playerName}! Kekaisaran mengangkat sang penakluk sebagai RAJA ELARIA!`;
+    de.globalRumors.unshift(rumor);
+    if (de.globalRumors.length > 10) de.globalRumors.length = 10;
+    if (this.ecosystem.blackMarket) {
+      this.ecosystem.blackMarket.rumors.unshift(rumor);
+      if (this.ecosystem.blackMarket.rumors.length > 10) this.ecosystem.blackMarket.rumors.length = 10;
+    }
+    for (const v of this.village.villagers) {
+      v.dialogue = `${v.name} berbisik takjub: "Seluruh Elaria bergosip... Engkau telah menumbangkan Dewa! Hidup Raja Elaria!"`;
+    }
+
+    // Imperial coronation as Raja Elaria + full Royal Rule powers!
+    this.civilization.heroTitle = 'Raja Elaria';
+    this.civilization.royalTitle = {
+      title: 'Raja Elaria',
+      grantedDay: this.day,
+      reason: `Menaklukkan Manifestasi Agung Dewa (Gen-${defeatedGen})`,
+      reputationBonus: 35,
+    };
+    const rr = this.civilization.royalRule ?? createInitialRoyalRuleState(true);
+    rr.isKing = true;
+    rr.crownedDay = this.day;
+    rr.royalTreasury = Math.max(1200, rr.royalTreasury + 1200);
+    rr.royalArsenalUnlocked = true;
+    rr.unrest = Math.max(0, rr.unrest - 40);
+    this.civilization.royalRule = rr;
+    this.village.reputation = Math.min(100, this.village.reputation + 35);
+    this.player.coins += 500;
+    this.addItem('royal_medal', 1, false);
+    this.journal.bossesDefeated += 1;
+    this.journal.totalSlain += 1;
+    this.gainSkillXp('combat', 300);
+
+    // Reincarnate brand-new Divine entity silently from the void (hidden, no physical sprite!)
+    const rebirthWarning = reincarnateDivineFromVoid(this.civilization, this.day);
+
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'treaty',
+      title: 'Gosip Global: Penobatan Raja Elaria!',
+      detail: rumor,
+    });
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'crime',
+      title: 'Siklus Dewa Baru dari Kekosongan',
+      detail: rebirthWarning,
+    });
+    sound.playAchievement();
+    this.showBanner('boss', 'DINOBATKAN: RAJA ELARIA!', `${rumor} (+500g, Medali Kerajaan)`);
+    this.showToast(rebirthWarning);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public enterSkyRealm(): void {
+    normalizeHeroSystems(this.civilization, this.world.seed);
+    const fresh = createInitialSkyRealmState();
+    const existing = this.civilization.skyRealm!;
+    this.civilization.skyRealm = {
+      ...fresh,
+      active: true,
+      inDivineRealm: true,
+      lastKillerType: 'divine',
+      returnPosition: { x: this.world.spawnX, y: this.world.spawnY, interiorId: null },
+      escapeCount: existing.escapeCount,
+      enteredCount: existing.enteredCount + 1,
+    };
+    this.civilization.inDivineRealm = true;
+    this.activeInteriorId = null;
+    this.player.hp = Math.max(40, this.player.hp);
+    this.player.stamina = Math.max(70, this.player.stamina);
+    this.player.sitting = false;
+    this.skyRealmHurtCooldown = 1.2;
+    this.showBanner('rare', 'Alam Dewa — Atas Awan', 'Hindari Penjaga Dewa dan capai Gerbang Pulang untuk kembali ke Elaria!');
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public exitSkyRealm(): void {
+    const sr = this.civilization.skyRealm;
+    if (!sr) return;
+    const ret = sr.returnPosition;
+    sr.active = false;
+    sr.inDivineRealm = false;
+    sr.lastKillerType = undefined;
+    sr.escapeCount += 1;
+    this.civilization.inDivineRealm = false;
+    this.lastDamageSource = 'unknown';
+    this.lastDamageLabel = '';
+    this.player.x = ret?.x ?? this.world.spawnX;
+    this.player.y = ret?.y ?? this.world.spawnY;
+    this.activeInteriorId = ret?.interiorId ?? null;
+    this.player.hp = Math.max(75, Math.round(this.player.maxHp * 0.75));
+    this.player.stamina = Math.max(80, Math.round(this.player.maxStamina * 0.8));
+    this.player.hunger = Math.max(60, this.player.hunger);
+    this.player.thirst = Math.max(60, this.player.thirst);
+    this.syncPlayerPrevPos();
+    this.centerCameraImmediate();
+    sound.playAchievement();
+    this.showBanner('achievement', 'Kembali dari Alam Dewa!', 'Kamu berhasil menghindari Penjaga Dewa dan kembali ke checkpoint aman.');
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  private updateSkyRealm(dt: number): void {
+    const sr = this.civilization.skyRealm;
+    if (!sr || !sr.active) return;
+    let ix = this.touchVec.x;
+    let iy = this.touchVec.y;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    const mag = Math.hypot(ix, iy);
+    if (mag > 0.01) {
+      const sp = 148;
+      sr.playerX = Math.max(36, Math.min(684, sr.playerX + (ix / mag) * sp * dt));
+      sr.playerY = Math.max(82, Math.min(338, sr.playerY + (iy / mag) * sp * dt));
+      this.player.dir = Math.abs(ix) > Math.abs(iy) ? (ix < 0 ? 'left' : 'right') : iy < 0 ? 'up' : 'down';
+      this.player.animTime += dt * 7;
+    }
+
+    for (const g of sr.guardians) {
+      g.x += g.speed * g.dir * dt;
+      if (g.x <= g.patrolMinX) {
+        g.x = g.patrolMinX;
+        g.dir = 1;
+      } else if (g.x >= g.patrolMaxX) {
+        g.x = g.patrolMaxX;
+        g.dir = -1;
+      }
+      if (this.skyRealmHurtCooldown <= 0 && Math.hypot(sr.playerX - g.x, sr.playerY - g.y) < g.radius) {
+        sr.hitsTaken += 1;
+        sr.playerX = sr.checkpointX;
+        sr.playerY = sr.checkpointY;
+        this.skyRealmHurtCooldown = 1.0;
+        this.shakeTimer = 0.25;
+        this.shakeStrength = 4;
+        sound.playHit();
+        this.showToast('Terdeteksi Penjaga Dewa! Kembali ke checkpoint awal awan.');
+      }
+    }
+
+    // Reached exit portal -> escape safely back to Elaria
+    if (Math.hypot(sr.playerX - sr.portalX, sr.playerY - sr.portalY) < 34) {
+      this.exitSkyRealm();
+    }
+  }
+
+  private renderSkyRealm(ctx: CanvasRenderingContext2D): void {
+    const sr = this.civilization.skyRealm;
+    if (!sr) return;
+    const w = this.viewWidth;
+    const h = this.viewHeight;
+
+    // Celestial sky gradient above the clouds
+    ctx.fillStyle = '#1b355c';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#2c5482';
+    ctx.fillRect(0, Math.floor(h * 0.28), w, Math.floor(h * 0.72));
+    ctx.fillStyle = '#4876a8';
+    ctx.fillRect(0, Math.floor(h * 0.56), w, Math.floor(h * 0.44));
+
+    // Drifting golden-white clouds
+    for (let i = 0; i < 14; i++) {
+      const cx = ((i * 113 + this.worldAnimTime * (12 + (i % 4) * 5)) % (w + 160)) - 80;
+      const cy = ((i * 67) % Math.max(120, h - 60)) + 20;
+      ctx.fillStyle = 'rgba(245, 250, 255, 0.22)';
+      ctx.fillRect(Math.round(cx), Math.round(cy), 78, 18);
+      ctx.fillRect(Math.round(cx + 12), Math.round(cy - 8), 52, 12);
+    }
+
+    // Fit 720x420 Sky Realm walkway cleanly inside any viewport
+    const scale = Math.min(w / 740, h / 430);
+    const ox = (w - 720 * scale) / 2;
+    const oy = (h - 420 * scale) / 2;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    // Floating marble cloud walkway
+    ctx.fillStyle = 'rgba(220, 238, 255, 0.5)';
+    ctx.fillRect(20, 74, 680, 276);
+    ctx.fillStyle = '#edf3fa';
+    ctx.fillRect(28, 80, 664, 260);
+    ctx.strokeStyle = '#e6c25b';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(28, 80, 664, 260);
+    // Tile stripes
+    ctx.fillStyle = 'rgba(180, 200, 224, 0.35)';
+    for (let tx = 60; tx < 680; tx += 48) {
+      ctx.fillRect(tx, 80, 2, 260);
+    }
+
+    // Checkpoint beacon
+    ctx.fillStyle = 'rgba(120, 220, 255, 0.32)';
+    ctx.beginPath();
+    ctx.arc(sr.checkpointX, sr.checkpointY, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Exit Portal ("Gerbang Pulang")
+    const pulse = 26 + Math.sin(this.worldAnimTime * 5) * 4;
+    ctx.fillStyle = 'rgba(140, 255, 220, 0.35)';
+    ctx.beginPath();
+    ctx.arc(sr.portalX, sr.portalY, pulse + 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(sr.portalX, sr.portalY, pulse * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = 'bold 11px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#143832';
+    ctx.fillText('GERBANG PULANG', sr.portalX, sr.portalY - 40);
+
+    // Patrolling Penjaga Dewa (Divine Guardians)
+    for (const g of sr.guardians) {
+      ctx.fillStyle = 'rgba(255, 214, 102, 0.22)';
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, g.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 196, 70, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#241b36';
+      ctx.fillRect(Math.round(g.x - 10), Math.round(g.y - 18), 20, 26);
+      ctx.fillStyle = '#ffe999';
+      ctx.fillRect(Math.round(g.x - 8), Math.round(g.y - 16), 16, 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(g.x - 5), Math.round(g.y - 12), 10, 6);
+      ctx.font = 'bold 8px "Silkscreen", monospace';
+      ctx.fillStyle = '#4f2c00';
+      ctx.fillText('Penjaga', g.x, g.y - 24);
+    }
+
+    // Player sprite
+    drawPlayerSprite(
+      ctx,
+      Math.round(sr.playerX),
+      Math.round(sr.playerY + 4),
+      this.player.dir,
+      this.player.animTime,
+      true,
+      this.player.appearance,
+      0,
+      'hand',
+      1,
+      false,
+      false,
+      false,
+      false
+    );
+    ctx.restore();
+  }
+
+  public releasePlayerFromPrison(reason: string): void {
+    const emp = this.ensureEmpire();
+    const law = emp.law;
+    const savedPos = law.playerPrison.prePrisonPosition;
+    law.playerPrison.jailed = false;
+    law.playerPrison.remainingDays = 0;
+    law.playerPrison.remainingRealSec = 0;
+    law.wantedLevel = 0;
+    law.activeCharges = [];
+    law.investigationProgress = 0;
+    this.crimeAlertTimer = 0;
+    this.prisonAnimMode = 'exit';
+    this.prisonAnimTimer = this.prisonAnimDuration;
+    this.sleepFade = 0.01;
+    this.sleepCallback = () => {
+      if (savedPos?.interiorId && this.interiors.has(savedPos.interiorId)) {
+        this.activeInteriorId = savedPos.interiorId;
+        this.player.x = savedPos.x;
+        this.player.y = savedPos.y;
+      } else {
+        this.activeInteriorId = null;
+        const targetX = savedPos?.x ?? this.world.spawnX;
+        const targetY = savedPos?.y ?? this.world.spawnY;
+        if (this.isSafeOutdoorPosition(targetX, targetY)) {
+          this.player.x = targetX;
+          this.player.y = targetY;
+        } else {
+          const safe = this.findSafeOutdoorExit(
+            Math.floor(targetX / TILE_SIZE),
+            Math.floor(targetY / TILE_SIZE)
+          );
+          this.player.x = safe.x;
+          this.player.y = safe.y;
+        }
+      }
+      this.syncPlayerPrevPos();
+      this.centerCameraImmediate();
+      sound.playAchievement();
+      this.showBanner('levelup', 'Bebas dari Penjara!', reason);
+      this.saveGame();
+      this.emitHud();
+    };
   }
 
   public getRegionalItemPrice(locationId: string, itemId: ItemId) {
@@ -13984,6 +17730,34 @@ export class ElariaEngine {
               policies: { ...this.civilization.playerKingdom.policies },
             }
           : undefined,
+        divineEntity: this.civilization.divineEntity
+          ? {
+              ...this.civilization.divineEntity,
+              history: [...this.civilization.divineEntity.history],
+              globalRumors: [...(this.civilization.divineEntity.globalRumors ?? [])],
+            }
+          : undefined,
+        royalTitle: this.civilization.royalTitle ? { ...this.civilization.royalTitle } : undefined,
+        skyRealm: this.civilization.skyRealm
+          ? {
+              ...this.civilization.skyRealm,
+              guardians: this.civilization.skyRealm.guardians.map((g) => ({ ...g })),
+            }
+          : undefined,
+        royalRule: this.civilization.royalRule
+          ? {
+              ...this.civilization.royalRule,
+              invasionLog: [...this.civilization.royalRule.invasionLog],
+              coupHistory: [...this.civilization.royalRule.coupHistory],
+            }
+          : undefined,
+        imperialCareer: this.civilization.imperialCareer
+          ? {
+              ...this.civilization.imperialCareer,
+              unlockedPowers: [...this.civilization.imperialCareer.unlockedPowers],
+              powerCooldownDay: { ...this.civilization.imperialCareer.powerCooldownDay },
+            }
+          : undefined,
       };
       this.cachedEcoHud = {
         ...this.ecosystem,
@@ -14126,6 +17900,13 @@ export class ElariaEngine {
         guardCount: this.village.villagers.filter((v) => v.profession === 'guard').length,
         guardianCount: this.village.guardians.length,
         guardianProject: { ...this.village.guardianProject },
+        criminalRecord: this.village.criminalRecord
+          ? { ...this.village.criminalRecord, history: [...this.village.criminalRecord.history] }
+          : undefined,
+        farmerGardenCells: (this.village.farmerGardens ?? []).reduce((sum, g) => sum + g.cells.length, 0),
+        cemeteryCount: this.village.cemetery?.graves.length ?? 0,
+        heroGravesCount: (this.village.cemetery?.graves ?? []).filter((g) => g.kind === 'hero' || g.hasStatue).length,
+        activeFuneralMessage: this.funeralEvent?.active ? this.funeralEvent.mourningMessage : null,
       };
       const pTx = this.activeInteriorId
         ? (this.outdoorPos ? this.outdoorPos.x / TILE_SIZE : this.village.centerTx)
@@ -14243,6 +18024,16 @@ export class ElariaEngine {
         ...this.family,
         spouseIds: this.getSpouseIds(),
         children: this.family.children.map((c) => ({ ...c })),
+        lineage: this.family.lineage
+          ? {
+              nodes: this.family.lineage.nodes.map((n) => ({
+                ...n,
+                parentIds: [...n.parentIds],
+                spouseIds: [...n.spouseIds],
+              })),
+              edges: this.family.lineage.edges.map((e) => ({ ...e })),
+            }
+          : undefined,
       },
       playerHouseCount: Array.from(this.interiors.values()).filter((i) => i.ownerType === 'player').length,
       buildModeItem,
@@ -14259,6 +18050,28 @@ export class ElariaEngine {
       mapSettings: { ...this.mapSettings },
       fishingActive: this.player.fishingTimer > 0,
       dodgeReady: this.player.dodgeCooldown <= 0,
+      surrenderGuardPrompt: this.getSurrenderGuardPrompt(),
+      skyRealmHud: this.civilization.skyRealm?.active
+        ? {
+            active: true,
+            portalDist: Math.round(
+              Math.hypot(
+                this.civilization.skyRealm.portalX - this.civilization.skyRealm.playerX,
+                this.civilization.skyRealm.portalY - this.civilization.skyRealm.playerY
+              )
+            ),
+            hitsTaken: this.civilization.skyRealm.hitsTaken,
+            escapeCount: this.civilization.skyRealm.escapeCount,
+          }
+        : null,
+      invisibleShield: {
+        active: (this.civilization.mythicState?.activeShieldTimer ?? 0) > 0,
+        remaining: Math.max(0, Math.ceil(this.civilization.mythicState?.activeShieldTimer ?? 0)),
+        maxDuration: INVISIBLE_SHIELD_DURATION,
+        hitsRemaining: Math.max(0, this.civilization.mythicState?.shieldHitsRemaining ?? 0),
+        maxHits: INVISIBLE_SHIELD_MAX_HITS,
+        cooldown: Math.max(0, Math.ceil(this.civilization.mythicState?.shieldCooldownTimer ?? 0)),
+      },
       toast: this.toast ? { id: this.toast.id, text: this.toast.text } : null,
       banner: this.banner ? { id: this.banner.id, kind: this.banner.kind, title: this.banner.title, subtitle: this.banner.subtitle } : null,
       activity: this.activityBar ? { ...this.activityBar } : null,

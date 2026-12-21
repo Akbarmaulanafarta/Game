@@ -72,11 +72,13 @@ export function WorldLifePanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
   });
 
   const moralBadge =
-    lw.moralAlignment.label === 'baik'
-      ? 'bg-[#d8f3dc] text-[#1b4332] border-[#52b788]'
-      : lw.moralAlignment.label === 'jahat'
-        ? 'bg-[#fde8e6] text-[#7a1612] border-[#c4453c]'
-        : 'bg-[#f4ecd8] text-[#59412b] border-[#b09874]';
+    lw.moralAlignment.label === 'anti_hero' || lw.moralAlignment.isAntiHero
+      ? 'bg-[#efe4fa] text-[#4a1d6b] border-[#8b5cf6]'
+      : lw.moralAlignment.label === 'baik'
+        ? 'bg-[#d8f3dc] text-[#1b4332] border-[#52b788]'
+        : lw.moralAlignment.label === 'jahat'
+          ? 'bg-[#fde8e6] text-[#7a1612] border-[#c4453c]'
+          : 'bg-[#f4ecd8] text-[#59412b] border-[#b09874]';
 
   const statusColor = (status: string) => {
     switch (status) {
@@ -95,15 +97,18 @@ export function WorldLifePanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Top Status Banner: Moral + Hero Aura + Season */}
+      {/* Top Status Banner: Anti-Hero Spectrum + Hero Aura + Season */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <div className={`rounded-lg border px-2.5 py-2 text-[10px] ${moralBadge}`}>
           <div className="flex items-center gap-1.5 font-bold uppercase">
             <Scale className="h-3.5 w-3.5" />
-            <span>Moral: {lw.moralAlignment.label} ({lw.moralAlignment.score})</span>
+            <span>
+              {lw.moralAlignment.identityLabel ?? (lw.moralAlignment.label === 'anti_hero' ? 'Anti-Hero' : lw.moralAlignment.label)} ({lw.moralAlignment.score})
+            </span>
           </div>
           <div className="mt-0.5 opacity-90">
-            Baik: {lw.moralAlignment.goodDeeds} · Buruk: {lw.moralAlignment.evilDeeds}
+            Baik: {lw.moralAlignment.goodDeeds} · Gelap: {lw.moralAlignment.evilDeeds}
+            {lw.moralAlignment.isAntiHero ? ' · Anti-Hero' : ''}
           </div>
         </div>
         <div

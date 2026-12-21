@@ -993,11 +993,18 @@ export function stepWorldPopulation(
       }
     }
 
-    // Smooth movement toward target
+    // Smooth movement toward target with stuck/yield tracking
     const mdx = npc.targetX - npc.x;
     const mdy = npc.targetY - npc.y;
     const mDistSq = mdx * mdx + mdy * mdy;
-    if (mDistSq > 9) {
+    const mot = getNpcMotion(npc);
+    mot.prevX = npc.x;
+    mot.prevY = npc.y;
+    mot.wantsMove = mDistSq > 12 && !(mot.yieldTimer > 0);
+    if (mot.yieldTimer > 0) {
+      mot.yieldTimer = Math.max(0, mot.yieldTimer - dt);
+    }
+    if (mot.wantsMove) {
       const mDist = Math.sqrt(mDistSq);
       const speed =
         npc.activity === 'fleeing'
@@ -1011,11 +1018,107 @@ export function stepWorldPopulation(
       npc.x += (mdx / mDist) * step;
       npc.y += (mdy / mDist) * step;
       npc.facingLeft = mdx < 0;
-      npc.animTime += dt * (npc.activity === 'fleeing' ? 2.1 : 1.15);
-    } else if (npc.activity === 'walking') {
+    } else if (mDistSq <= 9 && npc.activity === 'walking') {
       npc.activity = 'resting';
     }
   }
+
+  // Separation steering for active nearby settlement NPCs so they never stack on 1 tile
+  const MIN_SEP = 20;
+  const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
+  const SEP_ACTIVE_SQ = 760 * 760;
+  const MAX_PUSH = Math.max(1.0, 36 * dt);
+  const nearIndices: number[] = [];
+  for (let i = 0; i < pop.npcs.length; i++) {
+    const n = pop.npcs[i];
+    if (!n.alive) continue;
+    const dxp = n.x - playerX;
+    const dyp = n.y - playerY;
+    if (dxp * dxp + dyp * dyp <= SEP_ACTIVE_SQ) nearIndices.push(i);
+  }
+  for (let ii = 0; ii < nearIndices.length; ii++) {
+    const a = pop.npcs[nearIndices[ii]];
+    const ma = getNpcMotion(a);
+    for (let jj = ii + 1; jj < nearIndices.length; jj++) {
+      const b = pop.npcs[nearIndices[jj]];
+      let sx = a.x - b.x;
+      let sy = a.y - b.y;
+      let dSq = sx * sx + sy * sy;
+      if (dSq >= MIN_SEP_SQ) continue;
+      if (dSq < 0.01) {
+        const ang = ii * 2.39996 + jj * 1.17;
+        sx = Math.cos(ang);
+        sy = Math.sin(ang);
+        dSq = 1;
+      }
+      const mb = getNpcMotion(b);
+      const yieldScale = ma.yieldTimer > 0 || mb.yieldTimer > 0 ? 0.35 : 0.7;
+      const d = Math.sqrt(dSq);
+      const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.4) * yieldScale;
+      const nx = (sx / d) * push;
+      const ny = (sy / d) * push;
+      a.x += nx;
+      a.y += ny;
+      b.x -= nx;
+      b.y -= ny;
+    }
+  }
+
+  // Post-separation net displacement check: stop walk-in-place and yield/replan when crowded
+  const moveMin = Math.max(0.08, 7.5 * dt);
+  for (let ii = 0; ii < nearIndices.length; ii++) {
+    const npc = pop.npcs[nearIndices[ii]];
+    const mot = getNpcMotion(npc);
+    const moved = Math.hypot(npc.x - mot.prevX, npc.y - mot.prevY);
+    if (mot.wantsMove && moved < moveMin) {
+      mot.stuckTimer += dt;
+      if (mot.stuckTimer >= 0.22) mot.moving = false;
+      if (mot.stuckTimer >= 0.72) {
+        mot.stuckTimer = 0;
+        if (Math.random() < 0.55) {
+          mot.yieldTimer = 1.0 + Math.random() * 0.9;
+        } else {
+          const ang = Math.atan2(npc.targetY - npc.y, npc.targetX - npc.x) + (Math.random() < 0.5 ? 1.35 : -1.35);
+          const step = 24 + Math.random() * 20;
+          npc.targetX = npc.x + Math.cos(ang) * step;
+          npc.targetY = npc.y + Math.sin(ang) * step;
+          npc.activityTimer = Math.max(npc.activityTimer, 1.5);
+        }
+      }
+    } else if (mot.wantsMove && moved >= moveMin) {
+      mot.moving = true;
+      mot.stuckTimer = Math.max(0, mot.stuckTimer - dt * 1.6);
+      npc.animTime += dt * (npc.activity === 'fleeing' ? 2.1 : 1.15);
+    } else {
+      mot.moving = false;
+      mot.stuckTimer = 0;
+    }
+  }
+}
+
+interface SettlementNpcMotionState {
+  prevX: number;
+  prevY: number;
+  stuckTimer: number;
+  yieldTimer: number;
+  wantsMove: boolean;
+  moving: boolean;
+}
+
+const _npcMotionMap = new WeakMap<SettlementNpcEntity, SettlementNpcMotionState>();
+
+function getNpcMotion(npc: SettlementNpcEntity): SettlementNpcMotionState {
+  let m = _npcMotionMap.get(npc);
+  if (!m) {
+    m = { prevX: npc.x, prevY: npc.y, stuckTimer: 0, yieldTimer: 0, wantsMove: false, moving: false };
+    _npcMotionMap.set(npc, m);
+  }
+  return m;
+}
+
+export function isSettlementNpcActuallyMoving(npc: SettlementNpcEntity): boolean {
+  const m = _npcMotionMap.get(npc);
+  return m ? m.moving : false;
 }
 
 /**
@@ -1080,6 +1183,23 @@ export function advanceWorldPopulationDay(
     const candidates = civ.settlements.filter((s) => s.specialty !== 'goblin' && s.prosperity >= 45);
     if (candidates.length > 0 && rng() < 0.65) {
       const target = pick(candidates, rng);
+      const adults = pop.npcs.filter(
+        (n) => n.alive && n.settlementId === target.id && n.lifeStage === 'adult'
+      );
+      const pA = adults.length > 0 ? pick(adults, rng) : undefined;
+      const pB = adults.length > 1 ? adults.find((x) => x.id !== pA?.id) : undefined;
+      const familyId = pA?.familyId ?? `fam_${target.id}_new_${day}`;
+      if (pA && pB && pA.familyId !== pB.familyId) {
+        pB.familyId = familyId;
+        pop.stats.marriages += 1;
+        addPopulationEvent(pop, {
+          day,
+          kind: 'diplomacy',
+          title: `Pernikahan di ${target.name}`,
+          detail: `${pA.name} dan ${pB.name} berpasangan dan membangun keluarga baru.`,
+          settlementId: target.id,
+        });
+      }
       const child = makeNpc(pop, {
         name: pick(CHILD_NAMES, rng),
         role: 'child',
@@ -1092,7 +1212,7 @@ export function advanceWorldPopulationDay(
         homeDy: Math.round((rng() - 0.5) * 4),
         workDx: Math.round((rng() - 0.5) * 3),
         workDy: Math.round((rng() - 0.5) * 3),
-        familyId: `fam_${target.id}_new_${day}`,
+        familyId,
         age: 1,
         rng,
       });
@@ -1103,7 +1223,9 @@ export function advanceWorldPopulationDay(
         day,
         kind: 'birth',
         title: `Kelahiran di ${target.name}`,
-        detail: `Bayi bernama ${child.name} lahir dan bergabung dalam keluarga warga.`,
+        detail: pA && pB
+          ? `Anak bernama ${child.name} lahir dari ${pA.name} & ${pB.name}.`
+          : `Bayi bernama ${child.name} lahir dan bergabung dalam keluarga warga.`,
         settlementId: target.id,
       });
     }
@@ -1290,6 +1412,17 @@ export function drawDistantSettlementBuildings(
  * Renders a crisp, role-distinct pixel-art NPC sprite with winter scarf, sleep Zzz, name badge on hover/proximity,
  * and lively speech bubbles when chatting or reacting to danger!
  */
+export function formatNpcOverheadLabel(name: string, roleLabel: string): string {
+  const cleanName = name.trim();
+  const cleanRole = roleLabel.trim();
+  if (!cleanRole) return cleanName;
+  const nLow = cleanName.toLowerCase();
+  const rLow = cleanRole.toLowerCase();
+  // Prevent duplicates like "Sora Alkemis (Alkemis)" or "Penjaga Gerbang Riko (Penjaga)"
+  if (nLow.includes(rLow)) return cleanName;
+  return `${cleanName} · ${cleanRole}`;
+}
+
 export function drawSettlementNpcSprite(
   ctx: CanvasRenderingContext2D,
   npc: SettlementNpcEntity,
@@ -1298,14 +1431,13 @@ export function drawSettlementNpcSprite(
   animTime: number,
   isWinter: boolean,
   showLabel: boolean,
-  distLod: 0 | 1 = 0
+  distLod: 0 | 1 = 0,
+  labelOffsetY = 0
 ): void {
   const x = Math.round(screenX);
   const y = Math.round(screenY);
   const isChild = npc.role === 'child' || npc.lifeStage === 'child';
-  const mdx = npc.targetX - npc.x;
-  const mdy = npc.targetY - npc.y;
-  const moving = mdx * mdx + mdy * mdy > 16;
+  const moving = isSettlementNpcActuallyMoving(npc);
   const bob = moving ? Math.round(Math.sin(animTime * 9 + npc.animTime) * 1.3) : 0;
   const scaleH = isChild ? 0.78 : 1;
 
@@ -1436,16 +1568,17 @@ export function drawSettlementNpcSprite(
   } else if (showLabel) {
     ctx.font = 'bold 6px "Silkscreen", monospace';
     ctx.textAlign = 'center';
-    const tag = `${npc.name} (${WORLD_NPC_ROLE_LABELS[npc.role]})`;
+    const tag = formatNpcOverheadLabel(npc.name, WORLD_NPC_ROLE_LABELS[npc.role]);
+    const labelY = headTop - 7 + labelOffsetY;
     ctx.fillStyle = '#140f0a';
-    ctx.fillText(tag, x + 1, headTop - 6);
+    ctx.fillText(tag, x + 1, labelY + 1);
     ctx.fillStyle =
       npc.role === 'emperor' || npc.role === 'monarch'
         ? '#ffe680'
         : npc.role === 'guard' || npc.role === 'soldier'
           ? '#ffb3a8'
           : '#f0f8ff';
-    ctx.fillText(tag, x, headTop - 7);
+    ctx.fillText(tag, x, labelY);
   }
 }
 

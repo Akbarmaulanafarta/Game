@@ -1392,22 +1392,122 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                     </div>
                     {hud.family.children.length > 0 && (
                       <div className="flex flex-col gap-1.5">
-                        {hud.family.children.map((c) => (
-                          <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#a84a68]/25 bg-white/80 px-2.5 py-1.5">
-                            <div className="text-[11px] font-bold text-[#3a2415]">
-                              {c.name}{' '}
-                              <span className="capitalize text-[#6e4c30]">
-                                ({c.stage}, {c.ageDays}d · Bond {c.bond}
-                                {c.parentNames ? ` · Parents: ${c.parentNames.join(' & ')}` : ''})
-                              </span>
+                        {hud.family.children.map((c) => {
+                          const isAdult = c.stage === 'adult' || c.stage === 'elder';
+                          const isHeroRole = c.adultRole === 'true_hero' || c.adultRole === 'ordinary_hero' || c.heroAwakened || c.villageRecognizedHero;
+                          const isMerchant = c.adultRole === 'merchant';
+                          const isVillager = c.adultRole === 'villager';
+                          const isDead = c.alive === false;
+                          const stageLabel = c.stage === 'elder' ? 'Lansia' : c.stage;
+                          return (
+                            <div
+                              key={c.id}
+                              className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 ${
+                                isDead
+                                  ? 'border-[#7a7a85]/35 bg-[#f0eff2] opacity-80'
+                                  : 'border-[#a84a68]/25 bg-white/80'
+                              }`}
+                            >
+                              <div className="text-[11px] font-bold text-[#3a2415]">
+                                {c.name}{' '}
+                                {c.isHeroPotential && (
+                                  <span className="mr-1 rounded bg-[#fef08a] px-1.5 py-0.5 text-[9px] font-bold text-[#713f12]">
+                                    ★ {c.heroAwakened ? 'Pahlawan Bangkit' : `Bakat Pahlawan${c.heroTitle ? `: ${c.heroTitle}` : ''}`}
+                                  </span>
+                                )}
+                                {c.villageRecognizedHero && (
+                                  <span className="mr-1 rounded bg-[#fde047] px-1.5 py-0.5 text-[9px] font-bold text-[#713f12]">
+                                    Diakui Desa
+                                  </span>
+                                )}
+                                {c.adultRole && !c.isHeroPotential && (
+                                  <span
+                                    className={`mr-1 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                      isHeroRole
+                                        ? 'bg-[#dbeafe] text-[#1e3a8a]'
+                                        : isVillager
+                                          ? 'bg-[#f1ece1] text-[#5b4632]'
+                                          : 'bg-[#dcfce7] text-[#14532d]'
+                                    }`}
+                                  >
+                                    {c.professionLabel ?? (isHeroRole ? 'Pahlawan Desa' : isVillager ? 'Villager Elaria' : 'Pedagang')}
+                                  </span>
+                                )}
+                                {c.ownHomeBuildingId !== undefined && !isDead && (
+                                  <span className="mr-1 rounded bg-[#ede9fe] px-1.5 py-0.5 text-[9px] font-bold text-[#5b21b6]">
+                                    Rumah Sendiri ({c.homeTx ?? '?'},{c.homeTy ?? '?'})
+                                  </span>
+                                )}
+                                {c.parentIsSlave && (
+                                  <span className="mr-1 rounded bg-[#e9d5ff] px-1 py-0.5 text-[9px] font-bold text-[#581c87]">
+                                    Lahir dari Budak
+                                  </span>
+                                )}
+                                {isDead && (
+                                  <span className="mr-1 rounded bg-[#e2e2e8] px-1 py-0.5 text-[9px] font-bold text-[#4b4b5a]">
+                                    Meninggal (H{c.deathDay ?? '?'})
+                                  </span>
+                                )}
+                                <span className="capitalize text-[#6e4c30]">
+                                  (Gen-{c.generation ?? 1} · {stageLabel}, {c.ageDays}d · Bond {c.bond}
+                                  {c.married && c.spouseName ? ` · Menikah: ${c.spouseName}` : ''}
+                                  {c.parentNames ? ` · Ortu: ${c.parentNames.join(' & ')}` : ''})
+                                </span>
+                                {!isDead && (
+                                  <span
+                                    className={`ml-1 rounded px-1.5 py-0.5 text-[8.5px] font-bold ${
+                                      c.isInsideHouse
+                                        ? 'bg-[#fef3c7] text-[#92400e]'
+                                        : 'bg-[#dcfce7] text-[#166534]'
+                                    }`}
+                                  >
+                                    {c.isInsideHouse ? 'Di Dalam Rumah' : 'Di Luar'}
+                                  </span>
+                                )}
+                                {!isDead && (
+                                  <div className="mt-0.5 text-[8.5px] font-normal text-[#7a5d43]">
+                                    Pos: {c.isInsideHouse ? `Rumah (${c.homeTx ?? '?'},${c.homeTy ?? '?'})` : `Luar (${Math.round((c.worldX ?? c.x) / 32)},${Math.round((c.worldY ?? c.y) / 32)})`} · Status: {c.reasonBlocked ?? 'ok'}
+                                  </div>
+                                )}
+                              </div>
+                              {!isDead && (
+                                <div className="flex flex-wrap gap-1">
+                                  {c.isInsideHouse ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => engine?.callChildOutside(c.id)}
+                                      className="rounded bg-[#bbf7d0] px-2 py-0.5 text-[10px] font-bold text-[#14532d]"
+                                    >
+                                      Panggil Keluar
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => engine?.sendChildHome(c.id)}
+                                      className="rounded bg-[#fde68a] px-2 py-0.5 text-[10px] font-bold text-[#78350f]"
+                                    >
+                                      Masuk Rumah
+                                    </button>
+                                  )}
+                                  <button type="button" onClick={() => engine?.interactWithChild(c.id, 'talk')} className="rounded bg-[#e8f5de] px-2 py-0.5 text-[10px] font-bold text-[#2c6628]">Talk</button>
+                                  <button type="button" onClick={() => engine?.interactWithChild(c.id, 'visit')} className="rounded bg-[#f3e8ff] px-2 py-0.5 text-[10px] font-bold text-[#6b21a8]">Sapa</button>
+                                  {!isAdult && (
+                                    <>
+                                      <button type="button" onClick={() => engine?.interactWithChild(c.id, 'play')} className="rounded bg-[#e3f2fd] px-2 py-0.5 text-[10px] font-bold text-[#1565c0]">Play</button>
+                                      <button type="button" onClick={() => engine?.interactWithChild(c.id, 'feed')} className="rounded bg-[#fff3cf] px-2 py-0.5 text-[10px] font-bold text-[#8a5d10]">Feed</button>
+                                    </>
+                                  )}
+                                  {isAdult && isHeroRole && (
+                                    <button type="button" onClick={() => engine?.interactWithChild(c.id, 'command_patrol')} className="rounded bg-[#dbeafe] px-2 py-0.5 text-[10px] font-bold text-[#1e3a8a]">Jaga Desa</button>
+                                  )}
+                                  {isAdult && isMerchant && (
+                                    <button type="button" onClick={() => engine?.interactWithChild(c.id, 'command_trade')} className="rounded bg-[#dcfce7] px-2 py-0.5 text-[10px] font-bold text-[#166534]">Setoran Dagang</button>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="flex gap-1">
-                              <button type="button" onClick={() => engine?.interactWithChild(c.id, 'talk')} className="rounded bg-[#e8f5de] px-2 py-0.5 text-[10px] font-bold text-[#2c6628]">Talk</button>
-                              <button type="button" onClick={() => engine?.interactWithChild(c.id, 'play')} className="rounded bg-[#e3f2fd] px-2 py-0.5 text-[10px] font-bold text-[#1565c0]">Play</button>
-                              <button type="button" onClick={() => engine?.interactWithChild(c.id, 'feed')} className="rounded bg-[#fff3cf] px-2 py-0.5 text-[10px] font-bold text-[#8a5d10]">Feed</button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1415,6 +1515,87 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   <p className="mt-1 text-[11px] text-[#6e4c30]">
                     Build a house with a Bed, reach 55+ Trust with any villager(s), and propose with a Starlight Ring.
                   </p>
+                )}
+
+                {/* Village Cemetery & Funeral Status */}
+                {(hud.villageSummary?.cemeteryCount ?? 0) > 0 || hud.villageSummary?.activeFuneralMessage ? (
+                  <div className="mt-2 rounded border border-[#6e6b78]/35 bg-[#f4f4f6] px-2.5 py-1.5 text-[10px] text-[#373742]">
+                    <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                      <span>Makam Elaria: {hud.villageSummary?.cemeteryCount ?? 0} Nisan</span>
+                      {(hud.villageSummary?.heroGravesCount ?? 0) > 0 && (
+                        <span className="rounded bg-[#fef08a] px-1.5 py-0.5 text-[9px] text-[#713f12]">
+                          Patung Pahlawan: {hud.villageSummary?.heroGravesCount}
+                        </span>
+                      )}
+                    </div>
+                    {hud.villageSummary?.activeFuneralMessage && (
+                      <div className="mt-0.5 italic text-[#4a4a5e]">
+                        {hud.villageSummary.activeFuneralMessage}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {/* Tabel Garis Keturunan (Family Tree / Lineage Table) */}
+                {hud.family.lineage && hud.family.lineage.nodes.length > 0 && (
+                  <div className="mt-2.5 overflow-x-auto rounded border border-[#a84a68]/30 bg-white/85 p-2">
+                    <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#75263f]">
+                      <span>Tabel Garis Keturunan (Family Tree)</span>
+                      <span className="tabular-nums text-[#6e4c30]">
+                        {hud.family.lineage.nodes.length} Anggota · {hud.family.lineage.edges.length} Relasi
+                      </span>
+                    </div>
+                    <table className="w-full border-collapse text-left text-[9.5px] text-[#3a2415]">
+                      <thead>
+                        <tr className="border-b border-[#a84a68]/25 text-[#6e4c30]">
+                          <th className="py-1 pr-2">Nama</th>
+                          <th className="py-1 pr-2">Gen</th>
+                          <th className="py-1 pr-2">Peran / Profesi</th>
+                          <th className="py-1 pr-2">Status</th>
+                          <th className="py-1">Relasi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...hud.family.lineage.nodes]
+                          .sort((a, b) => a.generation - b.generation || a.name.localeCompare(b.name))
+                          .map((node) => {
+                            const parentNames = node.parentIds
+                              .map((pid) => hud.family.lineage?.nodes.find((n) => n.id === pid)?.name)
+                              .filter(Boolean) as string[];
+                            const spouseNames = node.spouseIds
+                              .map((sid) => hud.family.lineage?.nodes.find((n) => n.id === sid)?.name)
+                              .filter(Boolean) as string[];
+                            return (
+                              <tr key={node.id} className="border-b border-[#a84a68]/10 last:border-b-0">
+                                <td className="py-1 pr-2 font-bold">
+                                  {node.isHero ? '★ ' : ''}
+                                  {node.name}
+                                </td>
+                                <td className="py-1 pr-2 tabular-nums">Gen-{node.generation}</td>
+                                <td className="py-1 pr-2">{node.profession}</td>
+                                <td className="py-1 pr-2">
+                                  <span
+                                    className={`rounded px-1 py-0.5 text-[8.5px] font-bold ${
+                                      node.alive
+                                        ? 'bg-[#dcfce7] text-[#166534]'
+                                        : 'bg-[#e5e5ea] text-[#525260]'
+                                    }`}
+                                  >
+                                    {node.alive ? 'Hidup' : `Wafat H${node.deathDay ?? '?'}`}
+                                  </span>
+                                </td>
+                                <td className="py-1 text-[#6e4c30]">
+                                  {spouseNames.length > 0 ? `Pasangan: ${spouseNames.join(', ')}` : ''}
+                                  {spouseNames.length > 0 && parentNames.length > 0 ? ' · ' : ''}
+                                  {parentNames.length > 0 ? `Ortu: ${parentNames.join(' & ')}` : ''}
+                                  {spouseNames.length === 0 && parentNames.length === 0 ? '—' : ''}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
 
@@ -1508,13 +1689,32 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                         <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[#5c3d24]">
                           <span>
                             ★ <b>{nh.active.name}</b> ({nh.active.title}) — {stageLabel}
+                            {nh.active.invulnerable !== false && (
+                              <span className="ml-1 rounded bg-[#2d7a78]/15 px-1 py-0.5 text-[9px] font-bold text-[#1f5e5c]">
+                                Kebal
+                              </span>
+                            )}
                           </span>
                           <span className="tabular-nums">
                             Usia: {Math.max(1, hud.day - nh.active.birthDay + 1)}/5 Hari · Jasa: {nh.active.deeds}
                           </span>
                         </div>
                       ) : (
-                        <div className="mt-0.5 text-[#7a5738]">Belum ada Pahlawan NPC aktif saat ini.</div>
+                        <div className="mt-0.5 text-[#7a5738]">
+                          Belum ada Pahlawan NPC aktif saat ini.
+                          {typeof nh.nextHeroEligibleDay === 'number' && nh.nextHeroEligibleDay > hud.day ? (
+                            <span className="ml-1 font-bold text-[#6e4c30]">
+                              (Cooldown: {nh.nextHeroEligibleDay - hud.day} hari lagi · maks 1 / 20 hari)
+                            </span>
+                          ) : (
+                            <span className="ml-1 font-bold text-[#2c6628]">(Siap muncul · maks 1 / 20 hari)</span>
+                          )}
+                        </div>
+                      )}
+                      {hud.civilization.mythicState && (hud.civilization.mythicState.relicDropsCount > 0 || (hud.civilization.mythicState.shieldTotalBlocked ?? 0) > 0) && (
+                        <div className="mt-1 text-[9px] text-[#3a5c68]">
+                          Relic Kuno diperoleh: <b>{hud.civilization.mythicState.relicDropsCount}</b> · Damage ditahan Perisai: <b>{hud.civilization.mythicState.shieldTotalBlocked}</b>
+                        </div>
                       )}
                       {nh.history.length > 0 && (
                         <div className="mt-1.5 border-t border-[#7a5738]/15 pt-1 text-[9px] text-[#6e4c30]">
@@ -1525,6 +1725,56 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                               {h.name} (H{h.birthDay}–H{h.deathDay})
                             </span>
                           ))}
+                        </div>
+                      )}
+                      {hud.civilization.royalTitle && (
+                        <div className="mt-1.5 rounded border border-[#d4a017]/50 bg-[#fff3c4] px-2 py-1 text-[9px] font-bold text-[#78350f]">
+                          👑 Gelar Kerajaan: {hud.civilization.royalTitle.title} (Hari {hud.civilization.royalTitle.grantedDay}) — {hud.civilization.royalTitle.reason}
+                        </div>
+                      )}
+                      {hud.civilization.divineEntity && (
+                        <div className="mt-1.5 border-t border-[#7a5738]/15 pt-1 text-[9px] text-[#4b3869]">
+                          <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                            <span>
+                              Dewa (Gen-{hud.civilization.divineEntity.generation ?? 1} ·{' '}
+                              {hud.civilization.divineEntity.awaitingRebirth
+                                ? `Gugur (Lahir ulang: Hari ${hud.civilization.divineEntity.godRespawnDay ?? '?'})`
+                                : hud.civilization.divineEntity.manifested
+                                ? 'Tahap 2: MANIFESTASI AKTIF'
+                                : (hud.civilization.divineEntity.wrathStage ?? 0) === 1
+                                ? 'Tahap 1: Peringatan (Tak Terlihat)'
+                                : 'Tenang (Tak Terlihat)'}
+                              )
+                            </span>
+                            <span className="tabular-nums text-[#7c2d12]">
+                              Murka: {Math.round(hud.civilization.divineEntity.wrath ?? 0)}/{hud.civilization.divineEntity.wrathThreshold ?? 100}
+                            </span>
+                          </div>
+                          {hud.civilization.divineEntity.history.length > 0 && (
+                            <div className="italic text-[#5d467e]">
+                              “{hud.civilization.divineEntity.history[0].message}”
+                            </div>
+                          )}
+                          {(hud.civilization.divineEntity.globalRumors?.length ?? 0) > 0 && (
+                            <div className="mt-0.5 text-[#78350f]">
+                              <b>Gosip Global:</b> {hud.civilization.divineEntity.globalRumors[0]}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {((hud.civilization.imperialCareer?.level ?? 0) > 0 ||
+                        (hud.civilization.royalRule?.coupCount ?? 0) > 0) && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[9px]">
+                          {(hud.civilization.imperialCareer?.level ?? 0) > 0 && (
+                            <span className="rounded border border-[#8a5d10]/40 bg-[#f7ebd1] px-1.5 py-0.5 font-bold text-[#6b4408]">
+                              Jabatan Kekaisaran Lv.{hud.civilization.imperialCareer?.level}/4
+                            </span>
+                          )}
+                          {(hud.civilization.royalRule?.coupCount ?? 0) > 0 && (
+                            <span className="rounded border border-[#9c231c]/40 bg-[#fde8e6] px-1.5 py-0.5 font-bold text-[#7a1b16]">
+                              Kudeta: {hud.civilization.royalRule?.coupCount}x
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1911,23 +2161,57 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                 </div>
               </div>
 
-              {/* Villagers Social Cards (Free Marriage + Aging & Generations) */}
+              {/* Villagers Social Cards (Anti-Hero, Slavery, Marriage, Dark Actions & Generations) */}
               <div>
-                <div className="mb-1.5 text-xs font-bold text-[#4a311f]">Villagers, Aging &amp; Relationships</div>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-[#4a311f]">
+                    Villagers, Kebun ({hud.villageSummary.farmerGardenCells ?? 0} petak) &amp; Relationships
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    {hud.ecosystem?.livingWorld && (
+                      <span className={`rounded border px-1.5 py-0.5 font-bold ${
+                        hud.ecosystem.livingWorld.moralAlignment.isAntiHero || hud.ecosystem.livingWorld.moralAlignment.label === 'anti_hero'
+                          ? 'border-[#7c3aed]/50 bg-[#ede9fe] text-[#4c1d95]'
+                          : 'border-[#4a311f]/25 bg-[#fff8e1] text-[#5c3d24]'
+                      }`}>
+                        {hud.ecosystem.livingWorld.moralAlignment.identityLabel ?? 'Anti-Hero Spectrum'}
+                      </span>
+                    )}
+                    {hud.villageSummary.criminalRecord && hud.villageSummary.criminalRecord.wantedLevel > 0 && (
+                      <span className="rounded border border-[#b91c1c]/50 bg-[#fee2e2] px-1.5 py-0.5 font-bold text-[#7f1d1d]">
+                        Buronan Lv.{hud.villageSummary.criminalRecord.wantedLevel}
+                      </span>
+                    )}
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {hud.villagersList.map((v) => {
                     const favItem = v.likes.find((it) => countOf(it) > 0) ?? hud.inventory.find((s) => s !== null)?.item;
+                    const minTrustForMarriage = v.enslavedByPlayer ? 20 : 55;
                     const canPropose =
                       !v.marriedToPlayer &&
-                      v.romanceable &&
-                      v.trust >= 55 &&
+                      (v.romanceable || v.enslavedByPlayer) &&
+                      v.trust >= minTrustForMarriage &&
                       countOf('wedding_ring') > 0 &&
                       hud.playerHouseCount > 0;
+                    const partnerName = v.spouseVillagerId
+                      ? hud.villagersList.find((x) => x.id === v.spouseVillagerId)?.name
+                      : undefined;
                     return (
-                      <div key={v.id} className="rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5 text-[11px]">
+                      <div key={v.id} className={`rounded-lg border p-2.5 text-[11px] ${v.enslavedByPlayer ? 'border-[#7e22ce]/45 bg-[#f5efff]' : 'border-[#4a311f]/25 bg-[#faf0d8]'}`}>
                         <div className="flex items-center justify-between gap-1">
                           <span className="font-bold text-[#342115]">
                             {v.name} {v.marriedToPlayer ? '♥' : ''}
+                            {v.enslavedByPlayer && (
+                              <span className="ml-1 rounded bg-[#7e22ce] px-1 py-0.5 text-[9px] font-bold text-white">
+                                Budak
+                              </span>
+                            )}
+                            {v.surrendered && (
+                              <span className="ml-1 rounded bg-[#fef3c7] px-1 py-0.5 text-[9px] font-bold text-[#92400e]">
+                                Menyerah
+                              </span>
+                            )}
                           </span>
                           <span className="capitalize text-[10px] text-[#6e4c30]">
                             {v.profession}{v.retired ? ' (Retired)' : ''} · Gen {v.generation ?? 1}
@@ -1936,12 +2220,13 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                         <div className="mt-0.5 text-[10px] text-[#5e4129]">
                           {v.personality} · <span className="capitalize">{v.personalityTrait ?? 'accepting'}</span> ·{' '}
                           <span className="capitalize">{v.lifeStage ?? 'adult'}</span> ({v.ageDays ?? 20}d)
+                          {partnerName ? ` · Pasangan: ${partnerName}` : ''}
                         </div>
                         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#4a311f]/15">
                           <div className="h-full bg-[#d95b7a]" style={{ width: `${Math.min(100, v.trust)}%` }} />
                         </div>
                         <div className="mt-0.5 flex justify-between text-[10px] text-[#6e4c30] tabular-nums">
-                          <span>Trust {v.trust}/100 · Aff {v.affection ?? v.trust}</span>
+                          <span>Trust {v.trust}/100 · Aff {v.affection ?? v.trust} · HP {Math.round(v.hp)}/{v.maxHp}</span>
                           <span>Likes: {v.likes.slice(0, 2).map((l) => ITEMS[l].name).join(', ')}</span>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1">
@@ -1970,10 +2255,110 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                               onClick={() => engine?.proposeToVillager(v.id)}
                               className="rounded border border-[#a84a68] bg-[#d95b7a] px-2 py-0.5 text-[10px] font-bold text-white"
                             >
-                              Marry ♥
+                              {v.enslavedByPlayer ? 'Nikahi Budak ♥' : 'Marry ♥'}
+                            </button>
+                          )}
+                          {v.profession === 'guard' && ((hud.villageSummary.criminalRecord?.wantedLevel ?? 0) > 0 || (hud.ecosystem?.empire?.law.wantedLevel ?? 0) > 0 || (hud.ecosystem?.blackMarket?.bountyGold ?? 0) > 0) && (
+                            <button
+                              type="button"
+                              onClick={() => engine?.surrenderToGuard(v.id)}
+                              className="rounded border border-[#92400e] bg-[#fef3c7] px-2 py-0.5 text-[10px] font-bold text-[#78350f]"
+                            >
+                              Menyerah (Penjara)
                             </button>
                           )}
                         </div>
+                        {v.enslavedByPlayer && (() => {
+                          const stashTotal = (v.slaveStash ?? []).reduce((sum, s) => sum + s.count, 0);
+                          const targets = hud.villagersList.filter(
+                            (t) => t.id !== v.id && !t.enslavedByPlayer && !t.marriedToPlayer
+                          );
+                          return (
+                            <div className="mt-1.5 space-y-1 border-t border-[#7e22ce]/20 pt-1.5">
+                              <div className="flex flex-wrap gap-1">
+                                {(
+                                  [
+                                    { id: 'farm', label: 'Bertani', cls: 'bg-[#dcfce7] text-[#166534]' },
+                                    { id: 'haul', label: 'Angkut', cls: 'bg-[#fef3c7] text-[#92400e]' },
+                                    { id: 'craft', label: 'Craft', cls: 'bg-[#dbeafe] text-[#1e40af]' },
+                                    { id: 'guard', label: 'Jaga', cls: 'bg-[#e5e7eb] text-[#374151]' },
+                                  ] as const
+                                ).map((t) => (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    onClick={() => engine?.setSlaveTask(v.id, t.id)}
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${t.cls} ${
+                                      v.slaveTask === t.id ? 'ring-1 ring-[#7e22ce]' : 'opacity-85'
+                                    }`}
+                                  >
+                                    Tugas: {t.label}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  disabled={stashTotal === 0}
+                                  onClick={() => engine?.collectSlaveStash(v.id)}
+                                  className="rounded border border-[#7e22ce]/40 bg-white px-1.5 py-0.5 text-[9px] font-bold text-[#6b21a8] disabled:opacity-45"
+                                >
+                                  Ambil Setoran ({stashTotal})
+                                </button>
+                              </div>
+                              <SlaveAssassinateControl
+                                slaveId={v.id}
+                                targets={targets}
+                                engine={engine}
+                              />
+                              {v.marriedToPlayer && (
+                                <div className="text-[9px] text-[#7e22ce]">
+                                  Bisa melahirkan anak di tab Keluarga.
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        {/* Black Market Dark Actions (High Consequence!) */}
+                        {!v.marriedToPlayer && (
+                          <div className="mt-1.5 flex flex-wrap gap-1 border-t border-[#4a311f]/15 pt-1.5">
+                            <button
+                              type="button"
+                              onClick={() => engine?.harmVillager(v.id)}
+                              title="Lukasi/racuni warga (-Reputasi, penjaga mengejar)"
+                              className="rounded border border-[#b45309]/40 bg-[#fef3c7] px-1.5 py-0.5 text-[9px] font-bold text-[#92400e]"
+                            >
+                              Serang
+                            </button>
+                            <button
+                              type="button"
+                              disabled={countOf('abduction_contract') < 1}
+                              onClick={() => engine?.abductVillagerByPlayer(v.id)}
+                              title="Butuh 1x Kontrak Penculikan (Pasar Gelap)"
+                              className="rounded border border-[#9f1239]/40 bg-[#ffe4e6] px-1.5 py-0.5 text-[9px] font-bold text-[#881337] disabled:opacity-45"
+                            >
+                              Culik
+                            </button>
+                            {!v.enslavedByPlayer && (
+                              <button
+                                type="button"
+                                disabled={countOf('slavery_seal') < 1}
+                                onClick={() => engine?.enslaveVillager(v.id)}
+                                title="Butuh 1x Segel Perbudakan (Pasar Gelap)"
+                                className="rounded border border-[#6b21a8]/40 bg-[#f3e8ff] px-1.5 py-0.5 text-[9px] font-bold text-[#581c87] disabled:opacity-45"
+                              >
+                                Perbudak
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={countOf('nightshade_poison') < 1}
+                              onClick={() => engine?.killVillager(v.id)}
+                              title="Butuh 1x Racun Bayangan (Pasar Gelap)"
+                              className="rounded border border-[#7f1d1d]/50 bg-[#fecaca] px-1.5 py-0.5 text-[9px] font-bold text-[#7f1d1d] disabled:opacity-45"
+                            >
+                              Bunuh
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -2061,6 +2446,46 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function SlaveAssassinateControl({
+  slaveId,
+  targets,
+  engine,
+}: {
+  slaveId: string;
+  targets: { id: string; name: string; profession: string }[];
+  engine: ElariaEngine | null;
+}) {
+  const [targetId, setTargetId] = useState<string>(targets[0]?.id ?? '');
+  const resolvedTarget = targets.some((t) => t.id === targetId) ? targetId : (targets[0]?.id ?? '');
+
+  if (targets.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <select
+        value={resolvedTarget}
+        onChange={(e) => setTargetId(e.target.value)}
+        aria-label="Target pembunuhan budak"
+        className="max-w-[140px] rounded border border-[#9f1239]/35 bg-white px-1 py-0.5 text-[9px] text-[#4c0519]"
+      >
+        {targets.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name} ({t.profession})
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={!resolvedTarget}
+        onClick={() => resolvedTarget && engine?.orderSlaveAssassinate(slaveId, resolvedTarget)}
+        className="rounded border border-[#9f1239]/50 bg-[#ffe4e6] px-1.5 py-0.5 text-[9px] font-bold text-[#881337] disabled:opacity-45"
+      >
+        Singkirkan Target
+      </button>
     </div>
   );
 }

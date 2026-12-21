@@ -242,6 +242,7 @@ export type ItemId =
   | 'crystal_armor'
   | 'shadow_charm'
   | 'shadow_relic'
+  | 'ancient_relic'
   | 'guardian_core'
   // Furniture, Beds & Social Items
   | 'bed_simple_kit'
@@ -318,6 +319,10 @@ export type ItemId =
   | 'shadow_tonic'
   | 'hunter_snare'
   | 'mystery_curio'
+  // Black Market Dark/Illegal Tools (Abduction, Slavery, Assassination)
+  | 'abduction_contract'
+  | 'slavery_seal'
+  | 'nightshade_poison'
   // Supernatural Rare Monster Drops (not sold in normal shops)
   | 'ancient_magic_core'
   | 'spirit_crystal'
@@ -509,6 +514,7 @@ export interface Monster {
   aiTimer: number;
   phase: number;
   aggro: boolean;
+  stunTimer?: number;
 }
 
 export interface Animal {
@@ -629,6 +635,7 @@ export interface StalkerState {
   distractTimer: number;
   phase: number;
   spawnedNight: number;
+  stunTimer?: number;
 }
 
 export type VillagerProfession =
@@ -771,15 +778,19 @@ export interface HouseInterior {
   exitWorldX?: number;
   exitWorldY?: number;
   settlementId?: string;
+  isPrisonCell?: boolean;
 }
 
-export type ChildStage = 'baby' | 'toddler' | 'child';
+export type ChildStage = 'baby' | 'toddler' | 'child' | 'adult' | 'elder';
+
+export type ChildAdultRole = 'true_hero' | 'ordinary_hero' | 'merchant' | 'villager';
 
 export interface ChildState {
   id: string;
   name: string;
   stage: ChildStage;
   ageDays: number;
+  birthDay?: number;
   appearance: PlayerAppearance;
   bond: number;
   lastInteractedDay: number;
@@ -787,6 +798,108 @@ export interface ChildState {
   y: number;
   parentIds?: string[];
   parentNames?: string[];
+  isHeroPotential?: boolean;
+  heroPower?: NpcHeroPower;
+  heroTitle?: string;
+  heroAwakened?: boolean;
+  parentIsSlave?: boolean;
+  adultRole?: ChildAdultRole;
+  professionLabel?: string;
+  married?: boolean;
+  marriedDay?: number;
+  spouseName?: string;
+  generation?: number;
+  childrenIds?: string[];
+  alive?: boolean;
+  deathDay?: number;
+  deathCause?: string;
+  lastCommand?: string;
+  /** Physical layer separation: true = inside player house interior, false = outdoor world */
+  isInsideHouse?: boolean;
+  homeId?: string;
+  homeTx?: number;
+  homeTy?: number;
+  worldX?: number;
+  worldY?: number;
+  canRoamOutside?: boolean;
+  reasonBlocked?: string;
+  roamTargetX?: number;
+  roamTargetY?: number;
+  roamTimer?: number;
+  ownHomeBuildingId?: number;
+  villageRecognizedHero?: boolean;
+  elderRecorded?: boolean;
+  deathRecorded?: boolean;
+  graveId?: string;
+}
+
+export type LineageRole = 'player' | 'spouse' | 'child' | 'grandchild' | 'descendant' | 'hero';
+
+export interface LineageNode {
+  id: string;
+  name: string;
+  role: LineageRole;
+  profession: string;
+  generation: number;
+  alive: boolean;
+  birthDay?: number;
+  deathDay?: number;
+  deathCause?: string;
+  isHero?: boolean;
+  isSlave?: boolean;
+  parentIds: string[];
+  spouseIds: string[];
+}
+
+export interface LineageEdge {
+  fromId: string;
+  toId: string;
+  kind: 'spouse' | 'parent_child';
+}
+
+export interface FamilyLineage {
+  nodes: LineageNode[];
+  edges: LineageEdge[];
+}
+
+export type GraveKind = 'villager' | 'slave' | 'spouse' | 'hero';
+
+export interface GraveRecord {
+  id: string;
+  name: string;
+  kind: GraveKind;
+  roleLabel: string;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  deathDay: number;
+  cause: string;
+  hasStatue: boolean;
+  /** Explicit label-filter flags (optional for backward compatibility with older saves) */
+  isPlayerWife?: boolean;
+  isHero?: boolean;
+  isHeroChild?: boolean;
+}
+
+export interface CemeteryState {
+  centerTx: number;
+  centerTy: number;
+  width: number;
+  height: number;
+  graves: GraveRecord[];
+}
+
+export interface FuneralEventState {
+  active: boolean;
+  graveId: string;
+  deceasedName: string;
+  kind: GraveKind;
+  x: number;
+  y: number;
+  timer: number;
+  duration: number;
+  mourningMessage: string;
 }
 
 export interface FamilyState {
@@ -796,6 +909,7 @@ export interface FamilyState {
   familyProgress: number;
   children: ChildState[];
   pendingChildName: boolean;
+  lineage?: FamilyLineage;
 }
 
 export interface VillagerShopEntry {
@@ -817,7 +931,9 @@ export type VillagerActivity =
   | 'spouse_chore'
   | 'seeking_shelter'
   | 'defending'
-  | 'recovering';
+  | 'recovering'
+  | 'surrendering'
+  | 'cowering';
 
 export type VillagerLifeStage = 'infant' | 'child' | 'teen' | 'adult' | 'elder';
 export type PersonalityTrait = 'accepting' | 'romantic' | 'traditional' | 'independent';
@@ -855,6 +971,9 @@ export interface Villager {
   romanceable: boolean;
   marriedToPlayer?: boolean;
   livesAtPlayerHome?: boolean;
+  /** Village life-cycle flags for anti-duplicate aging & funeral records */
+  birthDay?: number;
+  deathRecorded?: boolean;
   lastTalkDay?: number;
   lastGiftDay?: number;
   lastInviteDay?: number;
@@ -882,6 +1001,50 @@ export interface Villager {
   griefNote?: string;
   griefTimer?: number;
   dialogue: string;
+  enslavedByPlayer?: boolean;
+  abductedByPlayer?: boolean;
+  slaveTask?: 'idle' | 'farm' | 'haul' | 'guard' | 'craft' | 'assassinate';
+  slaveStash?: { itemId: ItemId; count: number }[];
+  slaveTargetId?: string;
+  slaveLastWorkDay?: number;
+  surrendered?: boolean;
+  surrenderTimer?: number;
+  spouseVillagerId?: string;
+  lastChildDay?: number;
+  fearOfPlayer?: number;
+  criminalGrudge?: number;
+}
+
+export interface FarmerGardenCell {
+  dx: number;
+  dy: number;
+  cropId: CropId;
+  /** 0 = sprout, 1 = growing, 2 = budding, 3 = ready */
+  stage: number;
+  watered: boolean;
+  dayPlanted: number;
+}
+
+export interface FarmerGardenPlot {
+  id: string;
+  farmerId: string;
+  houseBuildingId: number;
+  tx: number;
+  ty: number;
+  width: number;
+  height: number;
+  cells: FarmerGardenCell[];
+}
+
+export interface CriminalRecord {
+  murders: number;
+  abductions: number;
+  enslavements: number;
+  assaults: number;
+  bounties: number;
+  wantedLevel: number;
+  lastCrimeDay: number;
+  history: string[];
 }
 
 export interface VillageState {
@@ -906,6 +1069,9 @@ export interface VillageState {
   nextBuildingId: number;
   nextVillagerId: number;
   nextGuardianId: number;
+  farmerGardens?: FarmerGardenPlot[];
+  cemetery?: CemeteryState;
+  criminalRecord?: CriminalRecord;
 }
 
 export interface ActivityBar {
@@ -1011,7 +1177,8 @@ export interface WorldEventEntry {
     | 'birth'
     | 'marriage'
     | 'kidnap'
-    | 'generation';
+    | 'generation'
+    | 'crime';
   title: string;
   detail: string;
 }
@@ -1023,7 +1190,8 @@ export type HeroTitle =
   | 'Royal Advisor'
   | 'Military Commander'
   | 'Lord of the Land'
-  | 'Champion of Elaria';
+  | 'Champion of Elaria'
+  | 'Raja Elaria';
 
 export type KingdomStage = 'settlement' | 'village' | 'town' | 'city' | 'kingdom';
 
@@ -1099,6 +1267,12 @@ export interface NpcHeroState {
   deeds: number;
   discovered: boolean;
   lastActionTime?: number;
+  /** True while active in lifecycle (child/adult/elder) — immune to combat damage and bugs. */
+  invulnerable?: boolean;
+  /** Transient skill cooldown timestamps (not required for old saves). */
+  lastSkillTime?: number;
+  lastDashTime?: number;
+  barrierTimer?: number;
 }
 
 export interface NpcHeroHistoryEntry {
@@ -1117,6 +1291,8 @@ export interface NpcHeroSystemState {
   history: NpcHeroHistoryEntry[];
   mourningUntilDay: number;
   lastMourningName?: string;
+  lastHeroSpawnDay?: number;
+  nextHeroEligibleDay?: number;
 }
 
 export interface ImperialHeroState {
@@ -1129,6 +1305,123 @@ export interface ImperialHeroState {
   requiredThreats: number;
   threatsDefeated: number;
   questsCompleted: number;
+}
+
+export interface MythicEncounterState {
+  lastStagSpawnDay: number;
+  lastStagCooldownUntil: number;
+  lastSpriteSpawnDay: number;
+  lastSpriteCooldownUntil: number;
+  lastRelicDropDay: number;
+  relicDropsCount: number;
+  activeShieldTimer: number;
+  shieldCooldownTimer: number;
+  shieldHitsRemaining: number;
+  shieldTotalBlocked: number;
+}
+
+export interface RoyalTitleState {
+  title: string;
+  grantedDay: number;
+  reason: string;
+  reputationBonus: number;
+}
+
+export interface SkyRealmGuardian {
+  id: string;
+  x: number;
+  y: number;
+  patrolMinX: number;
+  patrolMaxX: number;
+  speed: number;
+  dir: 1 | -1;
+  radius: number;
+}
+
+export type PlayerDamageSource =
+  | 'divine'
+  | 'guard'
+  | 'monster'
+  | 'stalker'
+  | 'goblin'
+  | 'elf'
+  | 'dragon'
+  | 'animal'
+  | 'environment'
+  | 'unknown';
+
+export interface SkyRealmState {
+  active: boolean;
+  /** Mirrors active; cleared immediately upon leaving Alam Dewa or dying outside Divine context. */
+  inDivineRealm?: boolean;
+  lastKillerType?: PlayerDamageSource;
+  returnPosition?: { x: number; y: number; interiorId: string | null };
+  playerX: number;
+  playerY: number;
+  checkpointX: number;
+  checkpointY: number;
+  portalX: number;
+  portalY: number;
+  guardians: SkyRealmGuardian[];
+  hitsTaken: number;
+  escapeCount: number;
+  enteredCount: number;
+}
+
+export type RoyalTaxRate = 'low' | 'normal' | 'high' | 'extreme';
+export type RoyalGuardOrder = 'escort' | 'attack' | 'hold';
+
+export interface RoyalInvasionRecord {
+  day: number;
+  targetName: string;
+  kind: string;
+  lootGold: number;
+  brutal: boolean;
+}
+
+export interface RoyalCoupRecord {
+  day: number;
+  reason: string;
+}
+
+export interface RoyalRuleState {
+  isKing: boolean;
+  crownedDay?: number;
+  royalTreasury: number;
+  taxRate: RoyalTaxRate;
+  subsidyActive: boolean;
+  unrest: number;
+  royalArsenalUnlocked: boolean;
+  royalArsenalClaimed: boolean;
+  royalGuardsActive: number;
+  royalGuardOrder: RoyalGuardOrder;
+  coupCount: number;
+  lastCoupDay?: number;
+  invasionLog: RoyalInvasionRecord[];
+  coupHistory: RoyalCoupRecord[];
+  lastEconomyDay?: number;
+}
+
+export type ImperialCareerRank =
+  | 'none'
+  | 'scribe'
+  | 'magistrate'
+  | 'minister'
+  | 'chancellor';
+
+export type ImperialPowerKey =
+  | 'petition_pardon'
+  | 'patrol_budget'
+  | 'trade_policy'
+  | 'command_garrison';
+
+export interface ImperialCareerState {
+  rank: ImperialCareerRank;
+  level: number;
+  unlockedPowers: ImperialPowerKey[];
+  powerCooldownDay: Partial<Record<ImperialPowerKey, number>>;
+  decreesIssued: number;
+  promotedDay?: number;
 }
 
 export interface CivilizationState {
@@ -1145,6 +1438,65 @@ export interface CivilizationState {
   playerKingdom?: PlayerKingdomState;
   npcHero?: NpcHeroSystemState;
   imperialHero?: ImperialHeroState;
+  mythicState?: MythicEncounterState;
+  divineEntity?: DivineEntityState;
+  royalTitle?: RoyalTitleState;
+  skyRealm?: SkyRealmState;
+  inDivineRealm?: boolean;
+  lastDamageSource?: PlayerDamageSource;
+  royalRule?: RoyalRuleState;
+  imperialCareer?: ImperialCareerState;
+}
+
+export interface DivineWhisperEntry {
+  day: number;
+  message: string;
+  mood: 'warning' | 'praise' | 'judgment' | 'mystery';
+}
+
+/**
+ * Divine entity ("Voice of the Divine").
+ * Starts hidden/unspawned (whispers only). When wrath reaches threshold, physically manifests
+ * as a dragon-sized humanoid boss forcing nearby mobs/NPCs to kneel. Upon defeat, reincarnates
+ * silently from the void back into hidden state with generation incremented.
+ */
+export interface DivineEntityState {
+  id: string;
+  name: string;
+  hidden: boolean;
+  physicallySpawned: boolean;
+  lastWhisperTime: number;
+  lastWhisperDay: number;
+  whisperCooldownSec: number;
+  whispersCount: number;
+  lastMessage: string;
+  history: DivineWhisperEntry[];
+  generation: number;
+  wrath: number;
+  wrathStage: 0 | 1 | 2;
+  stage1Threshold: number;
+  stage2Threshold: number;
+  wrathThreshold: number;
+  stage1TriggeredAtDay?: number;
+  manifested: boolean;
+  kneelingActive: boolean;
+  bossX: number;
+  bossY: number;
+  bossHp: number;
+  bossMaxHp: number;
+  bossAttackCooldown: number;
+  bossPatternTimer: number;
+  bossTelegraphTimer: number;
+  bossTelegraphType: 'none' | 'lance' | 'shockwave' | 'orbs';
+  bossTelegraphX: number;
+  bossTelegraphY: number;
+  defeatedCount: number;
+  godDefeatedDay?: number;
+  godRespawnDay?: number;
+  awaitingRebirth?: boolean;
+  reincarnatedAtDay?: number;
+  lastWrathReason?: string;
+  globalRumors: string[];
 }
 
 export interface DroppedItem {
@@ -1787,9 +2139,13 @@ export interface PlayerPrisonState {
   jailed: boolean;
   sentenceDays: number;
   remainingDays: number;
+  remainingRealSec?: number;
   fineAmount: number;
   confiscatedItems: { itemId: ItemId; count: number }[];
   escapeAttempts: number;
+  prePrisonPosition?: { x: number; y: number; interiorId: string | null };
+  prePrisonChunk?: { cx: number; cy: number };
+  cellInteriorId?: string;
 }
 
 export interface LawState {
@@ -2003,7 +2359,7 @@ export interface TargetInfo {
 }
 
 export interface AttackTargetInfo {
-  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf';
+  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf' | 'guard' | 'divine';
   id: string | number;
   label: string;
   x: number;
@@ -2130,6 +2486,26 @@ export interface HudSnapshot {
   mapSettings: MapSettings;
   fishingActive: boolean;
   dodgeReady: boolean;
+  surrenderGuardPrompt?: {
+    guardId: string;
+    guardName: string;
+    wantedLevel: number;
+    bountyGold: number;
+  } | null;
+  skyRealmHud?: {
+    active: boolean;
+    portalDist: number;
+    hitsTaken: number;
+    escapeCount: number;
+  } | null;
+  invisibleShield?: {
+    active: boolean;
+    remaining: number;
+    maxDuration: number;
+    hitsRemaining: number;
+    maxHits: number;
+    cooldown: number;
+  };
   toast: { id: number; text: string } | null;
   banner: RewardBanner | null;
   activity: ActivityBar | null;
@@ -2167,6 +2543,11 @@ export interface HudSnapshot {
     guardCount: number;
     guardianCount: number;
     guardianProject: GuardianProject;
+    criminalRecord?: CriminalRecord;
+    farmerGardenCells?: number;
+    cemeteryCount?: number;
+    heroGravesCount?: number;
+    activeFuneralMessage?: string | null;
   };
   villagersList: Villager[];
   seed: number;
@@ -2473,7 +2854,7 @@ export type FactionId =
   | 'high_elf'
   | 'dark_elf';
 
-export type MoralLabel = 'baik' | 'netral' | 'jahat';
+export type MoralLabel = 'baik' | 'netral' | 'jahat' | 'anti_hero';
 
 export type SecretDocId =
   | 'doc_defense_map'
@@ -2792,6 +3173,10 @@ export interface LivingWorldState {
     label: MoralLabel;
     goodDeeds: number;
     evilDeeds: number;
+    goodRep?: number;
+    evilRep?: number;
+    identityLabel?: string;
+    isAntiHero?: boolean;
   };
   honors: ImperialHonorState;
   readDocuments: SecretDocId[];

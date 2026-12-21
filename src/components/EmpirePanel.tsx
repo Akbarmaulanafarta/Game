@@ -14,16 +14,31 @@ import {
 } from 'lucide-react';
 import { ITEMS } from '../game/constants';
 import { getNextPoliticalRank } from '../game/empire';
+import { IMPERIAL_CAREER_TIERS } from '../game/heroSystems';
 import { REGION_LABELS } from '../game/regionalEconomy';
 import type { ElariaEngine } from '../game/engine';
-import type { HudSnapshot } from '../game/types';
+import type { HudSnapshot, RoyalGuardOrder, RoyalTaxRate } from '../game/types';
 
 type EmpireSubTab = 'capital' | 'law' | 'economy' | 'politics';
+
+const ROYAL_TAX_OPTIONS: { id: RoyalTaxRate; label: string }[] = [
+  { id: 'low', label: 'Rendah' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'high', label: 'Tinggi' },
+  { id: 'extreme', label: 'Ekstrem' },
+];
+
+const ROYAL_GUARD_ORDERS: { id: RoyalGuardOrder; label: string }[] = [
+  { id: 'escort', label: 'Kawal' },
+  { id: 'attack', label: 'Serang' },
+  { id: 'hold', label: 'Tahan' },
+];
 
 export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEngine | null }) {
   const [sub, setSub] = useState<EmpireSubTab>('capital');
   const emp = hud.ecosystem?.empire;
   const [selectedLocId, setSelectedLocId] = useState<string>('emp_capital');
+  const [invasionTargetKey, setInvasionTargetKey] = useState<string>('');
 
   if (!emp) {
     return (
@@ -37,6 +52,60 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
   const pol = emp.politics;
   const selectedLoc = emp.locations.find((l) => l.id === selectedLocId) ?? emp.locations[0];
   const nextRank = getNextPoliticalRank(pol.playerRank);
+
+  const rr = hud.civilization?.royalRule ?? {
+    isKing: Boolean(hud.civilization?.royalTitle),
+    royalTreasury: 0,
+    taxRate: 'normal' as RoyalTaxRate,
+    subsidyActive: false,
+    unrest: 0,
+    royalArsenalUnlocked: false,
+    royalArsenalClaimed: false,
+    royalGuardsActive: 0,
+    royalGuardOrder: 'escort' as RoyalGuardOrder,
+    coupCount: 0,
+    invasionLog: [],
+    coupHistory: [],
+  };
+  const ic = hud.civilization?.imperialCareer ?? {
+    rank: 'none' as const,
+    level: 0,
+    unlockedPowers: [],
+    powerCooldownDay: {},
+    decreesIssued: 0,
+  };
+  const currentCareerIdx = Math.max(
+    0,
+    IMPERIAL_CAREER_TIERS.findIndex((t) => t.rank === ic.rank)
+  );
+  const currentCareerTier = IMPERIAL_CAREER_TIERS[currentCareerIdx] ?? IMPERIAL_CAREER_TIERS[0];
+  const nextCareerTier =
+    currentCareerIdx < IMPERIAL_CAREER_TIERS.length - 1
+      ? IMPERIAL_CAREER_TIERS[currentCareerIdx + 1]
+      : null;
+
+  const invasionTargets: { key: string; name: string; kind: string; label: string }[] = [
+    ...emp.locations.map((l) => ({
+      key: `emp:${l.id}`,
+      name: l.name,
+      kind: 'Kekaisaran',
+      label: `${l.name} (Kekaisaran)`,
+    })),
+    ...(hud.ecosystem?.goblinTribes ?? []).map((g) => ({
+      key: `goblin:${g.id}`,
+      name: g.name,
+      kind: 'Suku Goblin',
+      label: `${g.name} (Goblin)`,
+    })),
+    ...(hud.ecosystem?.elfCiv?.settlements ?? []).map((e) => ({
+      key: `elf:${e.id}`,
+      name: e.name,
+      kind: 'Pemukiman Elf',
+      label: `${e.name} (Elf)`,
+    })),
+  ];
+  const activeTarget =
+    invasionTargets.find((t) => t.key === invasionTargetKey) ?? invasionTargets[0];
 
   return (
     <div className="flex flex-col gap-2.5 text-[11px] text-[#3a2415]">
@@ -217,6 +286,19 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                   </span>
                 </div>
                 {law.courtVerdict && <div className="text-[9px] font-semibold">Vonis: {law.courtVerdict}</div>}
+                {law.playerPrison.jailed && (
+                  <div className="mt-1 space-y-0.5 text-[9px] text-[#7a1d17]">
+                    <div>
+                      <b>Sisa hukuman:</b> {law.playerPrison.remainingDays} hari ({Math.ceil(law.playerPrison.remainingRealSec ?? 0)} dtk)
+                      {law.playerPrison.prePrisonChunk
+                        ? ` · Asal chunk (${law.playerPrison.prePrisonChunk.cx}, ${law.playerPrison.prePrisonChunk.cy})`
+                        : ''}
+                    </div>
+                    <div className="italic">
+                      Tidur di kasur sel untuk mempercepat hukuman &amp; kembali ke lokasi awal.
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {law.playerPrison.jailed ? (
@@ -238,15 +320,20 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                     </button>
                     <button
                       type="button"
-                      onClick={() => engine?.triggerImperialTrialOrArrest('serve_jail')}
+                      onClick={() => engine?.surrenderToGuard()}
                       className="rounded border border-[#8c1d18] bg-[#c4453c] px-2 py-1 text-[9px] font-bold text-white"
                     >
-                      Jalani Penjara
+                      Menyerah ke Guard
                     </button>
                   </>
                 )}
               </div>
             </div>
+            {hud.civilization.royalTitle && (
+              <div className="mt-2 rounded border border-[#d4a017]/60 bg-[#fff3c4] px-2 py-1 text-[9px] font-bold text-[#78350f]">
+                👑 Gelar Resmi Kekaisaran: {hud.civilization.royalTitle.title} (Hari {hud.civilization.royalTitle.grantedDay})
+              </div>
+            )}
           </div>
 
           <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
@@ -285,6 +372,43 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
       {/* REGIONAL ECONOMY & CARAVANS */}
       {sub === 'economy' && (
         <div className="flex flex-col gap-2">
+          {rr.isKing && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#c9971c]/50 bg-[#fff3c4] p-2.5">
+              <div>
+                <div className="flex items-center gap-1 text-[10px] font-bold text-[#78350f]">
+                  <Coins className="h-3.5 w-3.5 text-[#b45309]" />
+                  Ekonomi Kerajaan · Kas: {rr.royalTreasury}g
+                </div>
+                <div className="text-[9px] text-[#78350f]/90">
+                  Pajak: <b>{ROYAL_TAX_OPTIONS.find((t) => t.id === rr.taxRate)?.label ?? rr.taxRate}</b> · Subsidi:{' '}
+                  <b>{rr.subsidyActive ? 'Aktif' : 'Nonaktif'}</b> · Ketidakpuasan:{' '}
+                  <b className={rr.unrest >= 70 ? 'text-[#9c231c]' : ''}>{Math.round(rr.unrest)}/100</b>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => engine?.withdrawRoyalTreasury(200)}
+                  disabled={rr.royalTreasury <= 0}
+                  className="rounded border border-[#78350f]/40 bg-[#f59e0b] px-2 py-0.5 text-[9px] font-bold text-white disabled:opacity-50"
+                >
+                  Ambil 200g
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engine?.toggleRoyalSubsidy()}
+                  className={`rounded border px-2 py-0.5 text-[9px] font-bold ${
+                    rr.subsidyActive
+                      ? 'border-[#1f5c2e] bg-[#2f7d42] text-white'
+                      : 'border-[#78350f]/30 bg-white text-[#78350f]'
+                  }`}
+                >
+                  Subsidi: {rr.subsidyActive ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-1.5">
             {emp.locations.map((loc) => (
               <button
@@ -369,6 +493,248 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
       {/* POLITICS, SUCCESSION & WARS */}
       {sub === 'politics' && (
         <div className="flex flex-col gap-2">
+          {/* Takhta Raja & Kekuasaan Penuh */}
+          {(rr.isKing || rr.coupHistory.length > 0) && (
+            <div className="rounded-lg border border-[#c9971c]/60 bg-[#fff6d6] p-2.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 font-bold text-[#78350f]">
+                  <Crown className="h-3.5 w-3.5 text-[#b45309]" />
+                  {rr.isKing ? 'Takhta Raja Elaria — Kekuasaan Penuh' : 'Riwayat Takhta & Kudeta'}
+                </div>
+                {rr.isKing && (
+                  <span className="rounded bg-[#78350f] px-1.5 py-0.5 text-[9px] font-bold text-[#fff3c4]">
+                    Kas: {rr.royalTreasury}g
+                  </span>
+                )}
+              </div>
+
+              {rr.isKing && (
+                <div className="flex flex-col gap-2">
+                  {/* Ketidakpuasan / Risiko Kudeta */}
+                  <div>
+                    <div className="mb-0.5 flex items-center justify-between text-[9px]">
+                      <span className={rr.unrest >= 70 ? 'font-bold text-[#9c231c]' : 'text-[#6b4d34]'}>
+                        Ketidakpuasan Rakyat (Risiko Kudeta){rr.unrest >= 70 ? ' — BAHAYA!' : ''}
+                      </span>
+                      <span className="font-bold tabular-nums">{Math.round(rr.unrest)}/100</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#4a311f]/15">
+                      <div
+                        className={`h-full transition-all ${
+                          rr.unrest >= 70
+                            ? 'bg-[#c4453c]'
+                            : rr.unrest >= 40
+                            ? 'bg-[#d97706]'
+                            : 'bg-[#3b8a46]'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, rr.unrest))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Ekonomi Kerajaan: Pajak, Subsidi, Kas */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-[#78350f]/20 bg-[#fffdf5] p-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[9px] font-bold text-[#6b4d34]">Pajak:</span>
+                      {ROYAL_TAX_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => engine?.setRoyalTaxRate(opt.id)}
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            rr.taxRate === opt.id
+                              ? opt.id === 'extreme'
+                                ? 'bg-[#9c231c] text-white'
+                                : 'bg-[#8a5d10] text-white'
+                              : 'border border-[#4a311f]/20 bg-[#f7ebd1] text-[#3a2415]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => engine?.toggleRoyalSubsidy()}
+                        className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                          rr.subsidyActive
+                            ? 'border-[#1f5c2e] bg-[#2f7d42] text-white'
+                            : 'border-[#4a311f]/20 bg-[#f7ebd1] text-[#3a2415]'
+                        }`}
+                      >
+                        Subsidi {rr.subsidyActive ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engine?.withdrawRoyalTreasury(200)}
+                        disabled={rr.royalTreasury <= 0}
+                        className="rounded bg-[#b45309] px-1.5 py-0.5 text-[9px] font-bold text-white disabled:opacity-50"
+                      >
+                        Ambil 200g
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Gudang Senjata & Pengawal Kerajaan */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-[#78350f]/20 bg-[#fffdf5] p-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => engine?.claimRoyalArsenal()}
+                        disabled={rr.royalArsenalClaimed}
+                        className="inline-flex items-center gap-1 rounded border border-[#2f1c10] bg-[#78350f] px-2 py-0.5 text-[9px] font-bold text-[#fff3c4] disabled:opacity-50"
+                      >
+                        <Shield className="h-3 w-3" />
+                        {rr.royalArsenalClaimed ? 'Perlengkapan Diambil' : 'Ambil Perlengkapan Kerajaan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engine?.summonRoyalGuards(2, rr.royalGuardOrder)}
+                        className="inline-flex items-center gap-1 rounded bg-[#3b6e8c] px-2 py-0.5 text-[9px] font-bold text-white"
+                      >
+                        <Users className="h-3 w-3" />
+                        Panggil 2 Pengawal (180g)
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[9px] text-[#6b4d34]">
+                        Aktif: <b>{rr.royalGuardsActive}</b>
+                      </span>
+                      {ROYAL_GUARD_ORDERS.map((ord) => (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => engine?.setRoyalGuardOrder(ord.id)}
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            rr.royalGuardOrder === ord.id
+                              ? 'bg-[#2f1e14] text-[#ffd97d]'
+                              : 'border border-[#4a311f]/20 bg-[#f7ebd1] text-[#3a2415]'
+                          }`}
+                        >
+                          {ord.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Panel Invasi Wilayah */}
+                  {activeTarget && (
+                    <div className="flex flex-col gap-1 rounded border border-[#c4453c]/35 bg-[#fde8e6]/60 p-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[9px] font-bold text-[#7a1b16]">Target Invasi:</span>
+                        <select
+                          value={activeTarget.key}
+                          onChange={(e) => setInvasionTargetKey(e.target.value)}
+                          className="min-w-[140px] flex-1 rounded border border-[#4a311f]/30 bg-white px-1.5 py-0.5 text-[9px] text-[#3a2415]"
+                        >
+                          {invasionTargets.map((t) => (
+                            <option key={t.key} value={t.key}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => engine?.launchRoyalInvasion(activeTarget.name, activeTarget.kind, false)}
+                          className="rounded bg-[#8a5d10] px-2 py-0.5 text-[9px] font-bold text-white"
+                        >
+                          Invasi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engine?.launchRoyalInvasion(activeTarget.name, activeTarget.kind, true)}
+                          className="rounded bg-[#9c231c] px-2 py-0.5 text-[9px] font-bold text-white"
+                        >
+                          Invasi Brutal
+                        </button>
+                      </div>
+                      {rr.invasionLog.length > 0 && (
+                        <div className="flex flex-col gap-0.5 text-[8.5px] text-[#6b2d26]">
+                          {rr.invasionLog.slice(0, 3).map((inv, idx) => (
+                            <div key={`${inv.day}_${inv.targetName}_${idx}`}>
+                              • H{inv.day}: {inv.brutal ? 'Invasi Brutal' : 'Invasi'} <b>{inv.targetName}</b> ({inv.kind}) — Jarahan +{inv.lootGold}g
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {rr.coupHistory.length > 0 && (
+                <div className="mt-1.5 rounded border border-[#9c231c]/35 bg-[#fde8e6] px-2 py-1 text-[9px] text-[#7a1b16]">
+                  <b>Catatan Kudeta ({rr.coupCount}x):</b>{' '}
+                  {rr.coupHistory
+                    .slice(0, 2)
+                    .map((c) => `H${c.day} (${c.reason})`)
+                    .join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Jenjang Jabatan Kekaisaran & Kekuasaan Khusus */}
+          <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-1 font-bold">
+                  <Building2 className="h-3.5 w-3.5 text-[#8a5d10]" />
+                  Jenjang Jabatan Kekaisaran: {currentCareerTier.label} (Lv.{ic.level}/4)
+                </div>
+                <div className="text-[9px] text-[#6b4d34]">
+                  Dekrit diterbitkan: <b>{ic.decreesIssued}</b>
+                  {nextCareerTier && (
+                    <>
+                      {' '}· Syarat <b>{nextCareerTier.label}</b>: Rep {nextCareerTier.reqRep}, Kontribusi {nextCareerTier.reqContrib}, {nextCareerTier.reqGold}g
+                    </>
+                  )}
+                </div>
+              </div>
+              {nextCareerTier && (
+                <button
+                  type="button"
+                  onClick={() => engine?.promoteImperialCareer()}
+                  className="rounded border border-[#2f1c10] bg-[#8a5d10] px-2.5 py-1 text-[10px] font-bold text-white"
+                >
+                  Promosi Jabatan
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+              {IMPERIAL_CAREER_TIERS.filter((t) => Boolean(t.powerKey)).map((tier) => {
+                const key = tier.powerKey!;
+                const unlocked = ic.unlockedPowers.includes(key);
+                const cdDay = ic.powerCooldownDay?.[key] ?? -99;
+                const onCooldown = hud.day <= cdDay;
+                return (
+                  <div
+                    key={tier.rank}
+                    className={`flex items-center justify-between gap-1.5 rounded border px-2 py-1 text-[9px] ${
+                      unlocked
+                        ? 'border-[#8a5d10]/35 bg-[#f7ebd1]'
+                        : 'border-[#4a311f]/15 bg-[#f3ecdc]/60 opacity-75'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-bold">{tier.powerLabel}</div>
+                      <div className="truncate text-[8.5px] text-[#6b4d34]">{tier.powerDesc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!unlocked || onCooldown}
+                      onClick={() => engine?.useImperialPower(key)}
+                      className="shrink-0 rounded bg-[#2f1e14] px-2 py-0.5 text-[8.5px] font-bold text-[#ffd97d] disabled:opacity-40"
+                    >
+                      {!unlocked ? `Lv.${tier.level}` : onCooldown ? `H${cdDay + 1}` : 'Gunakan'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
             <div>
               <div className="font-bold">Karier Politik: {pol.playerRank}</div>

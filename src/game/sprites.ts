@@ -1173,6 +1173,24 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 9, 7, 6, 10, '#3a2459');
       px(ctx, 11, 9, 2, 6, '#b88cff');
       break;
+    case 'ancient_relic':
+      // Outer radiant halo
+      drawOval(ctx, 12, 12, 8, 8, 'rgba(130, 240, 255, 0.32)');
+      // Golden diamond casing
+      px(ctx, 10, 4, 4, 2, '#d4a024');
+      px(ctx, 8, 6, 8, 3, '#f2ca52');
+      px(ctx, 6, 9, 12, 6, '#d4a024');
+      px(ctx, 8, 15, 8, 3, '#b88318');
+      px(ctx, 10, 18, 4, 2, '#8c6110');
+      // Glowing cyan rune core
+      px(ctx, 9, 9, 6, 6, '#38bdf8');
+      px(ctx, 10, 8, 4, 8, '#7df9ff');
+      px(ctx, 11, 10, 2, 4, '#ffffff');
+      // Corner sparkles
+      px(ctx, 5, 5, 1, 1, '#fff3b0');
+      px(ctx, 18, 6, 1, 1, '#b8f6ff');
+      px(ctx, 17, 17, 1, 1, '#fff3b0');
+      break;
     case 'guardian_core':
       drawOval(ctx, 12, 12, 7, 7, '#344744');
       drawOval(ctx, 12, 12, 5, 5, '#3fe8c6');
@@ -1700,6 +1718,36 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 11, 12, 2, 2, '#2b1b30');
       px(ctx, 7, 5, 2, 2, '#8ef5ff');
       px(ctx, 15, 4, 2, 2, '#ffe07d');
+      break;
+    case 'abduction_contract':
+      // Dark scroll + coiled rope tie
+      px(ctx, 6, 5, 12, 14, '#2b2029');
+      px(ctx, 7, 6, 10, 12, '#cbb89d');
+      px(ctx, 8, 8, 8, 1, '#523c2d');
+      px(ctx, 8, 10, 6, 1, '#523c2d');
+      px(ctx, 8, 12, 7, 1, '#8c231c');
+      // Red wax seal & dark rope band
+      px(ctx, 10, 14, 4, 3, '#9e1c20');
+      px(ctx, 5, 10, 2, 4, '#4a3525');
+      px(ctx, 17, 10, 2, 4, '#4a3525');
+      break;
+    case 'slavery_seal':
+      // Iron shackle ring with dark purple glowing rune
+      drawOval(ctx, 12, 12, 7, 7, '#2d2838');
+      drawOval(ctx, 12, 12, 5, 5, '#191420');
+      px(ctx, 10, 9, 4, 6, '#9333ea');
+      px(ctx, 11, 10, 2, 4, '#e9d5ff');
+      px(ctx, 5, 11, 3, 2, '#64748b');
+      px(ctx, 16, 11, 3, 2, '#64748b');
+      break;
+    case 'nightshade_poison':
+      // Vial with skull-green/violet venom
+      px(ctx, 10, 4, 4, 3, '#5e422e');
+      px(ctx, 9, 7, 6, 2, '#475569');
+      px(ctx, 7, 9, 10, 10, '#1f2937');
+      px(ctx, 8, 10, 8, 8, '#4c1d95');
+      px(ctx, 8, 13, 8, 5, '#84cc16');
+      px(ctx, 10, 11, 2, 2, '#d9f99d');
       break;
     // --- Supernatural Rare Drops ---
     case 'ancient_magic_core':
@@ -2512,10 +2560,12 @@ export function drawGuardianSprite(
 export function drawChildSprite(
   ctx: CanvasRenderingContext2D,
   child: ChildState,
-  animTime: number
+  animTime: number,
+  overrideX?: number,
+  overrideY?: number
 ): void {
-  const x = Math.round(child.x);
-  const y = Math.round(child.y);
+  const x = Math.round(overrideX ?? child.x);
+  const y = Math.round(overrideY ?? child.y);
   ctx.save();
   ctx.translate(x, y);
 
@@ -2526,11 +2576,20 @@ export function drawChildSprite(
     px(ctx, -6, -6, 12, 6, child.appearance.shirtColor);
     drawOval(ctx, 0, -9, 3.5, 3, child.appearance.skin);
   } else {
-    const scale = child.stage === 'toddler' ? 0.68 : 0.84;
-    const hop = Math.abs(Math.sin(animTime * 4)) * 1.5;
+    const isGrown = child.stage === 'adult' || child.stage === 'elder';
+    const scale = child.stage === 'toddler' ? 0.72 : child.stage === 'adult' ? 1.0 : child.stage === 'elder' ? 0.95 : 0.86;
+    const hop = Math.abs(Math.sin(animTime * (child.stage === 'elder' ? 2.6 : 4))) * (child.stage === 'elder' ? 0.8 : 1.4);
     ctx.scale(scale, scale);
     px(ctx, -5, -2, 10, 3, 'rgba(0,0,0,0.22)');
     px(ctx, -4, -12 - hop, 8, 9, child.appearance.shirtColor);
+    // Role accent for adult/elder children (Hero cape / Merchant sash)
+    if (isGrown && (child.adultRole === 'true_hero' || child.adultRole === 'ordinary_hero' || child.heroAwakened || child.villageRecognizedHero)) {
+      px(ctx, -6, -12 - hop, 2, 10, '#3b82f6');
+      px(ctx, 4, -12 - hop, 2, 10, '#3b82f6');
+      px(ctx, -1, -26 - hop, 2, 2, '#facc15');
+    } else if (isGrown && child.adultRole === 'merchant') {
+      px(ctx, 3, -9 - hop, 3, 4, '#22c55e');
+    }
     px(ctx, -3, -3 - hop, 2, 3, child.appearance.pantsColor);
     px(ctx, 1, -3 - hop, 2, 3, child.appearance.pantsColor);
     drawOval(ctx, 0, -17 - hop, 5, 5, child.appearance.skin);
@@ -2540,8 +2599,15 @@ export function drawChildSprite(
 
   ctx.font = 'bold 8px monospace';
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffe999';
-  ctx.fillText(child.name, x, y - (child.stage === 'baby' ? 16 : 22));
+  const isGrownLabel = child.stage === 'adult' || child.stage === 'elder';
+  const label =
+    isGrownLabel && (child.adultRole === 'true_hero' || child.adultRole === 'ordinary_hero' || child.heroAwakened || child.villageRecognizedHero)
+      ? `★ ${child.name}`
+      : child.name;
+  ctx.fillStyle = 'rgba(20, 14, 10, 0.72)';
+  ctx.fillText(label, x + 1, y - (child.stage === 'baby' ? 15 : isGrownLabel ? 27 : 21));
+  ctx.fillStyle = isGrownLabel ? '#fde68a' : '#ffe999';
+  ctx.fillText(label, x, y - (child.stage === 'baby' ? 16 : isGrownLabel ? 28 : 22));
 }
 
 export function drawAnimalSprite(

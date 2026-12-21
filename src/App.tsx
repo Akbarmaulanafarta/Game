@@ -726,11 +726,25 @@ export default function App() {
 
             {/* Contextual Status Flags (shown strictly when active) */}
             {(hud.inSafeZone ||
+              hud.invisibleShield?.active ||
+              (hud.invisibleShield?.cooldown ?? 0) > 0 ||
               (!hud.activeInterior && (hud.inBoat || hud.isSwimming)) ||
               hud.villageSummary.raidActive ||
               hud.sitting ||
               hud.lookoutActive) && (
               <div className="flex flex-wrap items-center gap-1 text-[9px] font-bold">
+                {hud.invisibleShield?.active && (
+                  <span className="wood-panel flex items-center gap-0.5 rounded border border-[#7df9ff]/60 bg-[#0d3340]/85 px-1.5 py-0.5 text-[#a8f8ff]">
+                    <Shield className="h-2.5 w-2.5 text-[#7df9ff]" />
+                    Perisai {hud.invisibleShield.remaining}d · {hud.invisibleShield.hitsRemaining}/{hud.invisibleShield.maxHits}
+                  </span>
+                )}
+                {!hud.invisibleShield?.active && (hud.invisibleShield?.cooldown ?? 0) > 0 && (
+                  <span className="wood-panel flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[#b8dce8]">
+                    <Sparkles className="h-2.5 w-2.5 text-[#7df9ff]/80" />
+                    Relik {hud.invisibleShield!.cooldown}d
+                  </span>
+                )}
                 {hud.villageSummary.raidActive && (
                   <span className="animate-pulse rounded border border-[#ff4a6b]/80 bg-[#4a1019]/90 px-1.5 py-0.5 text-[#ffb8c5]">
                     Raid!
@@ -1031,6 +1045,30 @@ export default function App() {
                 Exit
               </button>
             </div>
+          )}
+
+          {/* Sky Realm Escape Objective Banner */}
+          {hud.skyRealmHud?.active && (
+            <div className="fixed top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-[#ffe899]/70 bg-[#1a3357]/92 px-3 py-1.5 text-[11px] font-bold text-[#fff8dc] shadow-lg">
+              <span>Alam Dewa: Hindari Penjaga Dewa → Gerbang Pulang</span>
+              <span className="rounded bg-[#2b588c] px-1.5 py-0.5 text-[10px] tabular-nums text-[#bdf8ff]">
+                {hud.skyRealmHud.portalDist} px
+              </span>
+            </div>
+          )}
+
+          {/* Quick Guard Surrender Prompt when Wanted / Bounty Active */}
+          {hud.surrenderGuardPrompt && (
+            <button
+              type="button"
+              onClick={() => engineRef.current?.surrenderToGuard(hud.surrenderGuardPrompt?.guardId)}
+              className="fixed bottom-32 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-[#fcd34d]/80 bg-[#78350f]/95 px-3 py-1.5 text-[11px] font-bold text-[#fef3c7] shadow-lg active:scale-95"
+            >
+              <span>Menyerah ke Guard {hud.surrenderGuardPrompt.guardName}</span>
+              <span className="rounded bg-[#451a03] px-1.5 py-0.5 text-[9px] text-[#fde68a]">
+                Lv.{hud.surrenderGuardPrompt.wantedLevel}
+              </span>
+            </button>
           )}
 
           {/* Active Move/Demolish Mode Banner */}
