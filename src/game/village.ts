@@ -21,6 +21,8 @@ import {
   type WorldData,
 } from './types';
 import { isWaterTile } from './worldGen';
+import { getLocalScarcityMult } from './worldRealism';
+import { ensureFixedEntityId, ensureFixedEntityName } from './npcIdentity';
 
 export const MAX_VILLAGE_POPULATION = 22;
 const FARMER_GARDEN_CROPS: CropId[] = ['carrot', 'wheat', 'potato', 'tomato', 'strawberry', 'corn'];
@@ -639,10 +641,18 @@ export function normalizeVillageState(village: VillageState): void {
   }
 
   const traits: PersonalityTrait[] = ['accepting', 'romantic', 'traditional', 'independent'];
+  const seenVillagerIds = new Set<string>();
   for (let i = 0; i < village.villagers.length; i++) {
     const v = village.villagers[i];
     const prof = v.profession in VILLAGER_PROFILES ? v.profession : 'farmer';
     const profile = VILLAGER_PROFILES[prof];
+    let stableId = ensureFixedEntityId(v.id, 'villager', `${prof}_${v.homeBuildingId ?? i}_${i}`);
+    if (seenVillagerIds.has(stableId)) {
+      stableId = `${stableId}_${i}`;
+    }
+    seenVillagerIds.add(stableId);
+    v.id = stableId;
+    v.name = ensureFixedEntityName(v.name, stableId, 'villager');
     if (!v.personality) v.personality = profile.personality;
     if (!v.personalityTrait) v.personalityTrait = traits[i % traits.length];
     if (typeof v.affection !== 'number') v.affection = v.marriedToPlayer ? 80 : Math.min(100, v.trust);
@@ -663,6 +673,9 @@ export function normalizeVillageState(village: VillageState): void {
     if (!Array.isArray(v.childrenIds)) v.childrenIds = [];
     if (!v.villageId) v.villageId = 'elaria';
     if (v.enslavedByPlayer && !Array.isArray(v.slaveStash)) v.slaveStash = [];
+    if (v.enslavedByPlayer && !v.originVillageName && v.originVillageId) {
+      v.originVillageName = v.originVillageId;
+    }
     if (typeof v.surrendered !== 'boolean') v.surrendered = false;
     if (typeof v.surrenderTimer !== 'number') v.surrenderTimer = 0;
   }
@@ -862,9 +875,9 @@ export function advanceVillageDay(
       } else {
         addToSlaveStash(v, 'rope', 1);
       }
-    } else if (task === 'guard') {
-      village.gold += 5;
-      addToSlaveStash(v, 'fiber', 2);
+    } else if (task === 'guard' || task === 'bodyguard') {
+      village.gold += task === 'bodyguard' ? 4 : 5;
+      addToSlaveStash(v, task === 'bodyguard' ? 'cooked_meat' : 'fiber', task === 'bodyguard' ? 1 : 2);
     }
     v.slaveLastWorkDay = (v.slaveLastWorkDay ?? 0) + 1;
   }
@@ -1000,8 +1013,10 @@ export function getDynamicPrice(
         : village.reputation < 0
           ? 1.25
           : 1;
-  const price = Math.max(3, Math.round(entry.basePrice * scarceBoost * levelDiscount * repMod));
-  const trend = scarceBoost * repMod > 1.08 ? 'high' : scarceBoost * repMod < 0.92 ? 'low' : 'normal';
+  const localScarcity = getLocalScarcityMult(village, entry.item);
+  const price = Math.max(3, Math.round(entry.basePrice * scarceBoost * levelDiscount * repMod * localScarcity));
+  const combinedMod = scarceBoost * repMod * localScarcity;
+  const trend = combinedMod > 1.08 ? 'high' : combinedMod < 0.92 ? 'low' : 'normal';
   return { price, trend };
 }
 
@@ -1067,6 +1082,89 @@ export function spawnExtraGuard(village: VillageState): Villager {
   };
   village.villagers.push(g);
   return g;
+}
+
+export function createEnslavedVillager(
+  village: VillageState,
+  opts: {
+    name: string;
+    profession: VillagerProfession;
+    originVillageId: string;
+    originVillageName: string;
+    x?: number;
+    y?: number;
+    appearance?: PlayerAppearance;
+    task?: Villager['slaveTask'];
+  }
+): Villager {
+  const idx = village.nextVillagerId++;
+  const cleanName = ensureFixedEntityName(opts.name, `v_${idx}`, 'villager');
+  const wx = typeof opts.x === 'number' && Number.isFinite(opts.x) ? opts.x : (village.centerTx + 0.5) * TILE_SIZE;
+  const wy = typeof opts.y === 'number' && Number.isFinite(opts.y) ? opts.y : (village.centerTy + 2.2) * TILE_SIZE;
+  const prof = opts.profession;
+  const p = VILLAGER_PROFILES[prof];
+  const isFighter = prof === 'guard';
+  const v: Villager = {
+    id: `v_${idx}`,
+    name: cleanName,
+    profession: prof,
+    x: wx,
+    y: wy,
+    homeX: wx,
+    homeY: wy,
+    workX: wx,
+    workY: wy,
+    targetX: wx,
+    targetY: wy,
+    dir: 'down',
+    animTime: 0,
+    appearance: opts.appearance ? { ...opts.appearance } : makeAppearance(prof, idx),
+    activity: isFighter ? 'patrolling' : 'working',
+    activityTimer: 2,
+    workAccum: 0,
+    aiTimer: 1,
+    gold: 25,
+    hunger: 90,
+    trust: 30,
+    affection: 20,
+    jealousy: 0,
+    fearOfPlayer: 80,
+    livesAtPlayerHome: true,
+    personality: p.personality,
+    personalityTrait: 'accepting',
+    likes: p.likes,
+    dislikes: p.dislikes,
+    story: `Budak asal ${opts.originVillageName}.`,
+    romanceable: true,
+    personalQuestDone: true,
+    personalQuestItem: p.questItem,
+    personalQuestCount: p.questCount,
+    homeBuildingId: null,
+    shopStock: makeStock(prof),
+    hp: isFighter ? 165 : 120,
+    maxHp: isFighter ? 165 : 120,
+    attackCooldown: 0,
+    angryTimer: 0,
+    ageDays: 4,
+    lifeStage: 'adult',
+    retired: false,
+    generation: 1,
+    parentIds: [],
+    childrenIds: [],
+    villageId: 'elaria',
+    originVillageId: opts.originVillageId,
+    originVillageName: opts.originVillageName,
+    enslavedByPlayer: true,
+    abductedByPlayer: false,
+    slaveTask: opts.task ?? (isFighter ? 'bodyguard' : 'farm'),
+    slaveStash: [],
+    slaveLastWorkDay: 0,
+    surrendered: false,
+    surrenderTimer: 0,
+    dialogue: `${cleanName} (asal ${opts.originVillageName}) menunggu perintahmu. "Apa tugas hari ini, Tuan?"`,
+  };
+  village.villagers.push(v);
+  return v;
 }
 
 export function spawnVillageGuardian(village: VillageState): VillageGuardian {
@@ -1294,22 +1392,51 @@ export function updateVillageSimulation(
     }
   }
 
-  // Distance-tiered villager simulation:
-  //   Near (<= 540px): full AI, combat, animation & smooth movement
-  //   Mid  (540–1150px): simplified throttled AI/movement, skip fine monster scan unless raid
-  //   Far  (> 1150px): paused from movement/AI; only updates economy production timers
-  const NEAR_SQ = 540 * 540;
-  const MID_SQ = 1150 * 1150;
-  let aiBudgetRemaining = 4; // Cap per-frame villager retargeting spikes
+  // Distance-tiered villager simulation with hysteresis & cooldown:
+  //   Near (enter <= 520px, exit >= 600px): full AI, combat, animation & smooth movement
+  //   Mid  (enter <= 1120px, exit >= 1240px): simplified throttled AI/movement
+  //   Far  (> 1240px): paused from movement/AI; only updates economy production timers
+  const NEAR_ENTER_SQ = 520 * 520;
+  const NEAR_EXIT_SQ = 600 * 600;
+  const MID_ENTER_SQ = 1120 * 1120;
+  const MID_EXIT_SQ = 1240 * 1240;
+  const NEAR_SQ = NEAR_EXIT_SQ;
+  let aiBudgetRemaining = 3; // Cap per-frame villager retargeting spikes
+  let replanBudgetRemaining = 3; // Cap per-frame stuck replanning spikes
+  _villPerfReplans = 0;
 
   for (let vi = 0; vi < village.villagers.length; vi++) {
     const v = village.villagers[vi];
     if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue; // Spouse lives in player's house interior!
+    const motPre = getVillagerMotion(v);
+    if (motPre.lodCooldown > 0) motPre.lodCooldown = Math.max(0, motPre.lodCooldown - dt);
     const dpx = v.x - playerX;
     const dpy = v.y - playerY;
     const distSqToPlayer = dpx * dpx + dpy * dpy;
-    const nearCamera = distSqToPlayer <= NEAR_SQ;
-    const midRange = distSqToPlayer <= MID_SQ;
+    if (motPre.lodCooldown <= 0) {
+      let nextTier: 1 | 2 | 3 = motPre.lodTier;
+      if (motPre.lodTier === 3) {
+        if (distSqToPlayer <= NEAR_ENTER_SQ) nextTier = 1;
+        else if (distSqToPlayer <= MID_ENTER_SQ) nextTier = 2;
+      } else if (motPre.lodTier === 2) {
+        if (distSqToPlayer <= NEAR_ENTER_SQ) nextTier = 1;
+        else if (distSqToPlayer >= MID_EXIT_SQ) nextTier = 3;
+      } else {
+        if (distSqToPlayer >= MID_EXIT_SQ) nextTier = 3;
+        else if (distSqToPlayer >= NEAR_EXIT_SQ) nextTier = 2;
+      }
+      if (nextTier !== motPre.lodTier) {
+        motPre.lodTier = nextTier;
+        motPre.lodCooldown = 0.65 + (vi % 4) * 0.08;
+        if (nextTier === 3) {
+          motPre.moving = false;
+          motPre.wantsMove = false;
+          motPre.stuckTimer = 0;
+        }
+      }
+    }
+    const nearCamera = motPre.lodTier === 1;
+    const midRange = motPre.lodTier <= 2;
 
     if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
     if (v.angryTimer && v.angryTimer > 0) v.angryTimer = Math.max(0, v.angryTimer - dt);
@@ -1588,7 +1715,9 @@ export function updateVillageSimulation(
           v.targetY = (village.centerTy + Math.sin(a) * 4.5) * TILE_SIZE;
         }
       } else {
-        v.activity = 'heading_home';
+        const dxh = v.homeX - v.x;
+        const dyh = v.homeY - v.y;
+        v.activity = dxh * dxh + dyh * dyh < 28 * 28 ? 'sleeping' : 'heading_home';
         v.targetX = v.homeX;
         v.targetY = v.homeY;
       }
@@ -1666,6 +1795,7 @@ export function updateVillageSimulation(
         }
       } else if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {
         aiBudgetRemaining--;
+        _villPerfReplans++;
         v.aiTimer = 3.5 + Math.random() * 4;
         if (Math.random() < 0.28) {
           v.activity = 'socializing';
@@ -1721,14 +1851,18 @@ export function updateVillageSimulation(
     }
   }
 
-  // Separation steering pass: prevent villagers & guards from stacking on the exact same tile/pixel
+  // Distance-culled separation steering pass: prevent villagers & guards from stacking on the exact same tile
   const MIN_SEP = 21;
   const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
+  const SEP_SQ = 680 * 680;
   const MAX_PUSH = Math.max(1.0, 38 * dt);
   const vCount = village.villagers.length;
   for (let i = 0; i < vCount; i++) {
     const a = village.villagers[i];
     if (a.marriedToPlayer && a.livesAtPlayerHome !== false) continue;
+    const dxp = a.x - playerX;
+    const dyp = a.y - playerY;
+    if (!village.raidActive && dxp * dxp + dyp * dyp > SEP_SQ) continue;
     const ma = getVillagerMotion(a);
     for (let j = i + 1; j < vCount; j++) {
       const b = village.villagers[j];
@@ -1756,28 +1890,32 @@ export function updateVillageSimulation(
     }
   }
 
-  // Post-separation net displacement check: freeze walk-cycle if stalled in a crowd & replan/yield
+  // Post-separation net displacement check: squared-distance fast path & capped replan budget
   const moveMin = Math.max(0.08, 7.5 * dt);
+  const moveMinSq = moveMin * moveMin;
   const idleAnimDt = Math.max(0.001, dt);
   for (let i = 0; i < vCount; i++) {
     const v = village.villagers[i];
     if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue;
     const mot = getVillagerMotion(v);
-    const moved = Math.hypot(v.x - mot.prevX, v.y - mot.prevY);
+    if (mot.lodTier === 3 && !village.raidActive && !panicMode) continue;
+    const dxM = v.x - mot.prevX;
+    const dyM = v.y - mot.prevY;
+    const movedSq = dxM * dxM + dyM * dyM;
     const nearCam = (v.x - playerX) * (v.x - playerX) + (v.y - playerY) * (v.y - playerY) <= NEAR_SQ;
 
-    if (mot.wantsMove && moved < moveMin) {
+    if (mot.wantsMove && movedSq < moveMinSq) {
       mot.stuckTimer += dt;
       if (mot.stuckTimer >= 0.22) {
         mot.moving = false;
       }
-      if (mot.stuckTimer >= 0.72) {
+      if (mot.stuckTimer >= 0.72 && replanBudgetRemaining > 0) {
+        replanBudgetRemaining--;
+        _villPerfReplans++;
         mot.stuckTimer = 0;
         if (Math.random() < 0.52) {
-          // Yield/pause calmly in crowd instead of marching forever
           mot.yieldTimer = 1.1 + Math.random() * 0.9;
         } else {
-          // Lateral jitter replan around target/current position
           const ang = Math.atan2(v.targetY - v.y, v.targetX - v.x) + (Math.random() < 0.5 ? 1.35 : -1.35);
           const step = 28 + Math.random() * 24;
           v.targetX = v.x + Math.cos(ang) * step;
@@ -1785,7 +1923,7 @@ export function updateVillageSimulation(
           v.aiTimer = Math.max(v.aiTimer, 1.4);
         }
       }
-    } else if (mot.wantsMove && moved >= moveMin) {
+    } else if (mot.wantsMove && movedSq >= moveMinSq) {
       mot.moving = true;
       mot.stuckTimer = Math.max(0, mot.stuckTimer - dt * 1.6);
       if (nearCam) {
@@ -1809,6 +1947,13 @@ interface VillagerMotionState {
   yieldTimer: number;
   wantsMove: boolean;
   moving: boolean;
+  lodTier: 1 | 2 | 3;
+  lodCooldown: number;
+}
+
+let _villPerfReplans = 0;
+export function getVillageReplansPerTick(): number {
+  return _villPerfReplans;
 }
 
 const _villagerMotionMap = new WeakMap<Villager, VillagerMotionState>();
@@ -1816,7 +1961,7 @@ const _villagerMotionMap = new WeakMap<Villager, VillagerMotionState>();
 function getVillagerMotion(v: Villager): VillagerMotionState {
   let m = _villagerMotionMap.get(v);
   if (!m) {
-    m = { prevX: v.x, prevY: v.y, stuckTimer: 0, yieldTimer: 0, wantsMove: false, moving: false };
+    m = { prevX: v.x, prevY: v.y, stuckTimer: 0, yieldTimer: 0, wantsMove: false, moving: false, lodTier: 3, lodCooldown: 0 };
     _villagerMotionMap.set(v, m);
   }
   return m;

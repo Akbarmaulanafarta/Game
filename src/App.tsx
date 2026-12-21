@@ -788,6 +788,12 @@ export default function App() {
                 <div className="text-[#bfe8c6]">
                   Chunks {hud.perf.visibleChunks}/{hud.perf.loadedChunks} · Obj {hud.perf.visibleObjects}
                 </div>
+                <div className="text-[#ffe8a3]">
+                  NPC {hud.perf.villagersActive + (hud.perf.worldNpcsActive ?? 0)}/{hud.perf.villagersTotal + (hud.perf.worldNpcsTotal ?? 0)} · Replan {hud.perf.pathReplansPerTick ?? 0}/t
+                </div>
+                <div className="text-[#a6e3ff]">
+                  FX {hud.perf.effectsActive ?? hud.perf.particlesActive} (P:{hud.perf.particlesActive}/{hud.perf.particlePoolSize} T:{hud.perf.floatingTextsActive ?? 0})
+                </div>
               </div>
             )}
           </div>
@@ -1054,6 +1060,63 @@ export default function App() {
               <span className="rounded bg-[#2b588c] px-1.5 py-0.5 text-[10px] tabular-nums text-[#bdf8ff]">
                 {hud.skyRealmHud.portalDist} px
               </span>
+            </div>
+          )}
+
+          {/* 5-God Condemnation 100-Day Batch Skip Progress / Summary Overlay */}
+          {hud.centurySkipHud && (hud.centurySkipHud.active || hud.centurySkipHud.summary) && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+              <div className="parchment-panel w-full max-w-md rounded-xl border-2 border-[#4a311f]/60 p-4 text-[#2e1c10] shadow-2xl">
+                {hud.centurySkipHud.active ? (
+                  <div className="space-y-3 text-center">
+                    <h2 className="font-pixel text-sm text-[#4a1c1c]">Murka Lima Dewa...</h2>
+                    <p className="text-xs text-[#5c3d24]">
+                      Waktu melompat melewati 100 hari di Elaria ({hud.centurySkipHud.dayProgress}/{hud.centurySkipHud.targetDays} hari)
+                    </p>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#4a311f]/20">
+                      <div
+                        className="h-full bg-[#8a5d10] transition-[width] duration-75"
+                        style={{
+                          width: `${Math.min(100, Math.round((hud.centurySkipHud.dayProgress / Math.max(1, hud.centurySkipHud.targetDays)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : hud.centurySkipHud.summary ? (
+                  <div className="space-y-2.5">
+                    <h2 className="font-pixel text-sm text-[#2e1c10]">{hud.centurySkipHud.summary.title}</h2>
+                    <div className="text-[11px] font-bold text-[#6e4c30]">
+                      Hari {hud.centurySkipHud.summary.startDay} → Hari {hud.centurySkipHud.summary.endDay}
+                    </div>
+                    <div className="space-y-1.5 rounded-lg border border-[#4a311f]/20 bg-[#fff9eb] p-3 text-xs leading-relaxed text-[#3a2415]">
+                      {hud.centurySkipHud.summary.narrativeLines.map((line, idx) => (
+                        <p key={idx}>{line}</p>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px] font-bold text-[#5c3d24]">
+                      <div className="rounded bg-[#f3e5c3] px-2 py-1">
+                        Keturunan Aktif: {hud.centurySkipHud.summary.livingDescendants}
+                      </div>
+                      <div className="rounded bg-[#f3e5c3] px-2 py-1">
+                        Pergantian Warga: {hud.centurySkipHud.summary.villagersReplaced}
+                      </div>
+                      <div className="rounded bg-[#f3e5c3] px-2 py-1">
+                        Makam Baru: {hud.centurySkipHud.summary.gravesAdded}
+                      </div>
+                      <div className="rounded bg-[#f3e5c3] px-2 py-1">
+                        Patung: Mini (Tanpa Nama)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.dismissCenturySummary()}
+                      className="wood-button mt-1 w-full rounded-lg py-2 text-xs font-bold"
+                    >
+                      Bangun di Desa
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </div>
           )}
 

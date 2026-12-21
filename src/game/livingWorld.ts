@@ -870,6 +870,8 @@ export function normalizeLivingWorldState(
     theftTargets: Array.isArray(raw.theftTargets) && raw.theftTargets.length ? raw.theftTargets.map((t) => ({ ...t })) : fb.theftTargets,
     defenses: Array.isArray(raw.defenses) && raw.defenses.length ? raw.defenses.map((d) => ({ ...d })) : fb.defenses,
     supernatural: Array.isArray(raw.supernatural) && raw.supernatural.length ? raw.supernatural.map((s) => ({ ...s })) : fb.supernatural,
+    grudges: Array.isArray(raw.grudges) ? raw.grudges.slice(0, 16).map((g) => ({ ...g, relativeIds: Array.isArray(g.relativeIds) ? [...g.relativeIds] : [] })) : [],
+    rumors: Array.isArray(raw.rumors) ? raw.rumors.slice(0, 12).map((r) => ({ ...r })) : [],
   };
   out.moralAlignment.identityLabel = getAntiHeroIdentityLabel(out, false);
   return out;

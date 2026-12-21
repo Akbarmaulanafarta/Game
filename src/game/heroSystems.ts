@@ -14,6 +14,9 @@ import {
   RoyalRuleState,
   SkyRealmState,
 } from './types';
+import { normalizeImperialFactions, normalizeRoyalFactions } from './worldRealism';
+import { drawSingleNameLabel, ensureFixedEntityId, ensureFixedEntityName } from './npcIdentity';
+import { normalizeFiveGodsState, normalizeMiniMonument } from './fiveGods';
 
 // ---------- Mythic & Invisible Shield Balance Constants ----------
 export const INVISIBLE_SHIELD_DURATION = 45;
@@ -173,6 +176,8 @@ export function normalizeHeroSystems(
     }
     if (civ.npcHero.active) {
       const h = civ.npcHero.active;
+      h.id = ensureFixedEntityId(h.id, 'hero', `hero_${h.birthDay ?? 0}_${h.power ?? 'aura'}`);
+      h.name = ensureFixedEntityName(h.name, h.id, 'hero');
       h.invulnerable = true;
       if (!Number.isFinite(h.maxHp) || h.maxHp <= 0) {
         h.maxHp = h.stage === 'adult' ? 220 : h.stage === 'elder' ? 110 : 65;
@@ -322,6 +327,7 @@ export function normalizeHeroSystems(
     if (typeof rr.coupCount !== 'number' || !Number.isFinite(rr.coupCount)) rr.coupCount = 0;
     if (!Array.isArray(rr.invasionLog)) rr.invasionLog = [];
     if (!Array.isArray(rr.coupHistory)) rr.coupHistory = [];
+    normalizeRoyalFactions(rr);
   }
 
   if (!civ.imperialCareer || typeof civ.imperialCareer !== 'object') {
@@ -335,6 +341,13 @@ export function normalizeHeroSystems(
     if (!Array.isArray(ic.unlockedPowers)) ic.unlockedPowers = [];
     if (!ic.powerCooldownDay || typeof ic.powerCooldownDay !== 'object') ic.powerCooldownDay = {};
     if (typeof ic.decreesIssued !== 'number' || !Number.isFinite(ic.decreesIssued)) ic.decreesIssued = 0;
+    normalizeImperialFactions(ic);
+  }
+
+  civ.fiveGods = normalizeFiveGodsState(civ.fiveGods);
+  civ.miniMonument = normalizeMiniMonument(civ.miniMonument);
+  if (typeof civ.centurySkipCount !== 'number' || !Number.isFinite(civ.centurySkipCount)) {
+    civ.centurySkipCount = 0;
   }
 }
 
@@ -411,6 +424,16 @@ export const IMPERIAL_CAREER_TIERS: ImperialCareerTierDef[] = [
     powerKey: 'command_garrison',
     powerLabel: 'Komando Pasukan Lokal',
     powerDesc: 'Kerahkan garnisun: hentikan raid, hapus wanted & pulihkan keamanan.',
+  },
+  {
+    rank: 'king',
+    level: 5,
+    label: 'Raja Elaria',
+    reqRep: 80,
+    reqContrib: 180,
+    reqGold: 800,
+    powerLabel: 'Takhta Kerajaan Penuh',
+    powerDesc: 'Kekuasaan Raja sejati: kas kerajaan, pengawal, ekonomi & risiko kudeta. (Butuh 1 Medali Kerajaan/Penghormatan).',
   },
 ];
 
@@ -1326,15 +1349,9 @@ export function drawNpcHeroSprite(
   }
 
   if (showLabel) {
-    const stageTag =
-      hero.stage === 'child' ? 'Tunas' : hero.stage === 'adult' ? 'Dewasa' : 'Senja';
-    ctx.font = 'bold 6px "Silkscreen", monospace';
-    ctx.textAlign = 'center';
-    const label = `★ ${hero.name} (${stageTag})`;
-    ctx.fillStyle = '#140f0a';
-    ctx.fillText(label, x + 1, y - (hero.stage === 'child' ? 19 : 26));
-    ctx.fillStyle = hero.stage === 'adult' ? '#ffe680' : hero.stage === 'child' ? '#9ceeff' : '#cfd8dc';
-    ctx.fillText(label, x, y - (hero.stage === 'child' ? 20 : 27));
+    const baseLabelY = y - (hero.stage === 'child' ? 20 : 27);
+    const nameColor = hero.stage === 'adult' ? '#ffe680' : hero.stage === 'child' ? '#9ceeff' : '#e2e8f0';
+    drawSingleNameLabel(ctx, hero.name, x, baseLabelY, nameColor, 6);
   }
 }
 

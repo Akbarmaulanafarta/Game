@@ -20,6 +20,7 @@ import type {
   WorldPopulationEvent,
   WorldPopulationState,
 } from './types';
+import { drawSingleNameLabel, ensureFixedEntityId, ensureFixedEntityName } from './npcIdentity';
 
 export const WORLD_NPC_ROLE_LABELS: Record<WorldNpcRole, string> = {
   village_chief: 'Kepala Desa',
@@ -656,6 +657,26 @@ export function ensureWorldPopulation(
   if (goblinTribes && goblinTribes.length > 0) {
     populateGoblinTribes(pop, goblinTribes, seed);
   }
+
+  // Deterministic identity migration for legacy saves: guarantees unique fixed ID & permanent name
+  const seenIds = new Set<string>();
+  let maxSeq = typeof pop.nextNpcSeq === 'number' && Number.isFinite(pop.nextNpcSeq) ? pop.nextNpcSeq : 1;
+  for (let i = 0; i < pop.npcs.length; i++) {
+    const npc = pop.npcs[i];
+    if (!npc) continue;
+    let sid = ensureFixedEntityId(npc.id, 'wnpc', `${npc.settlementId ?? 'w'}_${npc.role ?? 'citizen'}_${i}`);
+    if (seenIds.has(sid)) {
+      sid = `wnpc_${maxSeq++}`;
+    }
+    seenIds.add(sid);
+    npc.id = sid;
+    npc.name = ensureFixedEntityName(npc.name, sid, npc.role === 'child' ? 'child' : 'world_npc');
+    if (sid.startsWith('wnpc_')) {
+      const parsed = Number.parseInt(sid.slice(5), 10);
+      if (Number.isFinite(parsed) && parsed >= maxSeq) maxSeq = parsed + 1;
+    }
+  }
+  pop.nextNpcSeq = maxSeq;
   return pop;
 }
 
@@ -704,8 +725,28 @@ export function getSettlementAnchor(
 let _popThreatAccum = 0;
 let _popStepCounter = 0;
 let _popLastHour = -1;
+let _anchorCacheRefreshTimer = 0;
+let _popPerfActiveNpcs = 0;
+let _popPerfCloseNpcs = 0;
+let _popPerfMidNpcs = 0;
+let _popPerfReplans = 0;
+const _nearIndices: number[] = [];
 const _anchorCache = new Map<string, { cxPx: number; cyPx: number; radPx: number }>();
 const _speechWidthCache = new Map<string, number>();
+
+export function getWorldPopulationPerfStats(): {
+  activeNpcs: number;
+  closeNpcs: number;
+  midNpcs: number;
+  replansPerTick: number;
+} {
+  return {
+    activeNpcs: _popPerfActiveNpcs,
+    closeNpcs: _popPerfCloseNpcs,
+    midNpcs: _popPerfMidNpcs,
+    replansPerTick: _popPerfReplans,
+  };
+}
 
 export function stepWorldPopulation(
   pop: WorldPopulationState | undefined,
@@ -720,12 +761,22 @@ export function stepWorldPopulation(
   lw: LivingWorldState,
   weather: WeatherType = 'clear',
   elfCiv?: ElfCivilizationState,
-  goblinTribes?: GoblinTribe[]
+  goblinTribes?: GoblinTribe[],
+  threatCountOverride?: number
 ): void {
+  _popPerfActiveNpcs = 0;
+  _popPerfCloseNpcs = 0;
+  _popPerfMidNpcs = 0;
+  _popPerfReplans = 0;
   if (!pop || pop.npcs.length === 0) return;
-  const CLOSE_SQ = 420 * 420;
-  const ACTIVE_SQ = 980 * 980;
+
+  // Hysteresis radii prevent rapid active/sleep thrashing on chunk/crowd boundaries
+  const CLOSE_ENTER_SQ = 400 * 400;
+  const CLOSE_EXIT_SQ = 475 * 475;
+  const ACTIVE_ENTER_SQ = 920 * 920;
+  const ACTIVE_EXIT_SQ = 1050 * 1050;
   const DANGER_SQ = 210 * 210;
+  const threatLen = threatCountOverride ?? threats.length;
   const hour = Math.floor((((minute % 1440) + 1440) % 1440) / 60);
   const hourChanged = hour !== _popLastHour;
   if (hourChanged) _popLastHour = hour;
@@ -739,26 +790,37 @@ export function stepWorldPopulation(
 
   _popStepCounter = (_popStepCounter + 1) & 0x3fffffff;
   _popThreatAccum += dt;
-  const doThreatScan = _popThreatAccum >= 0.2 && threats.length > 0;
-  if (_popThreatAccum >= 0.2) _popThreatAccum = 0;
+  const doThreatScan = _popThreatAccum >= 0.25 && threatLen > 0;
+  if (_popThreatAccum >= 0.25) _popThreatAccum = 0;
 
-  // Clear anchor cache once per tick (tiny map of ~10-20 settlements)
-  _anchorCache.clear();
-  let decisionBudget = 10; // Spread AI target re-rolls across frames in dense crowds
+  // Refresh anchor cache at most once per second (in-place mutation — zero GC!)
+  _anchorCacheRefreshTimer -= dt;
+  const refreshAnchors = _anchorCacheRefreshTimer <= 0 || _anchorCache.size === 0;
+  if (refreshAnchors) {
+    _anchorCacheRefreshTimer = 1.0;
+    if (_anchorCache.size > 48) _anchorCache.clear();
+  }
+  let decisionBudget = 4; // Strict per-tick AI target budget to flatten spikes in dense crowds
+  let replanBudget = 3; // Strict per-tick stuck-replan/pathfinding budget
   let closeSimCount = 0;
-  const MAX_CLOSE_FULL_AI = 28;
+  const MAX_CLOSE_FULL_AI = 24;
   const mourningActive = (civ.npcHero?.mourningUntilDay ?? 0) > 0 && civ.npcHero?.lastMourningName;
 
   const getCachedAnchor = (settlementId: string, workTx: number, workTy: number) => {
     let cached = _anchorCache.get(settlementId);
-    if (!cached) {
+    if (!cached || refreshAnchors) {
       const anchor = getSettlementAnchor(settlementId, village, civ, empire, lw, elfCiv, goblinTribes);
-      cached = {
-        radPx: (anchor?.radiusTiles ?? 5) * TILE_SIZE * 0.72,
-        cxPx: ((anchor?.tx ?? workTx) + 0.5) * TILE_SIZE,
-        cyPx: ((anchor?.ty ?? workTy) + 0.5) * TILE_SIZE,
-      };
-      _anchorCache.set(settlementId, cached);
+      const radPx = (anchor?.radiusTiles ?? 5) * TILE_SIZE * 0.72;
+      const cxPx = ((anchor?.tx ?? workTx) + 0.5) * TILE_SIZE;
+      const cyPx = ((anchor?.ty ?? workTy) + 0.5) * TILE_SIZE;
+      if (cached) {
+        cached.radPx = radPx;
+        cached.cxPx = cxPx;
+        cached.cyPx = cyPx;
+      } else {
+        cached = { radPx, cxPx, cyPx };
+        _anchorCache.set(settlementId, cached);
+      }
     }
     return cached;
   };
@@ -769,9 +831,39 @@ export function stepWorldPopulation(
     const dxP = npc.x - playerX;
     const dyP = npc.y - playerY;
     const distSqP = dxP * dxP + dyP * dyP;
+    const mot = getNpcMotion(npc);
+    if (mot.lodCooldown > 0) mot.lodCooldown = Math.max(0, mot.lodCooldown - dt);
+
+    // Hysteresis LOD tier transition with 0.65s cooldown to stop boundary thrashing
+    let tier = mot.lodTier;
+    if (mot.lodCooldown <= 0) {
+      let nextTier: 1 | 2 | 3 = tier;
+      if (tier === 3) {
+        if (distSqP <= CLOSE_ENTER_SQ && closeSimCount < MAX_CLOSE_FULL_AI) nextTier = 1;
+        else if (distSqP <= ACTIVE_ENTER_SQ) nextTier = 2;
+      } else if (tier === 2) {
+        if (distSqP <= CLOSE_ENTER_SQ && closeSimCount < MAX_CLOSE_FULL_AI) nextTier = 1;
+        else if (distSqP >= ACTIVE_EXIT_SQ) nextTier = 3;
+      } else {
+        if (distSqP >= ACTIVE_EXIT_SQ) nextTier = 3;
+        else if (distSqP >= CLOSE_EXIT_SQ) nextTier = 2;
+      }
+      if (nextTier !== tier) {
+        tier = nextTier;
+        mot.lodTier = nextTier;
+        mot.lodCooldown = 0.65 + (i % 5) * 0.08;
+        if (nextTier === 3) {
+          mot.moving = false;
+          mot.wantsMove = false;
+          mot.stuckTimer = 0;
+          npc.speechText = undefined;
+          npc.speechTimer = 0;
+        }
+      }
+    }
 
     // Tier 3: Far/offscreen NPCs sleep (only toggle lamp flag on hour boundary)
-    if (distSqP > ACTIVE_SQ) {
+    if (tier === 3) {
       if (hourChanged) {
         npc.homeLampLit = shouldLightNight;
         npc.carryingTorch = false;
@@ -779,10 +871,16 @@ export function stepWorldPopulation(
       continue;
     }
 
-    const isClose = distSqP <= CLOSE_SQ && closeSimCount < MAX_CLOSE_FULL_AI;
-    if (isClose) closeSimCount++;
+    const isClose = tier === 1 && closeSimCount < MAX_CLOSE_FULL_AI;
+    if (isClose) {
+      closeSimCount++;
+      _popPerfCloseNpcs++;
+    } else {
+      _popPerfMidNpcs++;
+    }
+    _popPerfActiveNpcs++;
 
-    // Tier 2: Mid-range NPCs (420px - 980px) update every 3rd tick with zero threat/speech overhead
+    // Tier 2: Mid-range NPCs update every 4th tick with zero threat/speech overhead
     if (!isClose) {
       if (npc.speechTimer && npc.speechTimer > 0) {
         npc.speechTimer -= dt;
@@ -795,8 +893,8 @@ export function stepWorldPopulation(
           npc.role === 'wandering_trader' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior'
         );
       }
-      if ((i + _popStepCounter) % 3 !== 0) continue;
-      const stepDt = dt * 3;
+      if ((i + _popStepCounter) % 4 !== 0) continue;
+      const stepDt = dt * 4;
       const mdx = npc.targetX - npc.x;
       const mdy = npc.targetY - npc.y;
       const mDistSq = mdx * mdx + mdy * mdy;
@@ -811,6 +909,7 @@ export function stepWorldPopulation(
         npc.activityTimer -= stepDt;
         if (npc.activityTimer <= 0 && decisionBudget > 0) {
           decisionBudget--;
+          _popPerfReplans++;
           const anchor = getCachedAnchor(npc.settlementId, npc.workTx, npc.workTy);
           const ang = Math.random() * Math.PI * 2;
           const dist = Math.random() * anchor.radPx * 0.85;
@@ -870,7 +969,7 @@ export function stepWorldPopulation(
     if (doThreatScan) {
       let nearestThreat: { x: number; y: number } | null = null;
       let bestDSq = DANGER_SQ;
-      for (let ti = 0; ti < threats.length; ti++) {
+      for (let ti = 0; ti < threatLen; ti++) {
         const th = threats[ti];
         const tx = th.x - npc.x;
         const ty = th.y - npc.y;
@@ -919,6 +1018,7 @@ export function stepWorldPopulation(
         npc.activityTimer -= dt;
         if (npc.activityTimer <= 0 && decisionBudget > 0) {
           decisionBudget--;
+          _popPerfReplans++;
           const anchor = getCachedAnchor(npc.settlementId, npc.workTx, npc.workTy);
           const radPx = anchor.radPx;
           const cxPx = anchor.cxPx;
@@ -997,7 +1097,6 @@ export function stepWorldPopulation(
     const mdx = npc.targetX - npc.x;
     const mdy = npc.targetY - npc.y;
     const mDistSq = mdx * mdx + mdy * mdy;
-    const mot = getNpcMotion(npc);
     mot.prevX = npc.x;
     mot.prevY = npc.y;
     mot.wantsMove = mDistSq > 12 && !(mot.yieldTimer > 0);
@@ -1023,24 +1122,29 @@ export function stepWorldPopulation(
     }
   }
 
-  // Separation steering for active nearby settlement NPCs so they never stack on 1 tile
+  // Pooled separation steering for active close NPCs only (capped at 32 to avoid O(N^2) crowd spikes)
   const MIN_SEP = 20;
   const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
-  const SEP_ACTIVE_SQ = 760 * 760;
+  const SEP_ACTIVE_SQ = 520 * 520;
   const MAX_PUSH = Math.max(1.0, 36 * dt);
-  const nearIndices: number[] = [];
+  const MAX_SEP_COUNT = 32;
+  _nearIndices.length = 0;
   for (let i = 0; i < pop.npcs.length; i++) {
     const n = pop.npcs[i];
     if (!n.alive) continue;
     const dxp = n.x - playerX;
     const dyp = n.y - playerY;
-    if (dxp * dxp + dyp * dyp <= SEP_ACTIVE_SQ) nearIndices.push(i);
+    if (dxp * dxp + dyp * dyp <= SEP_ACTIVE_SQ) {
+      _nearIndices.push(i);
+      if (_nearIndices.length >= MAX_SEP_COUNT) break;
+    }
   }
-  for (let ii = 0; ii < nearIndices.length; ii++) {
-    const a = pop.npcs[nearIndices[ii]];
+  const nearLen = _nearIndices.length;
+  for (let ii = 0; ii < nearLen; ii++) {
+    const a = pop.npcs[_nearIndices[ii]];
     const ma = getNpcMotion(a);
-    for (let jj = ii + 1; jj < nearIndices.length; jj++) {
-      const b = pop.npcs[nearIndices[jj]];
+    for (let jj = ii + 1; jj < nearLen; jj++) {
+      const b = pop.npcs[_nearIndices[jj]];
       let sx = a.x - b.x;
       let sy = a.y - b.y;
       let dSq = sx * sx + sy * sy;
@@ -1064,16 +1168,21 @@ export function stepWorldPopulation(
     }
   }
 
-  // Post-separation net displacement check: stop walk-in-place and yield/replan when crowded
+  // Post-separation net displacement check with squared math & capped replanning budget
   const moveMin = Math.max(0.08, 7.5 * dt);
-  for (let ii = 0; ii < nearIndices.length; ii++) {
-    const npc = pop.npcs[nearIndices[ii]];
+  const moveMinSq = moveMin * moveMin;
+  for (let ii = 0; ii < nearLen; ii++) {
+    const npc = pop.npcs[_nearIndices[ii]];
     const mot = getNpcMotion(npc);
-    const moved = Math.hypot(npc.x - mot.prevX, npc.y - mot.prevY);
-    if (mot.wantsMove && moved < moveMin) {
+    const dxM = npc.x - mot.prevX;
+    const dyM = npc.y - mot.prevY;
+    const movedSq = dxM * dxM + dyM * dyM;
+    if (mot.wantsMove && movedSq < moveMinSq) {
       mot.stuckTimer += dt;
       if (mot.stuckTimer >= 0.22) mot.moving = false;
-      if (mot.stuckTimer >= 0.72) {
+      if (mot.stuckTimer >= 0.72 && replanBudget > 0) {
+        replanBudget--;
+        _popPerfReplans++;
         mot.stuckTimer = 0;
         if (Math.random() < 0.55) {
           mot.yieldTimer = 1.0 + Math.random() * 0.9;
@@ -1085,7 +1194,7 @@ export function stepWorldPopulation(
           npc.activityTimer = Math.max(npc.activityTimer, 1.5);
         }
       }
-    } else if (mot.wantsMove && moved >= moveMin) {
+    } else if (mot.wantsMove && movedSq >= moveMinSq) {
       mot.moving = true;
       mot.stuckTimer = Math.max(0, mot.stuckTimer - dt * 1.6);
       npc.animTime += dt * (npc.activity === 'fleeing' ? 2.1 : 1.15);
@@ -1103,6 +1212,11 @@ interface SettlementNpcMotionState {
   yieldTimer: number;
   wantsMove: boolean;
   moving: boolean;
+  lodTier: 1 | 2 | 3;
+  lodCooldown: number;
+  cachedLabel: string;
+  cachedLabelName: string;
+  cachedLabelRole: string;
 }
 
 const _npcMotionMap = new WeakMap<SettlementNpcEntity, SettlementNpcMotionState>();
@@ -1110,7 +1224,19 @@ const _npcMotionMap = new WeakMap<SettlementNpcEntity, SettlementNpcMotionState>
 function getNpcMotion(npc: SettlementNpcEntity): SettlementNpcMotionState {
   let m = _npcMotionMap.get(npc);
   if (!m) {
-    m = { prevX: npc.x, prevY: npc.y, stuckTimer: 0, yieldTimer: 0, wantsMove: false, moving: false };
+    m = {
+      prevX: npc.x,
+      prevY: npc.y,
+      stuckTimer: 0,
+      yieldTimer: 0,
+      wantsMove: false,
+      moving: false,
+      lodTier: 3,
+      lodCooldown: 0,
+      cachedLabel: '',
+      cachedLabelName: '',
+      cachedLabelRole: '',
+    };
     _npcMotionMap.set(npc, m);
   }
   return m;
@@ -1566,19 +1692,16 @@ export function drawSettlementNpcSprite(
     ctx.textAlign = 'center';
     ctx.fillText(text, x, by + 8);
   } else if (showLabel) {
-    ctx.font = 'bold 6px "Silkscreen", monospace';
-    ctx.textAlign = 'center';
-    const tag = formatNpcOverheadLabel(npc.name, WORLD_NPC_ROLE_LABELS[npc.role]);
-    const labelY = headTop - 7 + labelOffsetY;
-    ctx.fillStyle = '#140f0a';
-    ctx.fillText(tag, x + 1, labelY + 1);
-    ctx.fillStyle =
+    // Anchor strictly to base sprite coordinate (no bob) and render 1 single cached name only
+    const baseLabelY = y - (isChild ? 21 : 25);
+    const labelY = baseLabelY + Math.round(labelOffsetY);
+    const nameColor =
       npc.role === 'emperor' || npc.role === 'monarch'
         ? '#ffe680'
         : npc.role === 'guard' || npc.role === 'soldier'
           ? '#ffb3a8'
           : '#f0f8ff';
-    ctx.fillText(tag, x, labelY);
+    drawSingleNameLabel(ctx, npc.name, x, labelY, nameColor, 6);
   }
 }
 

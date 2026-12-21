@@ -385,6 +385,13 @@ export function BlackMarketPanel({ hud, engine }: { hud: HudSnapshot; engine: El
                       >
                         Jual di Pasar Gelap (+{c.blackMarketValue}g)
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => engine?.interactMarketCaptive(c.id, 'buy_slave')}
+                        className="rounded border border-[#6b21a8] bg-[#f3e8ff] px-2 py-0.5 text-[9px] font-bold text-[#581c87]"
+                      >
+                        Beli Budak ({Math.max(90, Math.round(c.blackMarketValue * 1.15))}g)
+                      </button>
                     </>
                   ) : (
                     <button

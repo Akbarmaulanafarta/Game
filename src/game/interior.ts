@@ -17,6 +17,7 @@ import {
   type Villager,
 } from './types';
 import { drawChildSprite, drawPlayerSprite } from './sprites';
+import { drawSingleNameLabel } from './npcIdentity';
 
 let cachedFireplaceGlow: HTMLCanvasElement | null = null;
 function getFireplaceGlowCanvas(): HTMLCanvasElement {
@@ -755,13 +756,12 @@ export function renderHouseInterior(
         ctx.fillRect(oxNpc - 4, oyNpc - 20, 8, 8);
         ctx.fillStyle = ownerNpc.hairColor;
         ctx.fillRect(oxNpc - 4, oyNpc - 21, 8, 3);
-        ctx.font = 'bold 8px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffe9a8';
-        ctx.fillText(ownerNpc.name, oxNpc, oyNpc - 26);
+        drawSingleNameLabel(ctx, ownerNpc.name, Math.round(oxNpc), Math.round(oyNpc) - 26, '#ffe9a8', 6);
         if (isNight) {
+          ctx.font = 'bold 6px "Silkscreen", monospace';
+          ctx.textAlign = 'center';
           ctx.fillStyle = '#b8e0ff';
-          ctx.fillText('zZ', oxNpc + 8, oyNpc - 20 - Math.round((animTime * 4) % 5));
+          ctx.fillText('zZ', Math.round(oxNpc) + 8, Math.round(oyNpc) - 20 - Math.round((animTime * 4) % 5));
         }
       },
     });
@@ -784,10 +784,7 @@ export function renderHouseInterior(
           1,
           false
         );
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffd1dc';
-        ctx.fillText(`♥ ${spouse.name}`, spouse.x, spouse.y - 30);
+        drawSingleNameLabel(ctx, spouse.name, Math.round(spouse.x), Math.round(spouse.y) - 30, '#ffd1dc', 6);
       },
     });
   }

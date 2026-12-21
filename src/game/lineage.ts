@@ -14,6 +14,7 @@ import {
   Villager,
   WorldData,
 } from './types';
+import { ensureFixedEntityId, ensureFixedEntityName, getCleanEntityName } from './npcIdentity';
 
 export const CHILD_ADULT_DAYS = 5;
 export const CHILD_MARRIAGE_DAYS = 7;
@@ -290,6 +291,7 @@ export function reconcileMissingGraves(
       if (existing) {
         c.graveId = existing.id;
         c.deathRecorded = true;
+        existing.name = c.name;
         if (isHero) {
           existing.kind = 'hero';
           existing.hasStatue = true;
@@ -466,7 +468,10 @@ export function ensureFamilyLineage(
   }
 
   // Sync all children & descendants
-  for (const c of family.children) {
+  for (let ci = 0; ci < family.children.length; ci++) {
+    const c = family.children[ci];
+    c.id = ensureFixedEntityId(c.id, 'child', `child_${c.birthDay ?? day}_${ci}`);
+    c.name = ensureFixedEntityName(c.name, c.id, 'child');
     const gen = c.generation ?? 1;
     const isAlive = c.alive !== false;
     const roleLabel = c.heroAwakened
@@ -708,14 +713,18 @@ export function drawGraveSprite(
     ctx.fillRect(gx - 1, gy - 5, 2, 1);
   }
 
-  if (shouldShowGraveLabel(g) && Math.hypot(g.x - playerX, g.y - playerY) < 92) {
+  if (shouldShowGraveLabel(g) && (g.x - playerX) * (g.x - playerX) + (g.y - playerY) * (g.y - playerY) < 92 * 92) {
     ctx.font = 'bold 6.5px "Silkscreen", monospace';
     ctx.textAlign = 'center';
-    const label = isHero ? `★ ${g.name}` : g.name;
+    const label = getCleanEntityName(g.name, 'Makam');
     const tagY = gy - (isHero ? 26 : 20);
-    const boxW = Math.max(46, label.length * 5.2 + 8);
+    const boxW = Math.max(46, label.length * 5.2 + (isHero ? 14 : 8));
     ctx.fillStyle = 'rgba(20, 20, 26, 0.86)';
     ctx.fillRect(Math.round(gx - boxW / 2), tagY - 7, Math.round(boxW), 10);
+    if (isHero) {
+      ctx.fillStyle = '#ffe066';
+      ctx.fillRect(Math.round(gx - boxW / 2) + 3, tagY - 4, 3, 3);
+    }
     ctx.fillStyle = isHero ? '#ffe066' : '#ffc2d4';
     ctx.fillText(label, gx, tagY);
   }

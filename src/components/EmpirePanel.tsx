@@ -16,6 +16,7 @@ import { ITEMS } from '../game/constants';
 import { getNextPoliticalRank } from '../game/empire';
 import { IMPERIAL_CAREER_TIERS } from '../game/heroSystems';
 import { REGION_LABELS } from '../game/regionalEconomy';
+import { computeCoupRisk } from '../game/worldRealism';
 import type { ElariaEngine } from '../game/engine';
 import type { HudSnapshot, RoyalGuardOrder, RoyalTaxRate } from '../game/types';
 
@@ -409,6 +410,23 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
             </div>
           )}
 
+          {hud.villageSummary?.localEconomy && hud.villageSummary.localEconomy.shortages.length > 0 && (
+            <div className="rounded-lg border border-[#b45309]/40 bg-[#fef3c7] p-2 text-[9px] text-[#78350f]">
+              <div className="font-bold">Kelangkaan Stok Desa (Harga Naik)</div>
+              <div className="mt-0.5 flex flex-wrap gap-1.5">
+                {hud.villageSummary.localEconomy.shortages.map((sh) => (
+                  <span key={sh.itemId} className="rounded border border-[#b45309]/30 bg-white/80 px-1.5 py-0.5 font-semibold">
+                    {ITEMS[sh.itemId]?.name ?? sh.itemId}: ×{sh.priceMult.toFixed(2)}
+                    {sh.sourceSettlement ? ` · suplai dari ${sh.sourceSettlement}` : ''}
+                  </span>
+                ))}
+              </div>
+              {hud.villageSummary.localEconomy.recentRumor && (
+                <div className="mt-0.5 italic text-[#92400e]">{hud.villageSummary.localEconomy.recentRumor}</div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-1.5">
             {emp.locations.map((loc) => (
               <button
@@ -681,7 +699,7 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
               <div>
                 <div className="flex items-center gap-1 font-bold">
                   <Building2 className="h-3.5 w-3.5 text-[#8a5d10]" />
-                  Jenjang Jabatan Kekaisaran: {currentCareerTier.label} (Lv.{ic.level}/4)
+                  Jenjang Jabatan Kekaisaran: {currentCareerTier.label} (Lv.{ic.level}/5)
                 </div>
                 <div className="text-[9px] text-[#6b4d34]">
                   Dekrit diterbitkan: <b>{ic.decreesIssued}</b>
@@ -734,6 +752,74 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
               })}
             </div>
           </div>
+
+          {(rr.isKing || ic.rank !== 'none') && (() => {
+            const coupRisk = computeCoupRisk(rr, ic, hud.ecosystem?.livingWorld);
+            const rf = rr.isKing
+              ? rr.factions ?? { loyalists: 58, nobles: 52, merchants: 55, opposition: 24 }
+              : { loyalists: ic.factions?.loyalists ?? 54, nobles: 0, merchants: 0, opposition: ic.factions?.opposition ?? 22 };
+            const decreeCd = (rr.isKing ? rr.decreeCooldownDay : ic.decreeCooldownDay) ?? -99;
+            const decreeReady = hud.day > decreeCd;
+            const statues = (rr.isKing ? rr.statueCount : ic.statueCount) ?? 0;
+            const grudgeCount = hud.ecosystem?.livingWorld?.grudges?.length ?? 0;
+            return (
+              <div className="rounded-lg border border-[#7c2d12]/35 bg-[#fff5eb] p-2.5 text-[9.5px] text-[#431407]">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold">Faksi Istana &amp; Stabilitas Takhta</div>
+                  <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${coupRisk >= 60 ? 'bg-[#9c231c] text-white' : coupRisk >= 35 ? 'bg-[#d97706] text-white' : 'bg-[#2f7d42] text-white'}`}>
+                    Risiko Kudeta: {coupRisk}%
+                  </span>
+                </div>
+                <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  <div className="rounded border border-[#2f7d42]/30 bg-[#ecfdf5] px-2 py-1">
+                    Pendukung: <b>{rf.loyalists}%</b>
+                  </div>
+                  <div className="rounded border border-[#9c231c]/30 bg-[#fef2f2] px-2 py-1">
+                    Oposisi: <b>{rf.opposition}%</b>
+                  </div>
+                  {rr.isKing && (
+                    <>
+                      <div className="rounded border border-[#78350f]/25 bg-[#fffbeb] px-2 py-1">
+                        Bangsawan: <b>{rf.nobles}%</b>
+                      </div>
+                      <div className="rounded border border-[#1d4ed8]/25 bg-[#eff6ff] px-2 py-1">
+                        Pedagang: <b>{rf.merchants}%</b>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[9px] text-[#7c2d12]">
+                  <span>Patung: <b>{statues}</b></span>
+                  <span>Dendam Aktif: <b>{grudgeCount}</b></span>
+                  {rr.isKing && rr.activeDecreeNote && <span>· {rr.activeDecreeNote}</span>}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engine?.performThroneMitigation('charity')}
+                    className="rounded border border-[#1f5c2e] bg-[#2f7d42] px-2 py-1 text-[9px] font-bold text-white"
+                  >
+                    Sedekah (120g)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!decreeReady}
+                    onClick={() => engine?.performThroneMitigation('decree')}
+                    className="rounded border border-[#1d4ed8] bg-[#2563eb] px-2 py-1 text-[9px] font-bold text-white disabled:opacity-45"
+                  >
+                    {decreeReady ? 'Terbitkan Dekrit' : `Dekrit (H${decreeCd + 1})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engine?.performThroneMitigation('statue')}
+                    className="rounded border border-[#78350f] bg-[#b45309] px-2 py-1 text-[9px] font-bold text-white"
+                  >
+                    Bangun Patung (220g + 10 Batu)
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
             <div>

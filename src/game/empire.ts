@@ -581,7 +581,7 @@ export function advanceEmpireDay(
   empire.lastDailySimDay = day;
 
   // 1. Regional economy organic drift
-  advanceRegionalEconomyDay(empire.economy);
+  advanceRegionalEconomyDay(empire.economy, day);
 
   // 2. Player prison countdown
   if (empire.law.playerPrison.jailed) {

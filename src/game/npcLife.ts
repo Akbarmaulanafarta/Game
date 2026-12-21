@@ -3,6 +3,7 @@ import { getCachedElfLayout } from './elfCivilization';
 import { getCachedImperialLayout } from './empire';
 import { getCachedGoblinLayout } from './goblinVillage';
 import { computeLivingTradePrice, isHeroAuraActive } from './livingWorld';
+import { getWorldNpcRealismLine } from './worldRealism';
 import type {
   ActiveWorldNpcSnapshot,
   CivilizationState,
@@ -339,9 +340,10 @@ export function computeWorldNpcPrices(
 
   const personalityMod =
     npc.personality === 'greedy' ? 1.1 : npc.personality === 'friendly' ? 0.94 : 1.0;
+  const grudgeMod = (npc.grudgeAgainstPlayer ?? 0) >= 40 ? 1.2 : (npc.grudgeAgainstPlayer ?? 0) >= 20 ? 1.08 : 1.0;
 
   const buyRaw = computeLivingTradePrice(itemId, {
-    basePrice: Math.round(basePrice * personalityMod),
+    basePrice: Math.round(basePrice * personalityMod * grudgeMod),
     merchantRelation: combinedRel,
     economyScore: econScore,
     stockCount,
@@ -387,6 +389,13 @@ export function buildNpcGreeting(
   }
   if (mem?.witnessedCrime) {
     return 'Aku pernah melihat ulah mencurigakan darimu. Penjaga sedang mengawasi.';
+  }
+  const realismLine = getWorldNpcRealismLine(npc, undefined);
+  if ((npc.grudgeAgainstPlayer ?? 0) >= 40 && realismLine) {
+    return realismLine;
+  }
+  if (npc.supplyRunItem && realismLine) {
+    return realismLine;
   }
   if (opts.diplomacyRel <= -45) {
     return npc.faction === 'goblin'
@@ -483,6 +492,33 @@ export function buildActiveWorldNpcSnapshot(
     };
   });
 
+  const isForeignSettlement = npc.settlementKind !== 'player_village';
+  const isProtectedRole =
+    npc.role === 'child' ||
+    npc.lifeStage === 'child' ||
+    npc.role === 'emperor' ||
+    npc.role === 'monarch' ||
+    npc.role === 'village_chief';
+  let slaveLockReason: string | null = null;
+  if (!isForeignSettlement) {
+    slaveLockReason = 'Gunakan Segel Perbudakan di menu Warga untuk desa asal.';
+  } else if (npc.lifeStage === 'child' || npc.role === 'child') {
+    slaveLockReason = 'Anak tidak dapat diperbudak.';
+  } else if (isProtectedRole) {
+    slaveLockReason = 'Pemimpin kerajaan/desa tidak dapat dibeli.';
+  }
+  const rolePriceBonus =
+    npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'goblin_warrior' || npc.role === 'elf_archer'
+      ? 65
+      : npc.role === 'blacksmith' || npc.role === 'merchant' || npc.role === 'alchemist'
+        ? 45
+        : npc.role === 'farmer' || npc.role === 'woodcutter' || npc.role === 'artisan'
+          ? 20
+          : 30;
+  const diploAdj = diplomacyRelation < -25 ? 35 : diplomacyRelation > 40 ? -15 : 0;
+  const slaveBuyPrice = Math.max(95, 115 + rolePriceBonus + diploAdj);
+  const canBuyAsSlave = slaveLockReason === null;
+
   return {
     npc: { ...npc, shopStock: npc.shopStock ? npc.shopStock.map((s) => ({ ...s })) : undefined },
     roleLabel: ctx.roleLabel,
@@ -495,6 +531,9 @@ export function buildActiveWorldNpcSnapshot(
     greeting,
     familyNames: ctx.familyNames,
     shopEntries,
+    canBuyAsSlave,
+    slaveBuyPrice,
+    slaveLockReason,
   };
 }
 

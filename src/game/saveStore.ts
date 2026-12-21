@@ -194,8 +194,35 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
     cleanMonsters = list;
   }
 
+  const rawFam = obj.family && typeof obj.family === 'object' ? (obj.family as unknown as Record<string, unknown>) : null;
+  const safeFamily = rawFam
+    ? {
+        ...rawFam,
+        spouseId: typeof rawFam.spouseId === 'string' && rawFam.spouseId.trim() ? rawFam.spouseId : null,
+        spouseIds: Array.isArray(rawFam.spouseIds)
+          ? rawFam.spouseIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          : [],
+        children: Array.isArray(rawFam.children)
+          ? rawFam.children.map((ch) =>
+              ch && typeof ch === 'object'
+                ? {
+                    ...(ch as Record<string, unknown>),
+                    parentIds: Array.isArray((ch as Record<string, unknown>).parentIds)
+                      ? (ch as Record<string, unknown>).parentIds
+                      : [],
+                    childrenIds: Array.isArray((ch as Record<string, unknown>).childrenIds)
+                      ? (ch as Record<string, unknown>).childrenIds
+                      : [],
+                  }
+                : ch
+            )
+          : [],
+      }
+    : undefined;
+
   return {
     ...(obj as unknown as SaveDataV4),
+    ...(safeFamily ? { family: safeFamily as unknown as SaveDataV4['family'] } : {}),
     version: 5,
     seed: Math.floor(obj.seed),
     worldName: typeof obj.worldName === 'string' && obj.worldName.trim() ? obj.worldName.trim().slice(0, 32) : 'Elaria',
@@ -242,6 +269,22 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
       typeof obj.npcPos.y === 'number' &&
       Number.isFinite(obj.npcPos.y)
         ? { x: obj.npcPos.x, y: obj.npcPos.y }
+        : undefined,
+    initialSpawn:
+      obj.initialSpawn &&
+      typeof obj.initialSpawn.x === 'number' &&
+      Number.isFinite(obj.initialSpawn.x) &&
+      typeof obj.initialSpawn.y === 'number' &&
+      Number.isFinite(obj.initialSpawn.y)
+        ? { x: obj.initialSpawn.x, y: obj.initialSpawn.y }
+        : undefined,
+    homeVillageSpawn:
+      obj.homeVillageSpawn &&
+      typeof obj.homeVillageSpawn.x === 'number' &&
+      Number.isFinite(obj.homeVillageSpawn.x) &&
+      typeof obj.homeVillageSpawn.y === 'number' &&
+      Number.isFinite(obj.homeVillageSpawn.y)
+        ? { x: obj.homeVillageSpawn.x, y: obj.homeVillageSpawn.y }
         : undefined,
   };
 }

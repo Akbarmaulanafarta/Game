@@ -65,6 +65,16 @@ export function WorldNpcModal({ data, playerCoins, inventory, engine, onClose }:
               <span>Diplomasi: {data.diplomacyRelation >= 0 ? `+${data.diplomacyRelation}` : data.diplomacyRelation}</span>
               {npc.personality && <span className="capitalize">Sifat: {npc.personality}</span>}
               <span className="capitalize">Aktivitas: {npc.activity}</span>
+              {(npc.grudgeAgainstPlayer ?? 0) >= 20 && (
+                <span className="rounded bg-[#9c231c] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  Dendam {npc.grudgeAgainstPlayer}%
+                </span>
+              )}
+              {npc.supplyRunItem && (
+                <span className="rounded bg-[#b45309] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  Cari Suplai: {ITEMS[npc.supplyRunItem]?.name ?? npc.supplyRunItem}
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -133,6 +143,16 @@ export function WorldNpcModal({ data, playerCoins, inventory, engine, onClose }:
                   <MessageSquare className="h-3.5 w-3.5" />
                   Ajak Ngobrol (+4)
                 </button>
+                {data.canBuyAsSlave && typeof data.slaveBuyPrice === 'number' && (
+                  <button
+                    type="button"
+                    onClick={() => engine?.buyWorldNpcAsSlave(npc.id)}
+                    className="flex items-center gap-1.5 rounded-lg border border-[#6b21a8] bg-[#f3e8ff] px-3 py-1.5 text-xs font-bold text-[#581c87] hover:bg-[#e9d5ff]"
+                  >
+                    <Coins className="h-3.5 w-3.5" />
+                    Beli Budak ({data.slaveBuyPrice}g)
+                  </button>
+                )}
               </div>
 
               {/* Memory */}

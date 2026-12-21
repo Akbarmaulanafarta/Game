@@ -66,8 +66,8 @@ export function TouchControls({
   uiScale = 1,
 }: TouchControlsProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
+  const knobRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [sprinting, setSprinting] = useState(false);
 
   const stickSize = preset === 'large' ? 116 : preset === 'compact' ? 88 : 100;
@@ -112,13 +112,24 @@ export function TouchControls({
       dx = (dx / dist) * stickRadius;
       dy = (dy / dist) * stickRadius;
     }
-    setKnob({ x: dx, y: dy });
-    onVectorChange(dx / stickRadius, dy / stickRadius);
+    const nx = dx / stickRadius;
+    const ny = dy / stickRadius;
+    const mag = Math.hypot(nx, ny);
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    }
+    if (mag < 0.08) {
+      onVectorChange(0, 0);
+    } else {
+      onVectorChange(nx, ny);
+    }
   };
 
   const resetStick = () => {
     pointerIdRef.current = null;
-    setKnob({ x: 0, y: 0 });
+    if (knobRef.current) {
+      knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
     onVectorChange(0, 0);
   };
 
@@ -158,10 +169,12 @@ export function TouchControls({
           <span className="absolute left-1.5 h-1 w-1 rounded-full bg-[#f4d3a1]/45" />
           <span className="absolute right-1.5 h-1 w-1 rounded-full bg-[#f4d3a1]/45" />
           <div
+            ref={knobRef}
             style={{
               width: knobSize,
               height: knobSize,
-              transform: `translate(${knob.x}px, ${knob.y}px)`,
+              transform: 'translate3d(0px, 0px, 0)',
+              willChange: 'transform',
             }}
             className="rounded-full border border-[#2b1a0f] bg-gradient-to-b from-[#d8b07b]/95 to-[#8f6234]/95 shadow-lg"
           />

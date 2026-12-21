@@ -2204,7 +2204,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                             {v.name} {v.marriedToPlayer ? '♥' : ''}
                             {v.enslavedByPlayer && (
                               <span className="ml-1 rounded bg-[#7e22ce] px-1 py-0.5 text-[9px] font-bold text-white">
-                                Budak
+                                Budak{v.originVillageName ? ` · ${v.originVillageName}` : ''}
                               </span>
                             )}
                             {v.surrendered && (
@@ -2282,6 +2282,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                                     { id: 'haul', label: 'Angkut', cls: 'bg-[#fef3c7] text-[#92400e]' },
                                     { id: 'craft', label: 'Craft', cls: 'bg-[#dbeafe] text-[#1e40af]' },
                                     { id: 'guard', label: 'Jaga', cls: 'bg-[#e5e7eb] text-[#374151]' },
+                                    { id: 'bodyguard', label: 'Pengawal', cls: 'bg-[#fee2e2] text-[#991b1b]' },
                                   ] as const
                                 ).map((t) => (
                                   <button

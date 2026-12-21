@@ -199,7 +199,10 @@ export function stepRegionalCaravans(
         const orig = locations.find((l) => l.id === c.fromLocationId) ?? locations[0];
         c.targetTx = dest.mapTx;
         c.targetTy = dest.mapTy;
-        if (orig.specialties.length > 0) {
+        const scarceAtDest = economy.markets.find((m) => m.region === dest.region && m.supply < 35);
+        if (scarceAtDest && orig.specialties.includes(scarceAtDest.itemId)) {
+          c.cargoItem = scarceAtDest.itemId;
+        } else if (orig.specialties.length > 0) {
           c.cargoItem = orig.specialties[Math.floor(Math.random() * orig.specialties.length)];
         }
         c.cargoQty = 5 + Math.floor(Math.random() * 6);
@@ -230,12 +233,17 @@ export function stepRegionalCaravans(
   return { delivered };
 }
 
-export function advanceRegionalEconomyDay(economy: RegionalEconomyState): void {
+export function advanceRegionalEconomyDay(economy: RegionalEconomyState, day = 1): void {
+  const alerts: { region: RegionalMarketPrice['region']; itemId: RegionalMarketPrice['itemId']; supply: number; day: number }[] = [];
   for (const m of economy.markets) {
     // Organic supply/demand drift each day
     const sDelta = Math.round((Math.random() - 0.45) * 14);
     const dDelta = Math.round((Math.random() - 0.48) * 12);
     m.supply = clamp(m.supply + sDelta, 15, 98);
     m.demand = clamp(m.demand + dDelta, 15, 98);
+    if (m.supply < 32 && alerts.length < 4) {
+      alerts.push({ region: m.region, itemId: m.itemId, supply: m.supply, day });
+    }
   }
+  economy.scarcityAlerts = alerts;
 }

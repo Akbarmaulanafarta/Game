@@ -1003,7 +1003,9 @@ export interface Villager {
   dialogue: string;
   enslavedByPlayer?: boolean;
   abductedByPlayer?: boolean;
-  slaveTask?: 'idle' | 'farm' | 'haul' | 'guard' | 'craft' | 'assassinate';
+  originVillageId?: string;
+  originVillageName?: string;
+  slaveTask?: 'idle' | 'farm' | 'haul' | 'guard' | 'craft' | 'assassinate' | 'bodyguard';
   slaveStash?: { itemId: ItemId; count: number }[];
   slaveTargetId?: string;
   slaveLastWorkDay?: number;
@@ -1072,6 +1074,21 @@ export interface VillageState {
   farmerGardens?: FarmerGardenPlot[];
   cemetery?: CemeteryState;
   criminalRecord?: CriminalRecord;
+  localEconomy?: LocalEconomyState;
+}
+
+export interface LocalShortageEntry {
+  itemId: ItemId;
+  supply: number;
+  priceMult: number;
+  lastSupplyRunDay?: number;
+  sourceSettlement?: string;
+}
+
+export interface LocalEconomyState {
+  shortages: LocalShortageEntry[];
+  lastUpdatedDay: number;
+  recentRumor?: string;
 }
 
 export interface ActivityBar {
@@ -1340,6 +1357,7 @@ export interface SkyRealmGuardian {
 
 export type PlayerDamageSource =
   | 'divine'
+  | 'five_gods'
   | 'guard'
   | 'monster'
   | 'stalker'
@@ -1400,6 +1418,18 @@ export interface RoyalRuleState {
   invasionLog: RoyalInvasionRecord[];
   coupHistory: RoyalCoupRecord[];
   lastEconomyDay?: number;
+  factions?: PoliticalFactionSupport;
+  decreeCooldownDay?: number;
+  statueCount?: number;
+  lastCharityDay?: number;
+  activeDecreeNote?: string;
+}
+
+export interface PoliticalFactionSupport {
+  loyalists: number;
+  nobles: number;
+  merchants: number;
+  opposition: number;
 }
 
 export type ImperialCareerRank =
@@ -1407,7 +1437,8 @@ export type ImperialCareerRank =
   | 'scribe'
   | 'magistrate'
   | 'minister'
-  | 'chancellor';
+  | 'chancellor'
+  | 'king';
 
 export type ImperialPowerKey =
   | 'petition_pardon'
@@ -1422,6 +1453,11 @@ export interface ImperialCareerState {
   powerCooldownDay: Partial<Record<ImperialPowerKey, number>>;
   decreesIssued: number;
   promotedDay?: number;
+  factions?: { loyalists: number; opposition: number };
+  lastCoupCheckDay?: number;
+  lastCharityDay?: number;
+  decreeCooldownDay?: number;
+  statueCount?: number;
 }
 
 export interface CivilizationState {
@@ -1446,6 +1482,59 @@ export interface CivilizationState {
   lastDamageSource?: PlayerDamageSource;
   royalRule?: RoyalRuleState;
   imperialCareer?: ImperialCareerState;
+  fiveGods?: FiveGodsState;
+  miniMonument?: PlayerMiniMonument;
+  centurySkipCount?: number;
+  lastCenturySummary?: CenturySkipSummary | null;
+}
+
+export interface FiveGodEntity {
+  id: string;
+  name: string;
+  domain: string;
+  color: string;
+  accent: string;
+  hidden: boolean;
+  manifested: boolean;
+  x: number;
+  y: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface FiveGodsState {
+  gods: FiveGodEntity[];
+  condemnationArmed: boolean;
+  condemnationActive: boolean;
+  triggerDay?: number;
+  condemnationDay?: number;
+  reason?: string;
+  completedCount: number;
+  stormTimer: number;
+  boltCooldown: number;
+}
+
+export interface PlayerMiniMonument {
+  placed: boolean;
+  x: number;
+  y: number;
+  builtDay: number;
+  hasWreaths: boolean;
+}
+
+export interface CenturySkipSummary {
+  title: string;
+  startDay: number;
+  endDay: number;
+  isLonelyLegend: boolean;
+  hadSpouse: boolean;
+  hadSlaves: boolean;
+  livingDescendants: number;
+  generationsPassed: number;
+  gravesAdded: number;
+  villagersReplaced: number;
+  narrativeLines: string[];
 }
 
 export interface DivineWhisperEntry {
@@ -2187,6 +2276,7 @@ export interface RegionalEconomyState {
   markets: RegionalMarketPrice[];
   caravans: RegionalCaravan[];
   tradeRouteBonus: number;
+  scarcityAlerts?: { region: RegionalBiomeKey; itemId: ItemId; supply: number; day: number }[];
 }
 
 export type PoliticalRank =
@@ -2506,6 +2596,12 @@ export interface HudSnapshot {
     maxHits: number;
     cooldown: number;
   };
+  centurySkipHud?: {
+    active: boolean;
+    dayProgress: number;
+    targetDays: number;
+    summary: CenturySkipSummary | null;
+  } | null;
   toast: { id: number; text: string } | null;
   banner: RewardBanner | null;
   activity: ActivityBar | null;
@@ -2547,6 +2643,7 @@ export interface HudSnapshot {
     farmerGardenCells?: number;
     cemeteryCount?: number;
     heroGravesCount?: number;
+    localEconomy?: LocalEconomyState;
     activeFuneralMessage?: string | null;
   };
   villagersList: Villager[];
@@ -2595,6 +2692,11 @@ export interface PerfSnapshot {
   crittersActive: number;
   particlesActive: number;
   particlePoolSize: number;
+  floatingTextsActive?: number;
+  effectsActive?: number;
+  worldNpcsActive?: number;
+  worldNpcsTotal?: number;
+  pathReplansPerTick?: number;
   dropsActive: number;
   biome: BiomeType;
 }
@@ -2818,6 +2920,8 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   activeGhosts: SerializedGhostUnit[];
   monsters?: SerializedMonster[];
   npcPos?: { x: number; y: number };
+  initialSpawn?: { x: number; y: number };
+  homeVillageSpawn?: { x: number; y: number };
 }
 
 // ============================================================
@@ -3084,6 +3188,9 @@ export interface ActiveWorldNpcSnapshot {
     sellPrice: number;
     isSpecialty: boolean;
   }[];
+  canBuyAsSlave?: boolean;
+  slaveBuyPrice?: number;
+  slaveLockReason?: string | null;
 }
 
 export interface SettlementNpcEntity {
@@ -3137,6 +3244,9 @@ export interface SettlementNpcEntity {
   memory?: NpcMemoryState;
   activeQuest?: NpcQuestState | null;
   disposition?: GoblinDisposition;
+  grudgeAgainstPlayer?: number;
+  supplyRunTargetId?: string;
+  supplyRunItem?: ItemId;
 }
 
 export interface WorldPopulationEvent {
@@ -3188,6 +3298,27 @@ export interface LivingWorldState {
   totalStolenGold: number;
   totalStolenItems: number;
   worldPopulation?: WorldPopulationState;
+  grudges?: SocialGrudgeRecord[];
+  rumors?: WorldRumorEntry[];
+}
+
+export interface SocialGrudgeRecord {
+  id: string;
+  victimName: string;
+  kind: 'murder' | 'abduction' | 'enslavement' | 'assault';
+  familyId?: string;
+  relativeIds: string[];
+  settlementId: string;
+  day: number;
+  intensity: number;
+  resolved?: boolean;
+}
+
+export interface WorldRumorEntry {
+  id: string;
+  day: number;
+  text: string;
+  kind: 'economy' | 'grudge' | 'politics' | 'weather';
 }
 
 

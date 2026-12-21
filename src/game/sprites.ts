@@ -14,6 +14,7 @@ import {
   type VillageGuardian,
   type Season,
 } from './types';
+import { drawSingleNameLabel } from './npcIdentity';
 
 export interface SpriteAtlas {
   tiles: Record<number, HTMLCanvasElement[]>;
@@ -2597,17 +2598,11 @@ export function drawChildSprite(
   }
   ctx.restore();
 
-  ctx.font = 'bold 8px monospace';
-  ctx.textAlign = 'center';
   const isGrownLabel = child.stage === 'adult' || child.stage === 'elder';
-  const label =
-    isGrownLabel && (child.adultRole === 'true_hero' || child.adultRole === 'ordinary_hero' || child.heroAwakened || child.villageRecognizedHero)
-      ? `★ ${child.name}`
-      : child.name;
-  ctx.fillStyle = 'rgba(20, 14, 10, 0.72)';
-  ctx.fillText(label, x + 1, y - (child.stage === 'baby' ? 15 : isGrownLabel ? 27 : 21));
-  ctx.fillStyle = isGrownLabel ? '#fde68a' : '#ffe999';
-  ctx.fillText(label, x, y - (child.stage === 'baby' ? 16 : isGrownLabel ? 28 : 22));
+  const isHeroChild =
+    isGrownLabel && (child.adultRole === 'true_hero' || child.adultRole === 'ordinary_hero' || child.heroAwakened || child.villageRecognizedHero);
+  const labelY = y - (child.stage === 'baby' ? 16 : isGrownLabel ? 28 : 22);
+  drawSingleNameLabel(ctx, child.name, x, labelY, isHeroChild ? '#ffe066' : isGrownLabel ? '#fde68a' : '#ffe999', 6);
 }
 
 export function drawAnimalSprite(
