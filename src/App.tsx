@@ -53,6 +53,7 @@ import { TradeConfirmModal } from './components/TradeConfirmModal';
 import { WorldNpcModal } from './components/WorldNpcModal';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
+import { LoadingScreen } from './components/LoadingScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ItemIcon } from './components/PixelSprite';
@@ -303,18 +304,94 @@ export default function App() {
     return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 820;
   });
 
+  const [bootState, setBootState] = useState<{
+    visible: boolean;
+    progress: number;
+    status: string;
+  }>({
+    visible: true,
+    progress: 15,
+    status: 'Menyiapkan antarmuka Elaria...',
+  });
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const waitFrames = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+
+  const runWithLoading = async (
+    startStatus: string,
+    doneStatus: string,
+    task: () => void | Promise<unknown>
+  ) => {
+    setBootState({ visible: true, progress: 25, status: startStatus });
+    await waitFrames();
+    try {
+      setBootState({ visible: true, progress: 65, status: startStatus });
+      await waitFrames();
+      await task();
+      setBootState({ visible: true, progress: 100, status: doneStatus });
+      await waitFrames();
+      window.setTimeout(() => {
+        setBootState((prev) => ({ ...prev, visible: false }));
+      }, 220);
+    } catch (err) {
+      console.error('World transition failed:', err);
+      setBootState((prev) => ({ ...prev, visible: false }));
+    }
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const engine = new ElariaEngine(
-      canvas,
-      (snapshot) => setHud(snapshot),
-      (reqModal) => setModal((prev) => (prev === reqModal ? 'none' : reqModal))
-    );
-    engineRef.current = engine;
-    engine.start();
+    let cancelled = false;
+    let engine: ElariaEngine | null = null;
+    let hideTimer: number | null = null;
+
+    const boot = async () => {
+      try {
+        setBootState({ visible: true, progress: 30, status: 'Menyiapkan aset & sprite...' });
+        await waitFrames();
+        if (cancelled) return;
+
+        setBootState({ visible: true, progress: 55, status: 'Membangun dunia & peradaban...' });
+        await waitFrames();
+        if (cancelled) return;
+
+        engine = new ElariaEngine(
+          canvas,
+          (snapshot) => setHud(snapshot),
+          (reqModal) => setModal((prev) => (prev === reqModal ? 'none' : reqModal))
+        );
+        engineRef.current = engine;
+
+        setBootState({ visible: true, progress: 85, status: 'Menstabilkan dunia & pencahayaan...' });
+        engine.start();
+        await waitFrames();
+        if (cancelled) return;
+
+        setBootState({ visible: true, progress: 100, status: 'Siap dimainkan!' });
+        hideTimer = window.setTimeout(() => {
+          if (!cancelled) {
+            setBootState((prev) => ({ ...prev, visible: false }));
+          }
+        }, 280);
+      } catch (err) {
+        console.error('Engine boot failed:', err);
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : 'Gagal memulai mesin permainan.');
+          setBootState((prev) => ({ ...prev, visible: false }));
+        }
+      }
+    };
+
+    void boot();
+
     return () => {
-      engine.destroy();
+      cancelled = true;
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      engine?.destroy();
       engineRef.current = null;
     };
   }, []);
@@ -386,7 +463,13 @@ export default function App() {
               {hud.hasSave && (
                 <button
                   type="button"
-                  onClick={() => void engineRef.current?.continueGame()}
+                  onClick={() =>
+                    void runWithLoading(
+                      'Memuat progres tersimpan...',
+                      'Dunia siap dilanjutkan!',
+                      () => engineRef.current?.continueGame()
+                    )
+                  }
                   className="leaf-button flex min-w-44 items-center justify-center gap-2 rounded-lg px-6 py-3 font-pixel text-sm whitespace-nowrap"
                 >
                   <Play className="h-4 w-4 fill-current" />
@@ -406,7 +489,13 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => engineRef.current?.startNewGame()}
+                onClick={() =>
+                  void runWithLoading(
+                    'Membangun dunia baru Elaria...',
+                    'Selamat datang di Elaria!',
+                    () => engineRef.current?.startNewGame()
+                  )
+                }
                 className={`${
                   hud.hasSave ? 'wood-button' : 'leaf-button'
                 } flex min-w-44 items-center justify-center gap-2 rounded-lg px-6 py-3 font-pixel text-sm whitespace-nowrap`}
@@ -1381,7 +1470,13 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => engineRef.current?.startNewGame()}
+                onClick={() =>
+                  void runWithLoading(
+                    'Membangun dunia baru Elaria...',
+                    'Dunia baru siap!',
+                    () => engineRef.current?.startNewGame()
+                  )
+                }
                 className="wood-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold"
               >
                 <RotateCcw className="h-4 w-4" />
@@ -1574,6 +1669,28 @@ export default function App() {
           engine={engineRef.current}
         />
       )}
+
+      {bootError && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#1c2e1e] p-6 text-center">
+          <div className="parchment-panel flex max-w-sm flex-col items-center gap-3 rounded-xl p-6">
+            <h2 className="font-pixel text-sm text-[#3a2415]">Gagal Memulai Game</h2>
+            <p className="text-xs text-[#5c3d26]">{bootError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="leaf-button rounded-lg px-5 py-2 text-xs font-bold"
+            >
+              Muat Ulang
+            </button>
+          </div>
+        </div>
+      )}
+
+      <LoadingScreen
+        visible={bootState.visible}
+        progress={bootState.progress}
+        status={bootState.status}
+      />
 
       <OfflineIndicator />
     </div>

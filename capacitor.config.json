@@ -1,0 +1,13 @@
+{
+  "appId": "com.elaria.livingworld",
+  "appName": "Elaria",
+  "webDir": "dist",
+  "backgroundColor": "#1c2e1e",
+  "android": {
+    "backgroundColor": "#1c2e1e",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
