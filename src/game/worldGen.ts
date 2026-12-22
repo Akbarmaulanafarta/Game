@@ -742,9 +742,16 @@ export function spawnAnimals(world: WorldData): Animal[] {
   const animals: Animal[] = [];
   let nextId = 1;
 
-  const trySpawn = (kind: AnimalKind, count: number, hp: number, colors: string[], biomes: BiomeType[]) => {
+  const trySpawn = (
+    kind: AnimalKind,
+    count: number,
+    hp: number,
+    colors: string[],
+    biomes: BiomeType[],
+    variant: 'normal' | 'swamp' | 'exotic' = 'normal'
+  ) => {
     let spawned = 0;
-    for (let attempt = 0; attempt < 300 && spawned < count; attempt++) {
+    for (let attempt = 0; attempt < 360 && spawned < count; attempt++) {
       const tx = 10 + Math.floor(rng() * (world.width - 20));
       const ty = 10 + Math.floor(rng() * (world.height - 20));
       const idx = ty * world.width + tx;
@@ -768,14 +775,21 @@ export function spawnAnimals(world: WorldData): Animal[] {
         thirst: 75 + rng() * 25,
         state: kind === 'anaconda' ? 'ambush' : 'wander',
         breedCooldown: 45 + rng() * 60,
+        variant,
       });
       spawned++;
     }
   };
 
-  trySpawn('rabbit', 22, 18, ['#e8dfd1', '#b89f82'], ['meadow', 'secret', 'dense_forest', 'snow_mountains', 'frozen_tundra']);
-  trySpawn('chicken', 16, 18, ['#f5f0e6', '#d9a466'], ['meadow', 'dense_forest']);
-  trySpawn('deer', 18, 38, ['#9e6e43', '#b88352'], ['meadow', 'forest', 'dense_forest', 'ancient_forest', 'crystal_forest', 'secret', 'snow_mountains']);
+  trySpawn('rabbit', 20, 18, ['#e8dfd1', '#b89f82'], ['meadow', 'secret', 'dense_forest', 'snow_mountains', 'frozen_tundra']);
+  trySpawn('chicken', 16, 18, ['#f5f0e6', '#d9a466'], ['meadow', 'forest', 'dense_forest'], 'normal');
+  trySpawn('wild_cow', 12, 48, ['#f0ebe1', '#c79f79'], ['meadow', 'forest', 'dense_forest'], 'normal');
+  trySpawn('wild_sheep', 12, 32, ['#ece8df', '#d4cdc0'], ['meadow', 'forest', 'dense_forest'], 'normal');
+  // Hardy swamp-adapted livestock variants near Rawa Becek
+  trySpawn('chicken', 5, 22, ['#7c9475', '#8fa382'], ['swamp'], 'swamp');
+  trySpawn('wild_cow', 4, 58, ['#5a695c', '#687366'], ['swamp'], 'swamp');
+  trySpawn('wild_sheep', 4, 38, ['#88968a', '#96a194'], ['swamp'], 'swamp');
+  trySpawn('deer', 16, 38, ['#9e6e43', '#b88352'], ['meadow', 'forest', 'dense_forest', 'ancient_forest', 'crystal_forest', 'secret', 'snow_mountains']);
   trySpawn('wild_snake', 10, 22, ['#5c7d3b', '#4d6b34'], ['meadow', 'forest', 'dense_forest', 'swamp']);
   trySpawn('anaconda', 8, 65, ['#486631', '#3b572d'], ['swamp', 'forest', 'dense_forest', 'ancient_forest']);
   return animals;

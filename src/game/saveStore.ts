@@ -365,6 +365,17 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
       : undefined,
     ranch: obj.ranch && typeof obj.ranch === 'object' ? obj.ranch : undefined,
     livestockBarns: obj.livestockBarns && typeof obj.livestockBarns === 'object' ? obj.livestockBarns : undefined,
+    livestockBarnMeta:
+      obj.livestockBarnMeta && typeof obj.livestockBarnMeta === 'object' ? obj.livestockBarnMeta : undefined,
+    wildCaptureCooldown:
+      typeof obj.wildCaptureCooldown === 'number' && Number.isFinite(obj.wildCaptureCooldown)
+        ? Math.max(0, obj.wildCaptureCooldown)
+        : undefined,
+    livestockStock: obj.livestockStock && typeof obj.livestockStock === 'object' ? obj.livestockStock : undefined,
+    barnCapacityBonus:
+      typeof obj.barnCapacityBonus === 'number' && Number.isFinite(obj.barnCapacityBonus)
+        ? Math.max(0, Math.min(4, Math.floor(obj.barnCapacityBonus)))
+        : undefined,
   };
 }
 

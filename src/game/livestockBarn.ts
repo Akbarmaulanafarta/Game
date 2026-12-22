@@ -1,5 +1,19 @@
 import { TILE_SIZE } from './constants';
-import type { BarnAnimal, BarnAnimalSpecies, BarnFeedItemId, BarnMeatItemId } from './types';
+import type {
+  BarnAnimal,
+  BarnAnimalSpecies,
+  BarnChannelPriceQuote,
+  BarnFeedItemId,
+  BarnGrowthStage,
+  BarnLivestockStock,
+  BarnMeatItemId,
+  BarnMetaState,
+  BarnProductQuality,
+  BarnRawMeatId,
+  BarnTradeItemId,
+  Season,
+  WeatherType,
+} from './types';
 
 export interface BarnSpeciesMeta {
   species: BarnAnimalSpecies;
@@ -8,10 +22,13 @@ export interface BarnSpeciesMeta {
   buyPrice: number;
   maxPerBarn: number;
   feedsNeeded: number;
-  meatItem: BarnMeatItemId;
+  meatItem: BarnRawMeatId;
   meatCount: number;
   bonusItem: 'egg' | 'milk' | 'wool';
   bonusCount: number;
+  hideChance: number;
+  baseWeightKg: number;
+  maxWeightKg: number;
   penMinTx: number;
   penMaxTx: number;
   penMinTy: number;
@@ -32,6 +49,9 @@ export const BARN_SPECIES_META: Record<BarnAnimalSpecies, BarnSpeciesMeta> = {
     meatCount: 2,
     bonusItem: 'egg',
     bonusCount: 1,
+    hideChance: 0,
+    baseWeightKg: 0.9,
+    maxWeightKg: 2.8,
     penMinTx: 1.4,
     penMaxTx: 4.1,
     penMinTy: 2.3,
@@ -48,6 +68,9 @@ export const BARN_SPECIES_META: Record<BarnAnimalSpecies, BarnSpeciesMeta> = {
     meatCount: 3,
     bonusItem: 'milk',
     bonusCount: 1,
+    hideChance: 1,
+    baseWeightKg: 140,
+    maxWeightKg: 420,
     penMinTx: 4.7,
     penMaxTx: 7.4,
     penMinTy: 2.3,
@@ -64,6 +87,9 @@ export const BARN_SPECIES_META: Record<BarnAnimalSpecies, BarnSpeciesMeta> = {
     meatCount: 2,
     bonusItem: 'wool',
     bonusCount: 1,
+    hideChance: 0.65,
+    baseWeightKg: 24,
+    maxWeightKg: 72,
     penMinTx: 8.0,
     penMaxTx: 10.6,
     penMinTy: 2.3,
@@ -71,25 +97,124 @@ export const BARN_SPECIES_META: Record<BarnAnimalSpecies, BarnSpeciesMeta> = {
   },
 };
 
+export const BARN_RAW_MEAT_IDS: BarnRawMeatId[] = ['chicken_meat', 'beef', 'mutton', 'raw_meat'];
+export const BARN_ALL_MEAT_IDS: BarnMeatItemId[] = ['chicken_meat', 'beef', 'mutton', 'raw_meat', 'salted_meat', 'smoked_meat'];
+export const BARN_TRADE_ITEMS: BarnTradeItemId[] = [
+  'chicken_meat',
+  'beef',
+  'mutton',
+  'raw_meat',
+  'salted_meat',
+  'smoked_meat',
+  'cured_hide',
+  'wool',
+  'egg',
+  'milk',
+  'human_flesh',
+];
+
+export const BARN_EMPIRE_DAILY_QUOTA = 6;
+export const BARN_BREED_COOLDOWN_DAYS = 2;
+export const BARN_GLOBAL_POP_CAP = 32;
+export const BARN_GUARD_COSTS = [0, 120, 280] as const;
+export const BARN_WORKER_COST = 65;
+export const BARN_SNARE_PRICE = 25;
+export const BARN_EXPAND_COSTS = [160, 260, 360, 460] as const;
+export const BARN_MAX_CAPACITY_BONUS = 4;
+export const BARN_EXOTIC_PRICES: Record<BarnAnimalSpecies, number> = {
+  chicken: 185,
+  cow: 420,
+  sheep: 310,
+};
+
+export function getBarnMaxForSpecies(species: BarnAnimalSpecies, capacityBonus = 0): number {
+  return BARN_SPECIES_META[species].maxPerBarn + Math.max(0, Math.min(BARN_MAX_CAPACITY_BONUS, Math.floor(capacityBonus)));
+}
+
+export function createDefaultLivestockStock(day: number): BarnLivestockStock {
+  return {
+    chicken: 4,
+    cow: 2,
+    sheep: 3,
+    lastRestockDay: day,
+    exoticStock: {
+      chicken: 1,
+      cow: 1,
+      sheep: 1,
+      lastRestockDay: day,
+    },
+  };
+}
+
+export function normalizeLivestockStock(raw: unknown, day: number): BarnLivestockStock {
+  const def = createDefaultLivestockStock(day);
+  if (!raw || typeof raw !== 'object') return def;
+  const o = raw as Partial<BarnLivestockStock>;
+  const exo = o.exoticStock && typeof o.exoticStock === 'object' ? o.exoticStock : def.exoticStock;
+  return {
+    chicken: typeof o.chicken === 'number' && Number.isFinite(o.chicken) ? Math.max(0, Math.min(12, Math.floor(o.chicken))) : def.chicken,
+    cow: typeof o.cow === 'number' && Number.isFinite(o.cow) ? Math.max(0, Math.min(8, Math.floor(o.cow))) : def.cow,
+    sheep: typeof o.sheep === 'number' && Number.isFinite(o.sheep) ? Math.max(0, Math.min(10, Math.floor(o.sheep))) : def.sheep,
+    lastRestockDay: typeof o.lastRestockDay === 'number' && Number.isFinite(o.lastRestockDay) ? o.lastRestockDay : day,
+    exoticStock: {
+      chicken: typeof exo.chicken === 'number' && Number.isFinite(exo.chicken) ? Math.max(0, Math.min(4, Math.floor(exo.chicken))) : def.exoticStock.chicken,
+      cow: typeof exo.cow === 'number' && Number.isFinite(exo.cow) ? Math.max(0, Math.min(3, Math.floor(exo.cow))) : def.exoticStock.cow,
+      sheep: typeof exo.sheep === 'number' && Number.isFinite(exo.sheep) ? Math.max(0, Math.min(4, Math.floor(exo.sheep))) : def.exoticStock.sheep,
+      lastRestockDay: typeof exo.lastRestockDay === 'number' && Number.isFinite(exo.lastRestockDay) ? exo.lastRestockDay : day,
+    },
+  };
+}
+
 export const BARN_FEED_META: Record<
   BarnFeedItemId,
-  { label: string; feedPower: number; buyPrice?: number; desc: string }
+  {
+    label: string;
+    feedPower: number;
+    weightBonusRatio: number;
+    qualityBonus: number;
+    healthBonus: number;
+    buyPrice?: number;
+    desc: string;
+    tag: string;
+  }
 > = {
   leaf: {
     label: 'Daun',
     feedPower: 1,
-    desc: 'Didapat saat menebang pohon',
+    weightBonusRatio: 0.08,
+    qualityBonus: 0,
+    healthBonus: 1,
+    desc: 'Hemat biaya dari menebang pohon',
+    tag: 'Hemat',
   },
   wildflower: {
     label: 'Bunga',
     feedPower: 1,
-    desc: 'Bunga liar dari alam',
+    weightBonusRatio: 0.14,
+    qualityBonus: 1,
+    healthBonus: 3,
+    desc: 'Bunga alam · naikkan kesehatan & kualitas',
+    tag: 'Seimbang',
   },
   animal_feed: {
     label: 'Pakan Ternak',
     feedPower: 2,
+    weightBonusRatio: 0.24,
+    qualityBonus: 2,
+    healthBonus: 4,
     buyPrice: 10,
-    desc: 'Bisa dibeli langsung dari NPC',
+    desc: 'Standar NPC · +2 kenyang & +bobot baik',
+    tag: 'Standar',
+  },
+  premium_feed: {
+    label: 'Pakan Prima',
+    feedPower: 3,
+    weightBonusRatio: 0.38,
+    qualityBonus: 4,
+    healthBonus: 8,
+    buyPrice: 24,
+    desc: 'Racikan gizi tinggi · dorong kualitas Prima',
+    tag: 'Prima',
   },
 };
 
@@ -98,6 +223,8 @@ export const OGRE_MEAT_PRICES: Record<BarnMeatItemId, { label: string; price: nu
   mutton: { label: 'Daging Domba', price: 42 },
   beef: { label: 'Daging Sapi', price: 58 },
   raw_meat: { label: 'Daging Mentah', price: 30 },
+  salted_meat: { label: 'Daging Asin', price: 66 },
+  smoked_meat: { label: 'Daging Asap', price: 78 },
 };
 
 const NAMES_BY_SPECIES: Record<BarnAnimalSpecies, string[]> = {
@@ -106,21 +233,149 @@ const NAMES_BY_SPECIES: Record<BarnAnimalSpecies, string[]> = {
   sheep: ['Kapas', 'Awan', 'Salju', 'Wolli', 'Ceri', 'Sura'],
 };
 
-export function createBarnAnimal(species: BarnAnimalSpecies, day: number, index: number): BarnAnimal {
+export function computeAnimalQuality(qualityPoints: number, health: number, sick: boolean): BarnProductQuality {
+  if (sick || health < 45) return 'rendah';
+  if (qualityPoints >= 5 && health >= 80) return 'prima';
+  if (qualityPoints >= 1 && health >= 55) return 'normal';
+  return 'rendah';
+}
+
+export function computeGrowthStage(species: BarnAnimalSpecies, weightKg: number, ageDays: number): BarnGrowthStage {
+  const meta = BARN_SPECIES_META[species];
+  const ratio = weightKg / Math.max(1, meta.maxWeightKg);
+  if (ageDays >= 2 || ratio >= 0.72) return 'adult';
+  if (ageDays >= 1 || ratio >= 0.45) return 'growing';
+  return 'young';
+}
+
+export function computeBarnAnimalYield(animal: BarnAnimal): {
+  meatCount: number;
+  bonusCount: number;
+  hideCount: number;
+  quality: BarnProductQuality;
+  label: string;
+} {
+  const meta = BARN_SPECIES_META[animal.species];
+  const health = typeof animal.health === 'number' ? animal.health : 80;
+  const sick = Boolean(animal.sick);
+  const qp = typeof animal.qualityPoints === 'number' ? animal.qualityPoints : 2;
+  const quality = computeAnimalQuality(qp, health, sick);
+  const weightRatio =
+    (typeof animal.weightKg === 'number' ? animal.weightKg : meta.baseWeightKg * 1.8) / Math.max(1, meta.maxWeightKg);
+  const variant = animal.variant ?? 'normal';
+  const variantMult = variant === 'exotic' ? 1.45 : variant === 'swamp' ? 1.2 : 1.0;
+  const meatMult = (quality === 'prima' ? 1.55 : quality === 'normal' ? 1.0 : 0.65) * variantMult;
+  const meatCount = Math.max(1, Math.round(meta.meatCount * Math.max(0.75, weightRatio + 0.3) * meatMult));
+  const bonusCount =
+    quality === 'prima' || variant === 'exotic'
+      ? meta.bonusCount + 1
+      : quality === 'rendah'
+        ? Math.max(1, meta.bonusCount - 1)
+        : meta.bonusCount;
+  const hideCount =
+    meta.hideChance > 0 && (meta.hideChance >= 1 || variant !== 'normal' || quality === 'prima' || (animal.seed % 100) / 100 < meta.hideChance)
+      ? 1
+      : 0;
+  const label = quality === 'prima' ? 'Prima' : quality === 'normal' ? 'Normal' : 'Rendah';
+  return { meatCount, bonusCount, hideCount, quality, label };
+}
+
+export function createBarnAnimal(
+  species: BarnAnimalSpecies,
+  day: number,
+  index: number,
+  opts?: { isOffspring?: boolean; sex?: 'M' | 'F'; variant?: 'normal' | 'swamp' | 'exotic' }
+): BarnAnimal {
   const meta = BARN_SPECIES_META[species];
   const pool = NAMES_BY_SPECIES[species];
   const baseName = pool[index % pool.length];
   const suffix = Math.floor(index / pool.length);
+  const isOffspring = Boolean(opts?.isOffspring);
+  const variant = opts?.variant ?? 'normal';
+  const startWeight = isOffspring
+    ? meta.baseWeightKg
+    : Number((meta.baseWeightKg * (variant === 'exotic' ? 2.0 : variant === 'swamp' ? 1.8 : 1.65)).toFixed(1));
+  const prefix = variant === 'exotic' ? '★' : variant === 'swamp' ? '🌿' : '';
   return {
     id: `ba_${species}_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
     species,
-    name: suffix > 0 ? `${baseName} ${suffix + 1}` : baseName,
+    name: `${prefix}${suffix > 0 ? `${baseName} ${suffix + 1}` : baseName}`,
     fed: 0,
     feedsNeeded: meta.feedsNeeded,
     ready: false,
     addedDay: day,
     seed: (index + 1) * 137 + Math.floor(Math.random() * 99),
+    growthStage: isOffspring ? 'young' : 'growing',
+    weightKg: startWeight,
+    health: variant === 'swamp' ? 96 : variant === 'exotic' ? 92 : isOffspring ? 90 : 86,
+    sick: false,
+    qualityPoints: variant === 'exotic' ? 4 : variant === 'swamp' ? 2 : isOffspring ? 2 : 1,
+    quality: variant === 'exotic' ? 'normal' : 'normal',
+    sex: opts?.sex ?? (index % 2 === 0 ? 'F' : 'M'),
+    breedCooldownDay: day + (isOffspring ? 2 : 0),
+    isOffspring,
+    variant,
   };
+}
+
+export function createDefaultBarnMeta(day: number): BarnMetaState {
+  return {
+    cleanliness: 92,
+    guardLevel: 0,
+    workerAutoCare: false,
+    empireQuotaUsed: 0,
+    empireQuotaDay: day,
+    lastDailyDay: day,
+    lastEventNote: 'Kandang dalam kondisi bersih & tenang.',
+    raidsPrevented: 0,
+    stolenTotal: 0,
+    freshness: {
+      chicken_meat: 100,
+      beef: 100,
+      mutton: 100,
+      raw_meat: 100,
+    },
+  };
+}
+
+export function normalizeBarnMetaMap(raw: unknown, day: number): Map<string, BarnMetaState> {
+  const map = new Map<string, BarnMetaState>();
+  if (!raw || typeof raw !== 'object') return map;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue;
+    const o = v as Partial<BarnMetaState>;
+    const def = createDefaultBarnMeta(day);
+    const fr = o.freshness && typeof o.freshness === 'object' ? o.freshness : def.freshness;
+    map.set(k, {
+      cleanliness: typeof o.cleanliness === 'number' && Number.isFinite(o.cleanliness) ? Math.max(0, Math.min(100, o.cleanliness)) : def.cleanliness,
+      guardLevel: typeof o.guardLevel === 'number' && Number.isFinite(o.guardLevel) ? Math.max(0, Math.min(2, Math.floor(o.guardLevel))) : 0,
+      workerAutoCare: Boolean(o.workerAutoCare),
+      empireQuotaUsed: typeof o.empireQuotaUsed === 'number' && Number.isFinite(o.empireQuotaUsed) ? Math.max(0, Math.floor(o.empireQuotaUsed)) : 0,
+      empireQuotaDay: typeof o.empireQuotaDay === 'number' && Number.isFinite(o.empireQuotaDay) ? o.empireQuotaDay : day,
+      lastDailyDay: typeof o.lastDailyDay === 'number' && Number.isFinite(o.lastDailyDay) ? o.lastDailyDay : day,
+      lastEventNote: typeof o.lastEventNote === 'string' && o.lastEventNote.trim() ? o.lastEventNote : def.lastEventNote,
+      raidsPrevented: typeof o.raidsPrevented === 'number' && Number.isFinite(o.raidsPrevented) ? Math.max(0, Math.floor(o.raidsPrevented)) : 0,
+      stolenTotal: typeof o.stolenTotal === 'number' && Number.isFinite(o.stolenTotal) ? Math.max(0, Math.floor(o.stolenTotal)) : 0,
+      freshness: {
+        chicken_meat: typeof fr.chicken_meat === 'number' ? Math.max(0, Math.min(100, fr.chicken_meat)) : 100,
+        beef: typeof fr.beef === 'number' ? Math.max(0, Math.min(100, fr.beef)) : 100,
+        mutton: typeof fr.mutton === 'number' ? Math.max(0, Math.min(100, fr.mutton)) : 100,
+        raw_meat: typeof fr.raw_meat === 'number' ? Math.max(0, Math.min(100, fr.raw_meat)) : 100,
+      },
+    });
+  }
+  return map;
+}
+
+export function serializeBarnMetaMap(map: Map<string, BarnMetaState>): Record<string, BarnMetaState> {
+  const out: Record<string, BarnMetaState> = {};
+  for (const [k, m] of map.entries()) {
+    out[k] = {
+      ...m,
+      freshness: { ...m.freshness },
+    };
+  }
+  return out;
 }
 
 export function normalizeBarnAnimalsMap(raw: unknown): Map<string, BarnAnimal[]> {
@@ -136,6 +391,21 @@ export function normalizeBarnAnimalsMap(raw: unknown): Map<string, BarnAnimal[]>
       const meta = BARN_SPECIES_META[o.species];
       const fed = typeof o.fed === 'number' && Number.isFinite(o.fed) ? Math.max(0, o.fed) : 0;
       const feedsNeeded = typeof o.feedsNeeded === 'number' && o.feedsNeeded > 0 ? o.feedsNeeded : meta.feedsNeeded;
+      const health = typeof o.health === 'number' && Number.isFinite(o.health) ? Math.max(0, Math.min(100, o.health)) : 86;
+      const sick = Boolean(o.sick);
+      const qualityPoints = typeof o.qualityPoints === 'number' && Number.isFinite(o.qualityPoints) ? Math.max(0, o.qualityPoints) : 2;
+      const weightKg =
+        typeof o.weightKg === 'number' && Number.isFinite(o.weightKg)
+          ? Math.max(meta.baseWeightKg * 0.6, Math.min(meta.maxWeightKg, o.weightKg))
+          : Number((meta.baseWeightKg * (1.5 + Math.min(1, fed / feedsNeeded) * 0.8)).toFixed(1));
+      const growthStage: BarnGrowthStage =
+        o.growthStage === 'young' || o.growthStage === 'growing' || o.growthStage === 'adult'
+          ? o.growthStage
+          : computeGrowthStage(o.species, weightKg, fed >= feedsNeeded ? 2 : 1);
+      const quality: BarnProductQuality =
+        o.quality === 'rendah' || o.quality === 'normal' || o.quality === 'prima'
+          ? o.quality
+          : computeAnimalQuality(qualityPoints, health, sick);
       clean.push({
         id: typeof o.id === 'string' && o.id ? o.id : `ba_${o.species}_${clean.length}`,
         species: o.species,
@@ -145,6 +415,16 @@ export function normalizeBarnAnimalsMap(raw: unknown): Map<string, BarnAnimal[]>
         ready: Boolean(o.ready || fed >= feedsNeeded),
         addedDay: typeof o.addedDay === 'number' ? o.addedDay : 1,
         seed: typeof o.seed === 'number' ? o.seed : clean.length * 73 + 17,
+        growthStage,
+        weightKg,
+        health,
+        sick,
+        qualityPoints,
+        quality,
+        sex: o.sex === 'M' || o.sex === 'F' ? o.sex : clean.length % 2 === 0 ? 'F' : 'M',
+        breedCooldownDay: typeof o.breedCooldownDay === 'number' && Number.isFinite(o.breedCooldownDay) ? o.breedCooldownDay : 0,
+        isOffspring: Boolean(o.isOffspring),
+        variant: o.variant === 'swamp' || o.variant === 'exotic' ? o.variant : 'normal',
       });
     }
     map.set(k, clean);
@@ -158,6 +438,92 @@ export function serializeBarnAnimalsMap(map: Map<string, BarnAnimal[]>): Record<
     out[k] = list.map((a) => ({ ...a }));
   }
   return out;
+}
+
+export function getBarnRaidRiskPct(
+  meta: BarnMetaState,
+  warActive: boolean,
+  ogreHostile: boolean,
+  weather: WeatherType,
+  isNight: boolean
+): number {
+  let risk = 14;
+  if (isNight) risk += 12;
+  if (warActive) risk += 22;
+  if (ogreHostile) risk += 15;
+  if (weather === 'storm' || weather === 'fog') risk += 8;
+  if (meta.workerAutoCare) risk -= 8;
+  if (meta.guardLevel === 1) risk -= 24;
+  if (meta.guardLevel >= 2) risk -= 44;
+  return Math.max(2, Math.min(82, Math.round(risk)));
+}
+
+export function getBarnChannelPriceQuote(
+  itemId: BarnTradeItemId,
+  baseSellPrice: number,
+  opts: {
+    empireRelation: number;
+    blackMarketHeat: number;
+    ogreHostile: boolean;
+    warActive: boolean;
+    season: Season;
+    freshnessPct?: number;
+  }
+): BarnChannelPriceQuote {
+  const freshMult =
+    itemId === 'chicken_meat' || itemId === 'beef' || itemId === 'mutton' || itemId === 'raw_meat'
+      ? Math.max(0.45, (opts.freshnessPct ?? 100) / 100)
+      : 1;
+  const relBonus = opts.empireRelation >= 30 ? 1.12 : opts.empireRelation < -15 ? 0.88 : 1.0;
+  const winterDemand = opts.season === 'Winter' ? 1.12 : 1.0;
+  const warDemand = opts.warActive ? 1.24 : 1.0;
+  const ogreDemand = opts.ogreHostile ? 1.15 : 1.0;
+  const heatPremium = 1 + Math.min(0.28, opts.blackMarketHeat / 360);
+
+  if (itemId === 'human_flesh') {
+    return {
+      empire: 0, // Illegal / rejected by Empire
+      blackMarket: Math.round(115 * heatPremium),
+      ogre: Math.round(92 * warDemand * ogreDemand),
+      villager: 0, // Rejected by Villagers
+    };
+  }
+
+  const isMeat =
+    itemId === 'chicken_meat' ||
+    itemId === 'beef' ||
+    itemId === 'mutton' ||
+    itemId === 'raw_meat' ||
+    itemId === 'salted_meat' ||
+    itemId === 'smoked_meat';
+
+  const empireMult =
+    itemId === 'salted_meat'
+      ? 1.28
+      : itemId === 'cured_hide'
+        ? 1.22
+        : itemId === 'smoked_meat'
+          ? 1.18
+          : 1.05;
+
+  const bmMult =
+    itemId === 'smoked_meat'
+      ? 1.48
+      : itemId === 'cured_hide'
+        ? 1.42
+        : itemId === 'salted_meat'
+          ? 1.32
+          : 1.35;
+
+  const ogreBase =
+    isMeat && itemId in OGRE_MEAT_PRICES ? OGRE_MEAT_PRICES[itemId as BarnMeatItemId].price : Math.round(baseSellPrice * 0.85);
+
+  return {
+    empire: Math.max(6, Math.round(baseSellPrice * empireMult * relBonus * winterDemand * freshMult)),
+    blackMarket: Math.max(8, Math.round(baseSellPrice * bmMult * heatPremium * freshMult)),
+    ogre: Math.max(8, Math.round(ogreBase * (isMeat ? warDemand * ogreDemand : 0.85) * freshMult)),
+    villager: Math.max(6, Math.round(baseSellPrice * freshMult)),
+  };
 }
 
 /** Cozy red-timber Livestock Barn rendered in 2D modern illustrated style with seasonal accents */
@@ -359,9 +725,12 @@ export function drawLivestockBarnInteriorExtras(
   roomW: number,
   roomH: number,
   animals: BarnAnimal[],
-  animTime: number
+  animTime: number,
+  barnMeta?: BarnMetaState
 ): void {
   const outline = '#473123';
+  const cleanliness = barnMeta?.cleanliness ?? 100;
+  const guardLevel = barnMeta?.guardLevel ?? 0;
   ctx.save();
 
   // Soft straw floor bedding in all 3 pens (clear silhouette & contrast)
@@ -397,6 +766,19 @@ export function drawLivestockBarnInteriorExtras(
       }
     }
     ctx.stroke();
+
+    // Subtle dirt / manure patches when barn cleanliness drops
+    if (cleanliness < 70) {
+      ctx.fillStyle = cleanliness < 35 ? 'rgba(92, 62, 34, 0.58)' : 'rgba(104, 72, 42, 0.34)';
+      const patches = cleanliness < 35 ? 4 : 2;
+      for (let pi = 0; pi < patches; pi++) {
+        const dx = px + 18 + ((pi * 37 + pen.x1 * 19) % Math.max(24, pw - 36));
+        const dy = py + 24 + ((pi * 29 + pen.x2 * 13) % Math.max(20, ph - 40));
+        ctx.beginPath();
+        ctx.ellipse(dx, dy, 6.5, 3.8, pi * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Rounded wooden pen fence with warm thin outline
     ctx.strokeStyle = '#7c5334';
@@ -536,24 +918,29 @@ export function drawLivestockBarnInteriorExtras(
     ctx.ellipse(1, 5.5, a.species === 'chicken' ? 6.2 : 11.2, 3.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.scale(facing, 1);
-    ctx.strokeStyle = outline;
+    const scale = a.growthStage === 'young' ? 0.72 : a.growthStage === 'adult' ? 1.06 : 0.94;
+    ctx.scale(facing * scale, scale);
+    if (a.sick) {
+      ctx.globalAlpha = 0.85;
+    }
+    ctx.strokeStyle = a.sick ? '#6b4d46' : outline;
     ctx.lineWidth = 1.0;
 
+    const av = a.variant ?? 'normal';
     if (a.species === 'chicken') {
-      // Soft plump cream hen
-      ctx.fillStyle = '#f8f0dc';
+      // Soft plump cream / swamp sage / exotic golden hen
+      ctx.fillStyle = av === 'exotic' ? '#f5cf58' : av === 'swamp' ? '#8ea386' : '#f8f0dc';
       ctx.beginPath();
       ctx.ellipse(0, -1.8 - hop, 5.8, 5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       // Wing shade
-      ctx.fillStyle = '#e5d9bc';
+      ctx.fillStyle = av === 'exotic' ? '#dfaa32' : av === 'swamp' ? '#6c8064' : '#e5d9bc';
       ctx.beginPath();
       ctx.ellipse(-1.2, -1.2 - hop, 3, 2, -0.2, 0, Math.PI * 2);
       ctx.fill();
-      // Red comb
-      ctx.fillStyle = '#cf5246';
+      // Red / amber comb
+      ctx.fillStyle = av === 'exotic' ? '#e86f34' : '#cf5246';
       ctx.beginPath();
       ctx.arc(0.5, -7.2 - hop, 2.2, 0, Math.PI * 2);
       ctx.fill();
@@ -576,20 +963,20 @@ export function drawLivestockBarnInteriorExtras(
       ctx.roundRect(-8.5, 0.5, 3.2, 5.5, 1.2);
       ctx.roundRect(5.2, 0.5, 3.2, 5.5, 1.2);
       ctx.fill();
-      // Rounded spotted cow body
-      ctx.fillStyle = '#f2ede2';
+      // Rounded spotted / swamp olive / exotic obsidian-gold cow body
+      ctx.fillStyle = av === 'exotic' ? '#3d4754' : av === 'swamp' ? '#6d7c6b' : '#f2ede2';
       ctx.beginPath();
       ctx.roundRect(-11.5, -12.5 - hop, 22, 14.5, 6);
       ctx.fill();
       ctx.stroke();
-      // Soft slate spots
-      ctx.fillStyle = '#525f6d';
+      // Spots
+      ctx.fillStyle = av === 'exotic' ? '#e5b84b' : av === 'swamp' ? '#4f5e4d' : '#525f6d';
       ctx.beginPath();
       ctx.ellipse(-4.5, -8.5 - hop, 3.8, 3.2, 0.3, 0, Math.PI * 2);
       ctx.ellipse(3.5, -5.2 - hop, 3.2, 2.5, -0.2, 0, Math.PI * 2);
       ctx.fill();
       // Cute muzzle head
-      ctx.fillStyle = '#eab6b2';
+      ctx.fillStyle = av === 'exotic' ? '#586475' : av === 'swamp' ? '#8c998a' : '#eab6b2';
       ctx.beginPath();
       ctx.roundRect(8, -10.5 - hop, 7.6, 7.6, 3.2);
       ctx.fill();
@@ -599,22 +986,22 @@ export function drawLivestockBarnInteriorExtras(
       ctx.arc(10.8, -7.8 - hop, 1, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Fluffy cloud sheep
+      // Fluffy cloud / swamp sage / exotic silver sheep
       ctx.fillStyle = '#4c545e';
       ctx.beginPath();
       ctx.roundRect(-6.2, 0.5, 3, 5.5, 1.2);
       ctx.roundRect(3.2, 0.5, 3, 5.5, 1.2);
       ctx.fill();
-      ctx.fillStyle = '#edeae1';
+      ctx.fillStyle = av === 'exotic' ? '#cfdbe6' : av === 'swamp' ? '#95a694' : '#edeae1';
       ctx.beginPath();
       ctx.ellipse(0, -5.8 - hop, 10.8, 8.2, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#d7d2c6';
+      ctx.fillStyle = av === 'exotic' ? '#aec2d4' : av === 'swamp' ? '#7b8c7a' : '#d7d2c6';
       ctx.beginPath();
       ctx.ellipse(2, -3.5 - hop, 7.5, 4.2, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#58626e';
+      ctx.fillStyle = av === 'exotic' ? '#465466' : '#58626e';
       ctx.beginPath();
       ctx.ellipse(9.5, -6.8 - hop, 4.2, 3.8, 0.15, 0, Math.PI * 2);
       ctx.fill();
@@ -626,14 +1013,54 @@ export function drawLivestockBarnInteriorExtras(
     }
     ctx.restore();
 
-    // Ready-to-harvest warm golden star badge above animal
-    if (a.ready) {
-      const pulse = 0.78 + Math.sin(animTime * 6 + a.seed) * 0.22;
-      ctx.fillStyle = `rgba(242, 198, 72, ${pulse})`;
-      ctx.font = 'bold 11px sans-serif';
+    // Ready-to-harvest / sick status badge above animal
+    if (a.sick) {
+      ctx.fillStyle = '#c24141';
+      ctx.beginPath();
+      ctx.arc(ax, ay - 22 - hop, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff5f5';
+      ctx.font = 'bold 8px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('★', ax, ay - 20 - hop);
+      ctx.fillText('+', ax, ay - 19.2 - hop);
+    } else if (a.ready) {
+      const pulse = 0.78 + Math.sin(animTime * 6 + a.seed) * 0.22;
+      const isPrima = a.quality === 'prima';
+      ctx.fillStyle = isPrima ? `rgba(255, 214, 70, ${pulse})` : `rgba(242, 198, 72, ${pulse})`;
+      ctx.font = isPrima ? 'bold 13px sans-serif' : 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(isPrima ? '♛' : '★', ax, ay - 20 - hop);
     }
+  }
+
+  // Guard lantern/post badge near right barn entrance when security hired
+  if (guardLevel >= 1) {
+    const gx = (roomW - 2.1) * TILE_SIZE;
+    const gy = (roomH - 1.7) * TILE_SIZE;
+    ctx.fillStyle = 'rgba(34, 28, 22, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(gx, gy + 11, 8, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = guardLevel >= 2 ? '#425b78' : '#735b41';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(gx - 6, gy - 8, 12, 18, 3.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = guardLevel >= 2 ? '#b8cde0' : '#d6c19e';
+    ctx.beginPath();
+    ctx.arc(gx, gy - 12, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(54, 38, 26, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(gx - 24, gy - 32, 48, 10, 3.5);
+    ctx.fill();
+    ctx.fillStyle = '#f8eed4';
+    ctx.font = 'bold 6.2px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(guardLevel >= 2 ? 'Penjaga Lv2' : 'Jaga Lv1', gx, gy - 24.5);
   }
 
   ctx.restore();

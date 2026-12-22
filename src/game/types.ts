@@ -147,7 +147,7 @@ export type MonsterKind =
   | 'phantom_knight'
   | 'celestial_creature';
 
-export type AnimalKind = 'rabbit' | 'deer' | 'chicken' | 'bird' | 'anaconda' | 'wild_snake';
+export type AnimalKind = 'rabbit' | 'deer' | 'chicken' | 'wild_cow' | 'wild_sheep' | 'bird' | 'anaconda' | 'wild_snake';
 
 export type ItemId =
   // Resources & Materials
@@ -360,6 +360,18 @@ export type ItemId =
   | 'milk'
   | 'wool'
   | 'animal_feed'
+  | 'premium_feed'
+  | 'livestock_tonic'
+  | 'salted_meat'
+  | 'smoked_meat'
+  | 'cured_hide'
+  | 'livestock_snare'
+  | 'livestock_chicken_seed'
+  | 'livestock_cow_seed'
+  | 'livestock_sheep_seed'
+  | 'exotic_chicken_seed'
+  | 'exotic_cow_seed'
+  | 'exotic_sheep_seed'
   | 'livestock_barn_kit';
 
 export interface ItemDef {
@@ -570,6 +582,7 @@ export interface Animal {
   fedTimer?: number;
   breedCooldown?: number;
   isSwimming?: boolean;
+  variant?: 'normal' | 'swamp' | 'exotic';
 }
 
 export interface MapMarker {
@@ -3268,6 +3281,10 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   unlockedInteriorChests?: string[];
   ranch?: unknown; // kept optional for backward compatibility with old saves
   livestockBarns?: Record<string, BarnAnimal[]>;
+  livestockBarnMeta?: Record<string, BarnMetaState>;
+  wildCaptureCooldown?: number;
+  livestockStock?: BarnLivestockStock;
+  barnCapacityBonus?: number;
 }
 
 // ============================================================
@@ -3672,8 +3689,13 @@ export interface WorldRumorEntry {
 // ============================================================
 
 export type BarnAnimalSpecies = 'chicken' | 'cow' | 'sheep';
-export type BarnFeedItemId = 'leaf' | 'wildflower' | 'animal_feed';
-export type BarnMeatItemId = 'chicken_meat' | 'beef' | 'mutton' | 'raw_meat';
+export type BarnFeedItemId = 'leaf' | 'wildflower' | 'animal_feed' | 'premium_feed';
+export type BarnMeatItemId = 'chicken_meat' | 'beef' | 'mutton' | 'raw_meat' | 'salted_meat' | 'smoked_meat';
+export type BarnRawMeatId = 'chicken_meat' | 'beef' | 'mutton' | 'raw_meat';
+export type BarnTradeItemId = BarnMeatItemId | 'cured_hide' | 'wool' | 'egg' | 'milk' | 'human_flesh';
+export type BarnTradeChannel = 'empire' | 'black_market' | 'ogre' | 'villager';
+export type BarnGrowthStage = 'young' | 'growing' | 'adult';
+export type BarnProductQuality = 'rendah' | 'normal' | 'prima';
 
 export interface BarnAnimal {
   id: string;
@@ -3684,6 +3706,50 @@ export interface BarnAnimal {
   ready: boolean;
   addedDay: number;
   seed: number;
+  // Extended lifecycle & quality fields (optional in old saves, normalized on load)
+  growthStage?: BarnGrowthStage;
+  weightKg?: number;
+  health?: number; // 0-100
+  sick?: boolean;
+  qualityPoints?: number;
+  quality?: BarnProductQuality;
+  sex?: 'M' | 'F';
+  breedCooldownDay?: number;
+  isOffspring?: boolean;
+  variant?: 'normal' | 'swamp' | 'exotic';
+}
+
+export interface BarnLivestockStock {
+  chicken: number;
+  cow: number;
+  sheep: number;
+  lastRestockDay: number;
+  exoticStock: {
+    chicken: number;
+    cow: number;
+    sheep: number;
+    lastRestockDay: number;
+  };
+}
+
+export interface BarnMetaState {
+  cleanliness: number; // 0-100
+  guardLevel: number; // 0=none, 1=night watch, 2=armed guard
+  workerAutoCare: boolean;
+  empireQuotaUsed: number;
+  empireQuotaDay: number;
+  lastDailyDay: number;
+  lastEventNote: string;
+  raidsPrevented: number;
+  stolenTotal: number;
+  freshness: Record<BarnRawMeatId, number>; // 0-100% freshness for raw meat batches
+}
+
+export interface BarnChannelPriceQuote {
+  empire: number;
+  blackMarket: number;
+  ogre: number;
+  villager: number;
 }
 
 export interface ActiveBarnSnapshot {
@@ -3693,4 +3759,37 @@ export interface ActiveBarnSnapshot {
   leafCount: number;
   flowerCount: number;
   feedCount: number;
+  premiumFeedCount: number;
+  tonicCount: number;
+  saltCount: number;
+  herbCount: number;
+  woodCount: number;
+  leatherCount: number;
+  woolCount: number;
+  humanFleshCount: number;
+  meta: BarnMetaState;
+  empireQuotaLeft: number;
+  empireQuotaMax: number;
+  blackMarketHeat: number;
+  ogreHostile: boolean;
+  warActive: boolean;
+  raidRiskPct: number;
+  weatherLabel: string;
+  empireRelation: number;
+  villageReputation: number;
+  prices: Record<BarnTradeItemId, BarnChannelPriceQuote>;
+  snareCount: number;
+  wildCaptureCooldownSec: number;
+  livestockStock: BarnLivestockStock;
+  barnCapacityBonus: number;
+  barnCapacityPerSpecies: Record<BarnAnimalSpecies, number>;
+  barnExpandCost: number;
+  seedCounts: {
+    chicken: number;
+    cow: number;
+    sheep: number;
+    exoticChicken: number;
+    exoticCow: number;
+    exoticSheep: number;
+  };
 }

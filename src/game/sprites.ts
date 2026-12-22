@@ -1993,6 +1993,75 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 8, 6, 8, 3, '#fde047');
       px(ctx, 9, 12, 6, 4, '#fde68a');
       break;
+    case 'premium_feed':
+      px(ctx, 6, 8, 12, 12, '#854d0e');
+      px(ctx, 7, 9, 10, 10, '#ca8a04');
+      px(ctx, 7, 6, 10, 3, '#fef08a');
+      drawOval(ctx, 12, 14, 3.2, 3.2, '#fde047');
+      px(ctx, 11, 13, 2, 2, '#fffbeb');
+      break;
+    case 'livestock_tonic':
+      px(ctx, 9, 5, 6, 3, '#a16207');
+      drawOval(ctx, 12, 14, 5.5, 6, '#15803d');
+      drawOval(ctx, 12, 14, 4.2, 4.8, '#4ade80');
+      px(ctx, 11, 11, 2, 6, '#f0fdf4');
+      px(ctx, 9, 13, 6, 2, '#f0fdf4');
+      break;
+    case 'salted_meat':
+      drawOval(ctx, 12, 12, 7.2, 5.2, '#7c2d12');
+      drawOval(ctx, 12, 11.5, 5.8, 4.0, '#b45309');
+      px(ctx, 8, 10, 2, 2, '#f8fafc');
+      px(ctx, 13, 9, 2, 2, '#e2e8f0');
+      px(ctx, 11, 13, 2, 2, '#f8fafc');
+      break;
+    case 'smoked_meat':
+      drawOval(ctx, 12, 12.5, 7.2, 5.2, '#451a03');
+      drawOval(ctx, 12, 12, 5.8, 3.9, '#9a3412');
+      px(ctx, 9, 11, 5, 2, '#d97706');
+      px(ctx, 9, 5, 2, 3, 'rgba(226, 232, 240, 0.72)');
+      px(ctx, 13, 4, 2, 4, 'rgba(226, 232, 240, 0.58)');
+      break;
+    case 'cured_hide':
+      px(ctx, 5, 8, 14, 10, '#78350f');
+      px(ctx, 6, 9, 12, 8, '#b45309');
+      px(ctx, 7, 10, 10, 2, '#d97706');
+      px(ctx, 8, 14, 8, 2, '#92400e');
+      break;
+    case 'livestock_snare':
+      drawOval(ctx, 12, 12, 7.5, 6.5, '#92400e');
+      drawOval(ctx, 12, 12, 5.2, 4.2, '#451a03');
+      px(ctx, 5, 11, 14, 2, '#d97706');
+      px(ctx, 11, 6, 2, 12, '#d97706');
+      px(ctx, 16, 15, 4, 2, '#fbbf24');
+      break;
+    case 'livestock_chicken_seed':
+    case 'exotic_chicken_seed': {
+      const exo = id === 'exotic_chicken_seed';
+      drawOval(ctx, 12, 13, 6.5, 5.5, exo ? '#facc15' : '#f8f0dc');
+      px(ctx, 14, 7, 3, 3, exo ? '#f97316' : '#dc2626');
+      px(ctx, 17, 10, 3, 2, '#f59e0b');
+      px(ctx, 14, 10, 1.5, 1.5, '#1e1b18');
+      if (exo) px(ctx, 7, 9, 2, 2, '#fef08a');
+      break;
+    }
+    case 'livestock_cow_seed':
+    case 'exotic_cow_seed': {
+      const exo = id === 'exotic_cow_seed';
+      px(ctx, 5, 9, 13, 9, exo ? '#334155' : '#f5f5f4');
+      px(ctx, 7, 11, 4, 4, exo ? '#fbbf24' : '#475569');
+      px(ctx, 15, 10, 5, 6, exo ? '#475569' : '#f5a9a9');
+      px(ctx, 17, 12, 1.5, 1.5, '#1c120b');
+      break;
+    }
+    case 'livestock_sheep_seed':
+    case 'exotic_sheep_seed': {
+      const exo = id === 'exotic_sheep_seed';
+      drawOval(ctx, 11, 13, 7, 5.5, exo ? '#cbd5e1' : '#f5f2ea');
+      drawOval(ctx, 17, 12, 3.5, 3, exo ? '#475569' : '#64748b');
+      px(ctx, 17, 11, 1.5, 1.5, '#f8fafc');
+      if (exo) px(ctx, 7, 8, 2, 2, '#e0f2fe');
+      break;
+    }
     case 'livestock_barn_kit':
       px(ctx, 4, 10, 16, 11, '#b91c1c');
       px(ctx, 3, 6, 18, 5, '#7f1d1d');
@@ -3139,6 +3208,76 @@ export function drawAnimalSprite(
     px(ctx, 3, -10 - hop, 1, 1, '#1c120b');
     px(ctx, -2, -3, 1.5, 3, '#d98a36');
     px(ctx, 2, -3, 1.5, 3, '#d98a36');
+  } else if (kind === 'wild_cow') {
+    // Smooth illustrated wild cow / swamp buffalo-cow
+    ctx.fillStyle = 'rgba(24, 30, 24, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(1, 0, 13, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#432e22';
+    ctx.lineWidth = 1.1;
+    // Legs
+    ctx.fillStyle = '#4e3b30';
+    ctx.beginPath();
+    ctx.roundRect(-9, -6, 3.2, 6.5, 1.2);
+    ctx.roundRect(5, -6, 3.2, 6.5, 1.2);
+    ctx.fill();
+    // Rounded body
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(-12, -19 - hop, 23, 14, 5.5);
+    ctx.fill();
+    ctx.stroke();
+    // Patches
+    ctx.fillStyle = colDk;
+    ctx.beginPath();
+    ctx.ellipse(-5, -14 - hop, 4, 3, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(4, -12 - hop, 3.2, 2.4, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    // Head + horns
+    ctx.fillStyle = colHi;
+    ctx.beginPath();
+    ctx.roundRect(8, -17 - hop, 8.2, 7.6, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#e6decb';
+    ctx.fillRect(10, -20.5 - hop, 1.8, 3.5);
+    ctx.fillRect(13.5, -20.5 - hop, 1.8, 3.5);
+    ctx.fillStyle = '#241812';
+    ctx.beginPath();
+    ctx.arc(12.2, -14 - hop, 1.05, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'wild_sheep') {
+    // Smooth illustrated wild sheep / hardy swamp sheep
+    ctx.fillStyle = 'rgba(24, 30, 24, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(1, 0, 11, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#433226';
+    ctx.lineWidth = 1.05;
+    ctx.fillStyle = '#4c545e';
+    ctx.beginPath();
+    ctx.roundRect(-6.5, -5.5, 2.8, 6, 1.2);
+    ctx.roundRect(3.2, -5.5, 2.8, 6, 1.2);
+    ctx.fill();
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(0, -11.5 - hop, 10.6, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = colDk;
+    ctx.beginPath();
+    ctx.ellipse(2, -9.2 - hop, 7.2, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#535e6b';
+    ctx.beginPath();
+    ctx.ellipse(9.4, -12.4 - hop, 4.3, 3.8, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#faf6ed';
+    ctx.beginPath();
+    ctx.arc(10.5, -13.1 - hop, 0.9, 0, Math.PI * 2);
+    ctx.fill();
   } else if (kind === 'deer') {
     // Graceful Stardew-proportioned forest deer (~22px wide, ~32px tall)
     const restDrop = resting ? 5 : 0;

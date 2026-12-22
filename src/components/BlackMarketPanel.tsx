@@ -246,10 +246,13 @@ export function BlackMarketPanel({ hud, engine }: { hud: HudSnapshot; engine: El
                       <div className="min-w-0">
                         <div className="truncate font-bold text-[#2f1c10]">
                           {def?.name ?? st.itemId}
+                          {st.itemId.startsWith('exotic_') && (
+                            <span className="ml-1 rounded bg-[#d97706] px-1 text-[8px] text-white">LANGKA</span>
+                          )}
                           {st.isStolen && (
                             <span className="ml-1 rounded bg-[#c4453c] px-1 text-[8px] text-white">CURIAN</span>
                           )}
-                          {!st.isStolen && st.isIllegal && (
+                          {!st.isStolen && st.isIllegal && !st.itemId.startsWith('exotic_') && (
                             <span className="ml-1 rounded bg-[#5c2c8c] px-1 text-[8px] text-white">ILEGAL</span>
                           )}
                         </div>

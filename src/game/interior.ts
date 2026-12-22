@@ -19,7 +19,7 @@ import {
 import { drawChildSprite, drawPlayerSprite } from './sprites';
 import { drawSingleNameLabel } from './npcIdentity';
 import { drawLivestockBarnInteriorExtras } from './livestockBarn';
-import type { BarnAnimal } from './types';
+import type { BarnAnimal, BarnMetaState } from './types';
 
 let cachedFireplaceGlow: HTMLCanvasElement | null = null;
 function getFireplaceGlowCanvas(): HTMLCanvasElement {
@@ -718,7 +718,8 @@ export function renderHouseInterior(
   playerRenderY?: number,
   dpr = 1,
   ownerNpc?: SettlementNpcEntity | null,
-  barnAnimals?: BarnAnimal[]
+  barnAnimals?: BarnAnimal[],
+  barnMeta?: BarnMetaState
 ): void {
   // Deep cozy outer backdrop
   ctx.fillStyle = '#181312';
@@ -920,7 +921,7 @@ export function renderHouseInterior(
   });
 
   if (interior.isLivestockBarn) {
-    drawLivestockBarnInteriorExtras(ctx, interior.roomW, interior.roomH, barnAnimals ?? [], animTime);
+    drawLivestockBarnInteriorExtras(ctx, interior.roomW, interior.roomH, barnAnimals ?? [], animTime, barnMeta);
   }
 
   drawables.sort((a, b) => a.y - b.y);

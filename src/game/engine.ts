@@ -172,19 +172,47 @@ import {
   syncOgreLegacyFields,
 } from './ogreAndDemonRealm';
 import {
+  BARN_BREED_COOLDOWN_DAYS,
+  BARN_EMPIRE_DAILY_QUOTA,
+  BARN_EXOTIC_PRICES,
+  BARN_EXPAND_COSTS,
   BARN_FEED_META,
+  BARN_GLOBAL_POP_CAP,
+  BARN_GUARD_COSTS,
+  BARN_MAX_CAPACITY_BONUS,
+  BARN_RAW_MEAT_IDS,
+  BARN_SNARE_PRICE,
   BARN_SPECIES_META,
+  BARN_TRADE_ITEMS,
+  BARN_WORKER_COST,
   OGRE_MEAT_PRICES,
+  computeAnimalQuality,
+  computeBarnAnimalYield,
+  computeGrowthStage,
   createBarnAnimal,
+  createDefaultBarnMeta,
+  createDefaultLivestockStock,
   drawLivestockBarnExterior,
+  getBarnChannelPriceQuote,
+  getBarnMaxForSpecies,
+  getBarnRaidRiskPct,
   normalizeBarnAnimalsMap,
+  normalizeBarnMetaMap,
+  normalizeLivestockStock,
   serializeBarnAnimalsMap,
+  serializeBarnMetaMap,
 } from './livestockBarn';
 import type {
   BarnAnimal,
   BarnAnimalSpecies,
+  BarnChannelPriceQuote,
   BarnFeedItemId,
+  BarnLivestockStock,
   BarnMeatItemId,
+  BarnMetaState,
+  BarnRawMeatId,
+  BarnTradeChannel,
+  BarnTradeItemId,
 } from './types';
 import {
   KINGDOM_STAGE_ORDER,
@@ -907,6 +935,11 @@ export class ElariaEngine {
   private inSwampMud = false;
   private swampParticleTimer = 0;
   private livestockBarns = new Map<string, BarnAnimal[]>();
+  private livestockBarnMeta = new Map<string, BarnMetaState>();
+  private wildCaptureCooldown = 0;
+  private livestockStock: BarnLivestockStock = createDefaultLivestockStock(1);
+  private barnCapacityBonus = 0;
+  private captureRingVfx: { x: number; y: number; timer: number; success: boolean; label: string }[] = [];
   private royalGreetingCooldown = 0;
   private royalGreetingNpcCooldowns = new Map<string, number>();
   private guardAngryKingCooldown = 0;
@@ -1418,6 +1451,11 @@ export class ElariaEngine {
     this.elderDead = false;
     this.ogreAiAccum = 0;
     this.livestockBarns.clear();
+    this.livestockBarnMeta.clear();
+    this.wildCaptureCooldown = 0;
+    this.livestockStock = createDefaultLivestockStock(1);
+    this.barnCapacityBonus = 0;
+    this.captureRingVfx.length = 0;
     this.royalGuardUnits = [];
     for (let si = 0; si < this.glowingSprites.length; si++) this.glowingSprites[si].active = false;
     this.heroSkillVfx = [];
@@ -1683,6 +1721,17 @@ export class ElariaEngine {
       this.ogreRivalryCooldown = 28;
       resetCauldronCutsceneParticles();
       this.livestockBarns = normalizeBarnAnimalsMap(data.livestockBarns);
+      this.livestockBarnMeta = normalizeBarnMetaMap(data.livestockBarnMeta, this.day);
+      this.wildCaptureCooldown =
+        typeof data.wildCaptureCooldown === 'number' && Number.isFinite(data.wildCaptureCooldown)
+          ? Math.max(0, data.wildCaptureCooldown)
+          : 0;
+      this.livestockStock = normalizeLivestockStock(data.livestockStock, this.day);
+      this.barnCapacityBonus =
+        typeof data.barnCapacityBonus === 'number' && Number.isFinite(data.barnCapacityBonus)
+          ? Math.max(0, Math.min(BARN_MAX_CAPACITY_BONUS, Math.floor(data.barnCapacityBonus)))
+          : 0;
+      this.captureRingVfx.length = 0;
       this.ensureStarterLivestockBarn();
       this.resetDemonEndingCutscene();
       this.resetDemonAbductionCutscene();
@@ -2211,6 +2260,13 @@ export class ElariaEngine {
       buildingDamages: Array.from(this.buildingDamageMap.values()).map((b) => ({ ...b })),
       unlockedInteriorChests: Array.from(this.unlockedInteriorChests),
       livestockBarns: serializeBarnAnimalsMap(this.livestockBarns),
+      livestockBarnMeta: serializeBarnMetaMap(this.livestockBarnMeta),
+      wildCaptureCooldown: Math.max(0, Number(this.wildCaptureCooldown.toFixed(1))),
+      livestockStock: {
+        ...this.livestockStock,
+        exoticStock: { ...this.livestockStock.exoticStock },
+      },
+      barnCapacityBonus: this.barnCapacityBonus,
     };
   }
 
@@ -3534,6 +3590,21 @@ export class ElariaEngine {
       return true;
     }
 
+    if (slotItem === 'livestock_snare') {
+      return this.tryCaptureWildLivestock(index);
+    }
+
+    if (
+      slotItem === 'livestock_chicken_seed' ||
+      slotItem === 'livestock_cow_seed' ||
+      slotItem === 'livestock_sheep_seed' ||
+      slotItem === 'exotic_chicken_seed' ||
+      slotItem === 'exotic_cow_seed' ||
+      slotItem === 'exotic_sheep_seed'
+    ) {
+      return this.depositBarnSeed(slotItem);
+    }
+
     if (slotItem === 'inferno_flask') {
       if (this.activeInteriorId) {
         this.showToast('Bom Api Alkimia terlalu berbahaya untuk dilempar di dalam ruangan!');
@@ -3811,6 +3882,13 @@ export class ElariaEngine {
       case 'restore_energy_block': return 'Pasang';
       case 'relic_devil': return 'Panggil';
       case 'ogre_warhorn': return 'Tiup';
+      case 'livestock_snare': return 'Tangkap';
+      case 'livestock_chicken_seed':
+      case 'livestock_cow_seed':
+      case 'livestock_sheep_seed':
+      case 'exotic_chicken_seed':
+      case 'exotic_cow_seed':
+      case 'exotic_sheep_seed': return 'Ternak';
       case 'inferno_flask': return 'Lempar';
       case 'abyssal_elixir': return 'Minum';
       case 'blood_totem': return 'Aktif';
@@ -6694,6 +6772,7 @@ export class ElariaEngine {
       this.showToast(`Musim berganti menjadi ${this.season}! ${getSeasonalModifiers(this.season).ambientLabel}`);
     }
     this.regrowDailyResources();
+    this.simulateLivestockBarnsDaily();
     this.checkFiveGodsDoomDay();
     // Check 5 Secret Gods 1-day condemnation countdown
     const fgState = normalizeFiveGodsState(this.civilization.fiveGods);
@@ -11179,6 +11258,15 @@ export class ElariaEngine {
       }
       if (doneCnt >= 3) this.unlockAchievement('village_founder');
     }
+    if (this.wildCaptureCooldown > 0) {
+      this.wildCaptureCooldown = Math.max(0, this.wildCaptureCooldown - dt);
+    }
+    if (this.captureRingVfx.length > 0) {
+      for (let ci = this.captureRingVfx.length - 1; ci >= 0; ci--) {
+        this.captureRingVfx[ci].timer -= dt;
+        if (this.captureRingVfx[ci].timer <= 0) this.captureRingVfx.splice(ci, 1);
+      }
+    }
     if (!this.activeInteriorId) {
       this.updateAnimals(dt);
       this.updateMonsters(dt);
@@ -12511,7 +12599,8 @@ export class ElariaEngine {
           interpInY,
           this.dpr,
           ownerNpc,
-          intr.isLivestockBarn ? this.livestockBarns.get(intr.id) ?? [] : undefined
+          intr.isLivestockBarn ? this.livestockBarns.get(intr.id) ?? [] : undefined,
+          intr.isLivestockBarn ? this.getOrCreateBarnMeta(intr.id) : undefined
         );
         if (intr.isPrisonCell) {
           // Subtle iron cell bars along top wall & HUD reminder
@@ -13412,6 +13501,36 @@ export class ElariaEngine {
         vfx.toX !== undefined ? snapRelX(vfx.toX) : undefined,
         vfx.toY !== undefined ? snapRelY(vfx.toY) : undefined
       );
+    }
+
+    // Brief animated capture net/ring VFX for wild livestock trapping
+    if (this.captureRingVfx.length > 0) {
+      for (let ci = 0; ci < this.captureRingVfx.length; ci++) {
+        const cr = this.captureRingVfx[ci];
+        const prog = 1 - Math.max(0, Math.min(1, cr.timer / 0.85));
+        const rx = snapRelX(cr.x);
+        const ry = snapRelY(cr.y);
+        const rad = cr.success ? 10 + prog * 22 : 12 + prog * 14;
+        ctx.save();
+        ctx.strokeStyle = cr.success
+          ? `rgba(250, 204, 21, ${1 - prog})`
+          : `rgba(248, 113, 113, ${1 - prog})`;
+        ctx.lineWidth = cr.success ? 2.6 : 2;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry, rad, rad * 0.65, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        if (cr.success) {
+          ctx.strokeStyle = `rgba(254, 249, 195, ${(1 - prog) * 0.85})`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(rx - rad * 0.7, ry);
+          ctx.lineTo(rx + rad * 0.7, ry);
+          ctx.moveTo(rx, ry - rad * 0.45);
+          ctx.lineTo(rx, ry + rad * 0.45);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // Friendly Mythic Night Guide (Luminous Stag) & Glowing Sprites/Butterflies
@@ -21102,6 +21221,27 @@ export class ElariaEngine {
         if (!this.activeInteriorId) return null;
         const intr = this.interiors.get(this.activeInteriorId);
         if (!intr || !intr.isLivestockBarn) return null;
+        const meta = this.getOrCreateBarnMeta(intr.id);
+        this.syncBarnQuotaDay(meta);
+        const bmHeat = this.getAverageBlackMarketHeat();
+        const empireRel = this.ecosystem.empire?.empireRelation ?? 0;
+        const warActive = this.isBarnWarContextActive();
+        const ogreHostile = Boolean(this.ogreVillageState.hostileToEmpire || this.ogreVillageState.warActive);
+        const prices = {} as Record<BarnTradeItemId, BarnChannelPriceQuote>;
+        for (const itemId of BARN_TRADE_ITEMS) {
+          const freshPct =
+            itemId === 'chicken_meat' || itemId === 'beef' || itemId === 'mutton' || itemId === 'raw_meat'
+              ? meta.freshness[itemId]
+              : 100;
+          prices[itemId] = getBarnChannelPriceQuote(itemId, ITEMS[itemId].sellPrice || 12, {
+            empireRelation: empireRel,
+            blackMarketHeat: bmHeat,
+            ogreHostile,
+            warActive,
+            season: this.season,
+            freshnessPct: freshPct,
+          });
+        }
         return {
           interiorId: intr.id,
           name: intr.name,
@@ -21109,6 +21249,56 @@ export class ElariaEngine {
           leafCount: this.countItem('leaf'),
           flowerCount: this.countItem('wildflower'),
           feedCount: this.countItem('animal_feed'),
+          premiumFeedCount: this.countItem('premium_feed'),
+          tonicCount: this.countItem('livestock_tonic'),
+          saltCount: this.countItem('sea_salt'),
+          herbCount: this.countItem('medicinal_herb'),
+          woodCount: this.countItem('wood'),
+          leatherCount: this.countItem('leather'),
+          woolCount: this.countItem('wool'),
+          humanFleshCount: this.countItem('human_flesh'),
+          meta: { ...meta, freshness: { ...meta.freshness } },
+          empireQuotaLeft: Math.max(0, BARN_EMPIRE_DAILY_QUOTA - meta.empireQuotaUsed),
+          empireQuotaMax: BARN_EMPIRE_DAILY_QUOTA,
+          blackMarketHeat: bmHeat,
+          ogreHostile,
+          warActive,
+          raidRiskPct: getBarnRaidRiskPct(meta, warActive, ogreHostile, this.weather, isNightHour(this.minute)),
+          weatherLabel:
+            this.weather === 'storm'
+              ? 'Badai'
+              : this.weather === 'snow'
+                ? 'Salju'
+                : this.weather === 'rain'
+                  ? 'Hujan'
+                  : this.weather === 'fog'
+                    ? 'Kabut'
+                    : 'Cerah',
+          empireRelation: empireRel,
+          villageReputation: this.village.reputation,
+          prices,
+          snareCount: this.countItem('livestock_snare'),
+          wildCaptureCooldownSec: Math.ceil(this.wildCaptureCooldown),
+          livestockStock: {
+            ...this.livestockStock,
+            exoticStock: { ...this.livestockStock.exoticStock },
+          },
+          barnCapacityBonus: this.barnCapacityBonus,
+          barnCapacityPerSpecies: {
+            chicken: getBarnMaxForSpecies('chicken', this.barnCapacityBonus),
+            cow: getBarnMaxForSpecies('cow', this.barnCapacityBonus),
+            sheep: getBarnMaxForSpecies('sheep', this.barnCapacityBonus),
+          },
+          barnExpandCost:
+            this.barnCapacityBonus < BARN_MAX_CAPACITY_BONUS ? BARN_EXPAND_COSTS[this.barnCapacityBonus] : 0,
+          seedCounts: {
+            chicken: this.countItem('livestock_chicken_seed'),
+            cow: this.countItem('livestock_cow_seed'),
+            sheep: this.countItem('livestock_sheep_seed'),
+            exoticChicken: this.countItem('exotic_chicken_seed'),
+            exoticCow: this.countItem('exotic_cow_seed'),
+            exoticSheep: this.countItem('exotic_sheep_seed'),
+          },
         };
       })(),
       showPerfOverlay: this.showPerfOverlay,
@@ -24213,6 +24403,412 @@ export class ElariaEngine {
     ]);
   }
 
+  private getOrCreateBarnMeta(interiorId: string): BarnMetaState {
+    let meta = this.livestockBarnMeta.get(interiorId);
+    if (!meta) {
+      meta = createDefaultBarnMeta(this.day);
+      this.livestockBarnMeta.set(interiorId, meta);
+    }
+    return meta;
+  }
+
+  private syncBarnQuotaDay(meta: BarnMetaState): void {
+    if (meta.empireQuotaDay !== this.day) {
+      meta.empireQuotaDay = this.day;
+      meta.empireQuotaUsed = 0;
+    }
+  }
+
+  private getAverageBlackMarketHeat(): number {
+    const sites = this.ecosystem.blackMarket?.sites ?? [];
+    if (sites.length === 0) return 10;
+    let sum = 0;
+    for (const s of sites) sum += s.heat ?? 0;
+    return Math.round(sum / sites.length);
+  }
+
+  private isBarnWarContextActive(): boolean {
+    return Boolean(this.village.raidActive || this.ogreVillageState.warActive || this.ogreVillageState.activeRivalryWar);
+  }
+
+  private getTotalBarnAnimalCount(): number {
+    let total = 0;
+    for (const list of this.livestockBarns.values()) total += list.length;
+    return total;
+  }
+
+  private simulateLivestockBarnsDaily(): void {
+    const extremeWeather = this.weather === 'storm' || this.weather === 'snow' || this.season === 'Winter';
+    const warActive = this.isBarnWarContextActive();
+    const ogreHostile = Boolean(this.ogreVillageState.hostileToEmpire || this.ogreVillageState.warActive);
+    let summaryNote = '';
+
+    for (const [barnId, list] of this.livestockBarns.entries()) {
+      const meta = this.getOrCreateBarnMeta(barnId);
+      if (meta.lastDailyDay === this.day) continue;
+      meta.lastDailyDay = this.day;
+      this.syncBarnQuotaDay(meta);
+
+      // 1. Cleanliness decay (NPC auto-care keeps barn much cleaner!)
+      const decay = Math.max(4, list.length * 4 + (extremeWeather ? 5 : 2) - (meta.workerAutoCare ? 14 : 0));
+      meta.cleanliness = Math.max(0, Math.min(100, meta.cleanliness - decay));
+      if (meta.workerAutoCare && meta.cleanliness < 60) {
+        meta.cleanliness = Math.min(78, meta.cleanliness + 18);
+      }
+
+      // 2. Animal growth, health, sickness & quality drift
+      let newlySick = 0;
+      for (const a of list) {
+        const sp = BARN_SPECIES_META[a.species];
+        const ageDays = Math.max(0, this.day - a.addedDay);
+        const curWeight = typeof a.weightKg === 'number' ? a.weightKg : sp.baseWeightKg * 1.5;
+        const growStep = a.sick ? 0 : sp.baseWeightKg * (meta.cleanliness >= 65 ? 0.16 : 0.06);
+        a.weightKg = Number(Math.min(sp.maxWeightKg, curWeight + growStep).toFixed(1));
+        a.growthStage = computeGrowthStage(a.species, a.weightKg, ageDays);
+
+        let health = typeof a.health === 'number' ? a.health : 86;
+        if (meta.cleanliness < 40) health -= 12;
+        else if (meta.cleanliness >= 75) health += 4;
+        if (extremeWeather && !meta.workerAutoCare) health -= 6;
+        if (a.sick) health -= 10;
+
+        // Sickness trigger from dirty barn or harsh weather (swamp variants resist disease!)
+        if (!a.sick) {
+          let sickChance =
+            (meta.cleanliness < 35 ? 0.32 : meta.cleanliness < 55 ? 0.1 : 0.01) +
+            (extremeWeather ? 0.1 : 0) -
+            (meta.workerAutoCare ? 0.08 : 0);
+          if (a.variant === 'swamp') sickChance *= 0.45;
+          if (sickChance > 0 && Math.random() < sickChance) {
+            a.sick = true;
+            newlySick++;
+          }
+        }
+        a.health = Math.max(15, Math.min(100, Math.round(health)));
+        a.quality = computeAnimalQuality(a.qualityPoints ?? 1, a.health, Boolean(a.sick));
+      }
+
+      // 3. Raw meat freshness decay (salted/smoked goods never spoil!)
+      let spoiledCount = 0;
+      for (const rid of BARN_RAW_MEAT_IDS) {
+        const held = this.countItem(rid);
+        if (held > 0) {
+          const drop = this.season === 'Winter' ? 12 : this.season === 'Summer' ? 28 : 20;
+          meta.freshness[rid] = Math.max(0, meta.freshness[rid] - drop);
+          if (meta.freshness[rid] <= 0) {
+            const lose = Math.max(1, Math.floor(held * 0.35));
+            this.consumeItem(rid, lose);
+            spoiledCount += lose;
+            meta.freshness[rid] = 55;
+          }
+        } else {
+          meta.freshness[rid] = 100;
+        }
+      }
+
+      // 4. Night/war livestock theft & Ogre raid risk
+      let eventLine = '';
+      if (list.length > 1) {
+        const risk = getBarnRaidRiskPct(meta, warActive, ogreHostile, this.weather, true) / 100;
+        if (Math.random() < risk) {
+          if (meta.guardLevel >= 2 || (meta.guardLevel === 1 && Math.random() < 0.58)) {
+            meta.raidsPrevented += 1;
+            eventLine = 'Penjaga berhasil menggagalkan pencurian ternak malam tadi!';
+          } else {
+            const targetIdx = list.findIndex((x) => !x.ready) !== -1 ? list.findIndex((x) => !x.ready) : list.length - 1;
+            const stolen = list.splice(targetIdx, 1)[0];
+            meta.stolenTotal += 1;
+            eventLine = warActive || ogreHostile
+              ? `Penjarahan! ${stolen.name} (${BARN_SPECIES_META[stolen.species].label}) hilang saat gejolak malam.`
+              : `Pencuri malam membawa kabur ${stolen.name} (${BARN_SPECIES_META[stolen.species].label})!`;
+          }
+        }
+      }
+
+      if (eventLine) {
+        meta.lastEventNote = eventLine;
+        summaryNote = eventLine;
+      } else if (newlySick > 0) {
+        meta.lastEventNote = `${newlySick} ternak sakit akibat kandang kotor/cuaca buruk. Segera obati!`;
+        summaryNote = meta.lastEventNote;
+      } else if (spoiledCount > 0) {
+        meta.lastEventNote = `${spoiledCount} daging mentah membusuk! Asinkan atau asap agar awet.`;
+        summaryNote = meta.lastEventNote;
+      } else if (meta.cleanliness < 40) {
+        meta.lastEventNote = 'Kandang kotor! Bersihkan agar ternak tidak sakit.';
+      } else {
+        meta.lastEventNote = 'Kandang aman & terjaga.';
+      }
+    }
+
+    if (summaryNote) {
+      this.showToast(`Kandang Ternak: ${summaryNote}`);
+    }
+
+    // Daily restock for village livestock market & rare Black Market exotic stock
+    if (this.livestockStock.lastRestockDay !== this.day) {
+      this.livestockStock.chicken = 4;
+      this.livestockStock.cow = 2;
+      this.livestockStock.sheep = 3;
+      this.livestockStock.lastRestockDay = this.day;
+    }
+    if (this.day - this.livestockStock.exoticStock.lastRestockDay >= 2) {
+      this.livestockStock.exoticStock.chicken = 1 + (this.day % 2);
+      this.livestockStock.exoticStock.cow = 1;
+      this.livestockStock.exoticStock.sheep = 1 + (this.day % 2 === 0 ? 1 : 0);
+      this.livestockStock.exoticStock.lastRestockDay = this.day;
+    }
+  }
+
+  private getTargetLivestockBarnId(): string | null {
+    if (this.activeInteriorId && this.interiors.get(this.activeInteriorId)?.isLivestockBarn) {
+      return this.activeInteriorId;
+    }
+    for (const [id, intr] of this.interiors.entries()) {
+      if (intr.isLivestockBarn) return id;
+    }
+    return null;
+  }
+
+  public tryCaptureWildLivestock(slotIndex?: number): boolean {
+    if (this.activeInteriorId) {
+      this.showToast('Gunakan Jerat Ternak di alam liar (hutan, padang rumput, atau Rawa Becek)!');
+      return false;
+    }
+    if (this.wildCaptureCooldown > 0) {
+      this.showToast(`Jerat masih disiapkan (${Math.ceil(this.wildCaptureCooldown)}d).`);
+      return false;
+    }
+    const idx =
+      typeof slotIndex === 'number'
+        ? slotIndex
+        : this.inventory.findIndex((s) => s && s.item === 'livestock_snare' && s.count > 0);
+    if (idx < 0 || !this.inventory[idx] || this.inventory[idx]!.item !== 'livestock_snare') {
+      this.showToast('Kamu tidak membawa Jerat Ternak! Beli di Kelola Ternak atau buat di Craft.');
+      return false;
+    }
+
+    let bestIdx = -1;
+    let bestDist = 92;
+    for (let i = 0; i < this.animals.length; i++) {
+      const a = this.animals[i];
+      if (a.kind !== 'chicken' && a.kind !== 'wild_cow' && a.kind !== 'wild_sheep') continue;
+      const d = Math.hypot(a.x - this.player.x, a.y - this.player.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx === -1) {
+      this.showToast('Tidak ada Ayam Hutan, Sapi Liar, atau Domba Liar di dekatmu!');
+      return false;
+    }
+
+    const target = this.animals[bestIdx];
+    const species: BarnAnimalSpecies =
+      target.kind === 'wild_cow' ? 'cow' : target.kind === 'wild_sheep' ? 'sheep' : 'chicken';
+    const variant: 'normal' | 'swamp' | 'exotic' = target.variant === 'swamp' ? 'swamp' : target.variant === 'exotic' ? 'exotic' : 'normal';
+    const hpRatio = target.hp / Math.max(1, target.maxHp);
+    const hasBoots = this.countItem('swamp_boots') > 0 && variant === 'swamp';
+    const baseChance = species === 'chicken' ? 0.72 : species === 'sheep' ? 0.62 : 0.52;
+    const chance = Math.min(0.95, baseChance + (1 - hpRatio) * 0.25 + (hasBoots ? 0.12 : 0));
+
+    this.removeItemAt(idx, 1);
+
+    if (Math.random() <= chance) {
+      this.animals.splice(bestIdx, 1);
+      this.wildCaptureCooldown = 6;
+      this.captureRingVfx.push({ x: target.x, y: target.y - 6, timer: 0.85, success: true, label: 'TERTANGKAP!' });
+      sound.playAchievement();
+
+      const barnId = this.getTargetLivestockBarnId();
+      const maxCap = getBarnMaxForSpecies(species, this.barnCapacityBonus);
+      const barnList = barnId ? this.livestockBarns.get(barnId) ?? [] : null;
+      const curCount = barnList ? barnList.filter((b) => b.species === species).length : 0;
+
+      if (barnId && barnList && curCount < maxCap && this.getTotalBarnAnimalCount() < BARN_GLOBAL_POP_CAP) {
+        const caught = createBarnAnimal(species, this.day, curCount, { variant });
+        barnList.push(caught);
+        this.livestockBarns.set(barnId, barnList);
+        const vLabel = variant === 'swamp' ? ' Rawa (Tahan Penyakit!)' : variant === 'exotic' ? ' Langka!' : '';
+        this.spawnFloatingText(target.x, target.y - 26, `TERTANGKAP!`, '#fde047');
+        this.showToast(`Berhasil menangkap ${BARN_SPECIES_META[species].label}${vLabel} → langsung masuk Bangunan Ternak!`);
+      } else {
+        const seedItem =
+          variant === 'exotic'
+            ? species === 'cow'
+              ? 'exotic_cow_seed'
+              : species === 'sheep'
+                ? 'exotic_sheep_seed'
+                : 'exotic_chicken_seed'
+            : species === 'cow'
+              ? 'livestock_cow_seed'
+              : species === 'sheep'
+                ? 'livestock_sheep_seed'
+                : 'livestock_chicken_seed';
+        this.addItem(seedItem, 1, false);
+        this.spawnFloatingText(target.x, target.y - 26, `MASUK TAS`, '#86efac');
+        this.showToast(`Berhasil menangkap ${BARN_SPECIES_META[species].label}! Kandang penuh/belum ada → disimpan sebagai Bibit di tas.`);
+      }
+    } else {
+      this.wildCaptureCooldown = 3;
+      target.fleeTimer = 4.5;
+      this.captureRingVfx.push({ x: target.x, y: target.y - 6, timer: 0.7, success: false, label: 'LEPAS!' });
+      sound.playHit();
+      this.spawnFloatingText(target.x, target.y - 26, 'LEPAS!', '#fca5a5');
+      this.showToast(`${BARN_SPECIES_META[species].label} liar lolos dari jerat! Coba lagi atau kurangi HP-nya sedikit.`);
+    }
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public buyLivestockSnare(count = 1): boolean {
+    const total = BARN_SNARE_PRICE * count;
+    if (this.player.coins < total) {
+      this.showToast(`Butuh ${total}g untuk membeli ${count}× Jerat Ternak.`);
+      return false;
+    }
+    const added = this.addItem('livestock_snare', count, false);
+    if (added <= 0) {
+      this.showToast('Inventory penuh!');
+      return false;
+    }
+    this.player.coins -= total;
+    sound.playCoin();
+    this.showToast(`Membeli ${count}× Jerat Ternak (-${total}g). Tekan USE dekat hewan liar!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public expandBarnCapacity(): boolean {
+    if (this.barnCapacityBonus >= BARN_MAX_CAPACITY_BONUS) {
+      this.showToast(`Kapasitas kandang sudah maksimal (+${BARN_MAX_CAPACITY_BONUS} per spesies).`);
+      return false;
+    }
+    const cost = BARN_EXPAND_COSTS[this.barnCapacityBonus];
+    if (this.player.coins < cost) {
+      this.showToast(`Butuh ${cost}g untuk memperluas kapasitas kandang (+1 per spesies).`);
+      return false;
+    }
+    this.player.coins -= cost;
+    this.barnCapacityBonus += 1;
+    sound.playAchievement();
+    this.showToast(`Kandang diperluas! Kapasitas +1 per spesies (total bonus +${this.barnCapacityBonus}).`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public buyLivestockSeed(species: BarnAnimalSpecies, isExotic = false): boolean {
+    const meta = BARN_SPECIES_META[species];
+    const price = isExotic ? BARN_EXOTIC_PRICES[species] : meta.buyPrice;
+    const stockPool = isExotic ? this.livestockStock.exoticStock : this.livestockStock;
+    if (stockPool[species] <= 0) {
+      this.showToast(
+        isExotic
+          ? `Stok langka ${meta.label} di Pasar Gelap habis! Tunggu restock.`
+          : `Stok bibit ${meta.label} hari ini habis! Tunggu besok pagi.`
+      );
+      return false;
+    }
+    if (this.player.coins < price) {
+      this.showToast(`Gold tidak cukup! Butuh ${price}g.`);
+      return false;
+    }
+
+    const seedItem = isExotic
+      ? species === 'cow'
+        ? 'exotic_cow_seed'
+        : species === 'sheep'
+          ? 'exotic_sheep_seed'
+          : 'exotic_chicken_seed'
+      : species === 'cow'
+        ? 'livestock_cow_seed'
+        : species === 'sheep'
+          ? 'livestock_sheep_seed'
+          : 'livestock_chicken_seed';
+
+    // Prefer inserting straight into open barn when inside & has capacity; otherwise deliver seed item to inventory
+    const barnId = this.activeInteriorId && this.interiors.get(this.activeInteriorId)?.isLivestockBarn ? this.activeInteriorId : null;
+    if (barnId) {
+      const list = this.livestockBarns.get(barnId) ?? [];
+      const curCount = list.filter((a) => a.species === species).length;
+      const maxCap = getBarnMaxForSpecies(species, this.barnCapacityBonus);
+      if (curCount < maxCap && this.getTotalBarnAnimalCount() < BARN_GLOBAL_POP_CAP) {
+        this.player.coins -= price;
+        stockPool[species] -= 1;
+        const animal = createBarnAnimal(species, this.day, curCount, { variant: isExotic ? 'exotic' : 'normal' });
+        list.push(animal);
+        this.livestockBarns.set(barnId, list);
+        sound.playCoin();
+        this.showToast(
+          `${isExotic ? '★ Langka! ' : ''}${meta.label} "${animal.name}" langsung masuk ke kandang (-${price}g).`
+        );
+        void this.saveGame();
+        this.emitHud();
+        return true;
+      }
+    }
+
+    const added = this.addItem(seedItem, 1, false);
+    if (added <= 0) {
+      this.showToast('Kandang penuh & inventory penuh!');
+      return false;
+    }
+    this.player.coins -= price;
+    stockPool[species] -= 1;
+    sound.playCoin();
+    this.showToast(`Membeli 1× ${ITEMS[seedItem].name} (-${price}g)! Masukkan lewat panel Kelola Ternak.`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public depositBarnSeed(
+    seedItem:
+      | 'livestock_chicken_seed'
+      | 'livestock_cow_seed'
+      | 'livestock_sheep_seed'
+      | 'exotic_chicken_seed'
+      | 'exotic_cow_seed'
+      | 'exotic_sheep_seed'
+  ): boolean {
+    if (this.countItem(seedItem) <= 0) {
+      this.showToast(`Tidak ada ${ITEMS[seedItem].name} di tas!`);
+      return false;
+    }
+    const barnId = this.getTargetLivestockBarnId();
+    if (!barnId) {
+      this.showToast('Bangun atau masuk ke Bangunan Ternak terlebih dahulu!');
+      return false;
+    }
+    const isExotic = seedItem.startsWith('exotic_');
+    const species: BarnAnimalSpecies =
+      seedItem.includes('cow') ? 'cow' : seedItem.includes('sheep') ? 'sheep' : 'chicken';
+    const list = this.livestockBarns.get(barnId) ?? [];
+    const curCount = list.filter((a) => a.species === species).length;
+    const maxCap = getBarnMaxForSpecies(species, this.barnCapacityBonus);
+    if (curCount >= maxCap) {
+      this.showToast(`Kandang ${BARN_SPECIES_META[species].label} penuh (${curCount}/${maxCap}). Perluas kapasitas kandang!`);
+      return false;
+    }
+    if (this.getTotalBarnAnimalCount() >= BARN_GLOBAL_POP_CAP) {
+      this.showToast(`Batas populasi ternak global (${BARN_GLOBAL_POP_CAP}) tercapai!`);
+      return false;
+    }
+    this.consumeItem(seedItem, 1);
+    const animal = createBarnAnimal(species, this.day, curCount, { variant: isExotic ? 'exotic' : 'normal' });
+    list.push(animal);
+    this.livestockBarns.set(barnId, list);
+    sound.playAchievement();
+    this.showToast(`${BARN_SPECIES_META[species].emoji} "${animal.name}" dimasukkan ke Bangunan Ternak!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
   public addBarnAnimal(species: BarnAnimalSpecies): boolean {
     if (!this.activeInteriorId) return false;
     const intr = this.interiors.get(this.activeInteriorId);
@@ -24220,8 +24816,13 @@ export class ElariaEngine {
     const list = this.livestockBarns.get(intr.id) ?? [];
     const meta = BARN_SPECIES_META[species];
     const currentCount = list.filter((a) => a.species === species).length;
-    if (currentCount >= meta.maxPerBarn) {
-      this.showToast(`Kandang ${meta.label} sudah penuh (${meta.maxPerBarn}/${meta.maxPerBarn})!`);
+    const maxCap = getBarnMaxForSpecies(species, this.barnCapacityBonus);
+    if (currentCount >= maxCap) {
+      this.showToast(`Kandang ${meta.label} sudah penuh (${currentCount}/${maxCap})! Perluas kapasitas di tab Bibit.`);
+      return false;
+    }
+    if (this.getTotalBarnAnimalCount() >= BARN_GLOBAL_POP_CAP) {
+      this.showToast(`Batas populasi ternak global (${BARN_GLOBAL_POP_CAP}) tercapai agar save tetap ringan!`);
       return false;
     }
     if (this.player.coins < meta.buyPrice) {
@@ -24233,30 +24834,53 @@ export class ElariaEngine {
     list.push(animal);
     this.livestockBarns.set(intr.id, list);
     sound.playCoin();
-    this.showToast(`${meta.emoji} ${meta.label} "${animal.name}" dimasukkan ke Bangunan Ternak!`);
+    this.showToast(`${meta.emoji} ${meta.label} "${animal.name}" (${animal.sex === 'F' ? 'Betina' : 'Jantan'}) masuk kandang!`);
     void this.saveGame();
     this.emitHud();
     return true;
   }
 
-  public buyBarnFeedFromNpc(count = 1): boolean {
-    const unitPrice = BARN_FEED_META.animal_feed.buyPrice ?? 10;
+  public buyBarnFeedFromNpc(
+    count = 1,
+    itemId: 'animal_feed' | 'premium_feed' | 'livestock_tonic' | 'sea_salt' = 'animal_feed'
+  ): boolean {
+    const unitPrice =
+      itemId === 'animal_feed'
+        ? BARN_FEED_META.animal_feed.buyPrice ?? 10
+        : itemId === 'premium_feed'
+          ? BARN_FEED_META.premium_feed.buyPrice ?? 24
+          : itemId === 'livestock_tonic'
+            ? ITEMS.livestock_tonic.buyPrice ?? 30
+            : Math.max(8, ITEMS.sea_salt.buyPrice ?? 12);
     const total = unitPrice * count;
     if (this.player.coins < total) {
-      this.showToast(`Gold tidak cukup! Butuh ${total}g untuk ${count}× Pakan Ternak.`);
+      this.showToast(`Gold tidak cukup! Butuh ${total}g untuk ${count}× ${ITEMS[itemId].name}.`);
       return false;
     }
-    const added = this.addItem('animal_feed', count, false);
+    const added = this.addItem(itemId, count, false);
     if (added <= 0) {
       this.showToast('Inventory penuh!');
       return false;
     }
     this.player.coins -= total;
     sound.playCoin();
-    this.showToast(`Membeli ${count}× Pakan Ternak dari NPC Peternak (-${total}g).`);
+    this.showToast(`Membeli ${count}× ${ITEMS[itemId].name} dari NPC Peternak (-${total}g).`);
     void this.saveGame();
     this.emitHud();
     return true;
+  }
+
+  private applyFeedEffects(animal: BarnAnimal, feedItem: BarnFeedItemId): void {
+    const f = BARN_FEED_META[feedItem];
+    const sp = BARN_SPECIES_META[animal.species];
+    animal.fed = Math.min(animal.feedsNeeded, animal.fed + f.feedPower);
+    const curW = typeof animal.weightKg === 'number' ? animal.weightKg : sp.baseWeightKg * 1.5;
+    animal.weightKg = Number(Math.min(sp.maxWeightKg, curW + sp.baseWeightKg * f.weightBonusRatio).toFixed(1));
+    animal.qualityPoints = Math.min(12, (animal.qualityPoints ?? 1) + f.qualityBonus);
+    animal.health = Math.min(100, (animal.health ?? 86) + f.healthBonus);
+    animal.growthStage = computeGrowthStage(animal.species, animal.weightKg, Math.max(0, this.day - animal.addedDay));
+    animal.quality = computeAnimalQuality(animal.qualityPoints, animal.health, Boolean(animal.sick));
+    if (animal.fed >= animal.feedsNeeded) animal.ready = true;
   }
 
   public feedBarnAnimal(animalId: string, feedItem: BarnFeedItemId): boolean {
@@ -24267,7 +24891,7 @@ export class ElariaEngine {
     const animal = list.find((a) => a.id === animalId);
     if (!animal) return false;
     if (animal.ready) {
-      this.showToast(`${animal.name} sudah kenyang & siap diambil dagingnya!`);
+      this.showToast(`${animal.name} sudah kenyang & siap dipanen!`);
       return false;
     }
     if (this.countItem(feedItem) <= 0) {
@@ -24275,14 +24899,12 @@ export class ElariaEngine {
       return false;
     }
     this.consumeItem(feedItem, 1);
-    const power = BARN_FEED_META[feedItem].feedPower;
-    animal.fed = Math.min(animal.feedsNeeded, animal.fed + power);
-    if (animal.fed >= animal.feedsNeeded) animal.ready = true;
+    this.applyFeedEffects(animal, feedItem);
     sound.playEat();
     this.showToast(
       animal.ready
-        ? `${animal.name} sudah kenyang & siap panen daging!`
-        : `Memberi makan ${animal.name} dengan ${ITEMS[feedItem].name} (${animal.fed}/${animal.feedsNeeded}).`
+        ? `${animal.name} siap panen! Kualitas: ${(animal.quality ?? 'normal').toUpperCase()} (${animal.weightKg}kg).`
+        : `${animal.name} diberi ${ITEMS[feedItem].name} (${animal.fed}/${animal.feedsNeeded}, ${animal.weightKg}kg).`
     );
     void this.saveGame();
     this.emitHud();
@@ -24299,8 +24921,7 @@ export class ElariaEngine {
       if (a.ready) continue;
       if (this.countItem(feedItem) <= 0) break;
       this.consumeItem(feedItem, 1);
-      a.fed = Math.min(a.feedsNeeded, a.fed + BARN_FEED_META[feedItem].feedPower);
-      if (a.fed >= a.feedsNeeded) a.ready = true;
+      this.applyFeedEffects(a, feedItem);
       fedCount++;
     }
     if (fedCount === 0) {
@@ -24308,7 +24929,227 @@ export class ElariaEngine {
       return false;
     }
     sound.playEat();
-    this.showToast(`Memberi makan ${fedCount} hewan dengan ${ITEMS[feedItem].name}!`);
+    this.showToast(`Memberi makan ${fedCount} hewan dengan ${ITEMS[feedItem].name} (${BARN_FEED_META[feedItem].tag})!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public cleanLivestockBarn(): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const meta = this.getOrCreateBarnMeta(intr.id);
+    if (meta.cleanliness >= 98) {
+      this.showToast('Kandang sudah sangat bersih!');
+      return false;
+    }
+    if (this.player.stamina >= 12) {
+      this.player.stamina -= 12;
+      meta.cleanliness = 100;
+      meta.lastEventNote = 'Kandang baru dibersihkan. Risiko penyakit turun!';
+      sound.playClick();
+      this.showToast('Kandang dibersihkan sampai kinclong (-12 Stamina).');
+    } else if (this.player.coins >= 8) {
+      this.player.coins -= 8;
+      meta.cleanliness = 100;
+      meta.lastEventNote = 'NPC Peternak membantu membersihkan kandang.';
+      sound.playCoin();
+      this.showToast('NPC Peternak membersihkan kandang (-8g).');
+    } else {
+      this.showToast('Butuh 12 Stamina atau 8g untuk membersihkan kandang.');
+      return false;
+    }
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public treatBarnAnimal(animalId: string): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    const animal = list.find((a) => a.id === animalId);
+    if (!animal) return false;
+    if (!animal.sick && (animal.health ?? 100) >= 92) {
+      this.showToast(`${animal.name} sudah sehat!`);
+      return false;
+    }
+    let used = '';
+    if (this.countItem('livestock_tonic') > 0) {
+      this.consumeItem('livestock_tonic', 1);
+      used = 'Obat Ternak';
+      animal.sick = false;
+      animal.health = 100;
+    } else if (this.countItem('medicinal_herb') > 0) {
+      this.consumeItem('medicinal_herb', 1);
+      used = 'Herbal Obat';
+      animal.sick = false;
+      animal.health = Math.min(100, (animal.health ?? 50) + 42);
+    } else if (this.player.coins >= 22) {
+      this.player.coins -= 22;
+      used = 'Tabib Ternak (22g)';
+      animal.sick = false;
+      animal.health = 95;
+    } else {
+      this.showToast('Butuh Obat Ternak, Herbal Obat, atau 22g untuk mengobati!');
+      return false;
+    }
+    animal.quality = computeAnimalQuality(animal.qualityPoints ?? 1, animal.health, Boolean(animal.sick));
+    sound.playEat();
+    this.showToast(`${animal.name} berhasil diobati memakai ${used}! Kesehatan ${animal.health}%.`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public breedBarnAnimals(species: BarnAnimalSpecies): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const list = this.livestockBarns.get(intr.id) ?? [];
+    const sp = BARN_SPECIES_META[species];
+    const same = list.filter((a) => a.species === species);
+    const maxCap = getBarnMaxForSpecies(species, this.barnCapacityBonus);
+    if (same.length >= maxCap) {
+      this.showToast(`Populasi ${sp.label} di kandang sudah penuh (${same.length}/${maxCap}).`);
+      return false;
+    }
+    if (this.getTotalBarnAnimalCount() >= BARN_GLOBAL_POP_CAP) {
+      this.showToast(`Batas populasi global (${BARN_GLOBAL_POP_CAP}) tercapai.`);
+      return false;
+    }
+    const eligibleM = same.find(
+      (a) => a.sex === 'M' && !a.sick && (a.health ?? 80) >= 65 && (a.breedCooldownDay ?? 0) <= this.day
+    );
+    const eligibleF = same.find(
+      (a) => a.sex === 'F' && !a.sick && (a.health ?? 80) >= 65 && (a.breedCooldownDay ?? 0) <= this.day
+    );
+    if (!eligibleM || !eligibleF) {
+      this.showToast(`Butuh 1 Jantan (♂) & 1 Betina (♀) ${sp.label} sehat yang tidak dalam cooldown.`);
+      return false;
+    }
+    eligibleM.breedCooldownDay = this.day + BARN_BREED_COOLDOWN_DAYS;
+    eligibleF.breedCooldownDay = this.day + BARN_BREED_COOLDOWN_DAYS;
+    const babySex: 'M' | 'F' = Math.random() < 0.5 ? 'F' : 'M';
+    const baby = createBarnAnimal(species, this.day, same.length, { isOffspring: true, sex: babySex });
+    list.push(baby);
+    this.livestockBarns.set(intr.id, list);
+    const meta = this.getOrCreateBarnMeta(intr.id);
+    meta.lastEventNote = `Anak ${sp.label} "${baby.name}" lahir di kandang!`;
+    sound.playAchievement();
+    this.showToast(`Selamat! Anak ${sp.label} "${baby.name}" (${babySex === 'F' ? '♀' : '♂'}) lahir!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public upgradeBarnSecurity(): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const meta = this.getOrCreateBarnMeta(intr.id);
+    if (meta.guardLevel >= 2) {
+      this.showToast('Penjagaan kandang sudah maksimal (Lv.2).');
+      return false;
+    }
+    const nextLvl = meta.guardLevel + 1;
+    const cost = BARN_GUARD_COSTS[nextLvl];
+    if (this.player.coins < cost) {
+      this.showToast(`Gold tidak cukup! Butuh ${cost}g untuk Penjaga Kandang Lv.${nextLvl}.`);
+      return false;
+    }
+    this.player.coins -= cost;
+    meta.guardLevel = nextLvl;
+    meta.lastEventNote = nextLvl === 1 ? 'Pekerja malam menjaga kandang.' : 'Penjaga bersenjata mengamankan kandang!';
+    sound.playCoin();
+    this.showToast(`Keamanan kandang naik ke Lv.${nextLvl}! Risiko pencurian/penjarahan turun drastis.`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public toggleBarnWorkerCare(): boolean {
+    if (!this.activeInteriorId) return false;
+    const intr = this.interiors.get(this.activeInteriorId);
+    if (!intr?.isLivestockBarn) return false;
+    const meta = this.getOrCreateBarnMeta(intr.id);
+    if (meta.workerAutoCare) {
+      this.showToast('Perawat NPC Peternak sudah aktif menjaga kebersihan & kesehatan kandang.');
+      return true;
+    }
+    if (this.player.coins < BARN_WORKER_COST) {
+      this.showToast(`Butuh ${BARN_WORKER_COST}g untuk menyewa bantuan rutin NPC Peternak.`);
+      return false;
+    }
+    this.player.coins -= BARN_WORKER_COST;
+    meta.workerAutoCare = true;
+    meta.lastEventNote = 'NPC Peternak aktif merawat kebersihan & mengurangi penyakit.';
+    sound.playCoin();
+    this.showToast(`NPC Peternak kini merawat kandang rutin (-${BARN_WORKER_COST}g)!`);
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public processBarnProduct(
+    recipe: 'salt_meat' | 'smoke_meat' | 'cure_hide',
+    rawMeat?: BarnRawMeatId
+  ): boolean {
+    if (recipe === 'cure_hide') {
+      const hasLeather = this.countItem('leather') > 0;
+      const hasWool = this.countItem('wool') >= 2;
+      if (!hasLeather && !hasWool) {
+        this.showToast('Butuh 1× Kulit atau 2× Wol untuk membuat Kulit Olahan.');
+        return false;
+      }
+      if (this.countItem('sea_salt') <= 0) {
+        this.showToast('Butuh 1× Garam Laut (bisa dibeli dari NPC Peternak).');
+        return false;
+      }
+      if (hasLeather) this.consumeItem('leather', 1);
+      else this.consumeItem('wool', 2);
+      this.consumeItem('sea_salt', 1);
+      this.addItem('cured_hide', 1, false);
+      sound.playCraft();
+      this.showToast('Mengolah bahan menjadi 1× Kulit Olahan!');
+      void this.saveGame();
+      this.emitHud();
+      return true;
+    }
+
+    const chosen: BarnRawMeatId | undefined = rawMeat
+      ? this.countItem(rawMeat) > 0
+        ? rawMeat
+        : undefined
+      : BARN_RAW_MEAT_IDS.find((id) => this.countItem(id) > 0);
+    if (!chosen) {
+      this.showToast('Tidak ada daging mentah di inventory untuk diawetkan!');
+      return false;
+    }
+
+    if (recipe === 'salt_meat') {
+      if (this.countItem('sea_salt') <= 0) {
+        this.showToast('Butuh 1× Garam Laut untuk pengasinan daging!');
+        return false;
+      }
+      this.consumeItem(chosen, 1);
+      this.consumeItem('sea_salt', 1);
+      this.addItem('salted_meat', 1, false);
+      sound.playCraft();
+      this.showToast(`Mengasinkan 1× ${ITEMS[chosen].name} → 1× Daging Asin (awet!).`);
+    } else {
+      if (this.countItem('wood') < 2) {
+        this.showToast('Butuh 2× Kayu untuk pengasapan daging!');
+        return false;
+      }
+      this.consumeItem(chosen, 1);
+      this.consumeItem('wood', 2);
+      this.addItem('smoked_meat', 1, false);
+      sound.playCraft();
+      this.showToast(`Mengasapi 1× ${ITEMS[chosen].name} → 1× Daging Asap (awet & mahal!).`);
+    }
     void this.saveGame();
     this.emitHud();
     return true;
@@ -24323,17 +25164,21 @@ export class ElariaEngine {
     if (idx === -1) return false;
     const animal = list[idx];
     if (!animal.ready) {
-      this.showToast(`${animal.name} masih lapar! Beri pakan daun, bunga, atau pakan ternak dulu.`);
+      this.showToast(`${animal.name} masih lapar! Beri pakan dulu.`);
       return false;
     }
     const meta = BARN_SPECIES_META[animal.species];
-    this.addItem(meta.meatItem, meta.meatCount, false);
-    this.addItem(meta.bonusItem, meta.bonusCount, false);
+    const barnMeta = this.getOrCreateBarnMeta(intr.id);
+    const y = computeBarnAnimalYield(animal);
+    this.addItem(meta.meatItem, y.meatCount, false);
+    this.addItem(meta.bonusItem, y.bonusCount, false);
+    if (y.hideCount > 0) this.addItem('leather', y.hideCount, false);
+    barnMeta.freshness[meta.meatItem] = 100;
     list.splice(idx, 1);
     this.livestockBarns.set(intr.id, list);
     sound.playAchievement();
     this.showToast(
-      `Memanen ${meta.meatCount}× ${ITEMS[meta.meatItem].name} & ${meta.bonusCount}× ${ITEMS[meta.bonusItem].name}! Jual ke Ogre atau NPC Villager.`
+      `Panen ${y.label}: ${y.meatCount}× ${ITEMS[meta.meatItem].name}, ${y.bonusCount}× ${ITEMS[meta.bonusItem].name}${y.hideCount > 0 ? ' & 1× Kulit' : ''}!`
     );
     void this.saveGame();
     this.emitHud();
@@ -24345,19 +25190,27 @@ export class ElariaEngine {
     const intr = this.interiors.get(this.activeInteriorId);
     if (!intr?.isLivestockBarn) return 0;
     const list = this.livestockBarns.get(intr.id) ?? [];
+    const barnMeta = this.getOrCreateBarnMeta(intr.id);
     const remaining: BarnAnimal[] = [];
     let harvested = 0;
     let totalMeat = 0;
+    let totalHide = 0;
     for (const animal of list) {
       if (!animal.ready) {
         remaining.push(animal);
         continue;
       }
       const meta = BARN_SPECIES_META[animal.species];
-      this.addItem(meta.meatItem, meta.meatCount, false);
-      this.addItem(meta.bonusItem, meta.bonusCount, false);
+      const y = computeBarnAnimalYield(animal);
+      this.addItem(meta.meatItem, y.meatCount, false);
+      this.addItem(meta.bonusItem, y.bonusCount, false);
+      if (y.hideCount > 0) {
+        this.addItem('leather', y.hideCount, false);
+        totalHide += y.hideCount;
+      }
+      barnMeta.freshness[meta.meatItem] = 100;
       harvested++;
-      totalMeat += meta.meatCount;
+      totalMeat += y.meatCount;
     }
     if (harvested === 0) {
       this.showToast('Belum ada hewan yang siap dipanen! Beri pakan dulu.');
@@ -24365,45 +25218,155 @@ export class ElariaEngine {
     }
     this.livestockBarns.set(intr.id, remaining);
     sound.playAchievement();
-    this.showToast(`Berhasil mengumpulkan hasil dari ${harvested} hewan (+${totalMeat} daging)!`);
+    this.showToast(`Memanen ${harvested} hewan (+${totalMeat} daging${totalHide > 0 ? `, +${totalHide} kulit` : ''})!`);
     void this.saveGame();
     this.emitHud();
     return harvested;
   }
 
-  public sellMeatToOgre(itemId?: BarnMeatItemId): boolean {
-    const candidates: BarnMeatItemId[] = itemId ? [itemId] : ['beef', 'mutton', 'chicken_meat', 'raw_meat'];
-    for (const id of candidates) {
-      if (this.countItem(id) > 0) {
-        const meta = OGRE_MEAT_PRICES[id];
-        this.consumeItem(id, 1);
-        this.player.coins += meta.price;
-        sound.playCoin();
-        this.showToast(`Menjual 1× ${meta.label} ke Desa Ogre (+${meta.price}g)!`);
+  public sellLivestockGoods(channel: BarnTradeChannel, itemId: BarnTradeItemId): boolean {
+    if (this.countItem(itemId) <= 0) {
+      this.showToast(`Tidak ada ${ITEMS[itemId].name} di inventory.`);
+      return false;
+    }
+    const barnId = this.activeInteriorId;
+    const barnMeta = barnId && this.interiors.get(barnId)?.isLivestockBarn ? this.getOrCreateBarnMeta(barnId) : null;
+    if (barnMeta) this.syncBarnQuotaDay(barnMeta);
+
+    const empireRel = this.ecosystem.empire?.empireRelation ?? 0;
+    const bmHeat = this.getAverageBlackMarketHeat();
+    const ogreHostile = Boolean(this.ogreVillageState.hostileToEmpire || this.ogreVillageState.warActive);
+    const warActive = this.isBarnWarContextActive();
+    const freshPct =
+      barnMeta && (itemId === 'chicken_meat' || itemId === 'beef' || itemId === 'mutton' || itemId === 'raw_meat')
+        ? barnMeta.freshness[itemId]
+        : 100;
+    const quote = getBarnChannelPriceQuote(itemId, ITEMS[itemId].sellPrice || 12, {
+      empireRelation: empireRel,
+      blackMarketHeat: bmHeat,
+      ogreHostile,
+      warActive,
+      season: this.season,
+      freshnessPct: freshPct,
+    });
+
+    if (channel === 'empire') {
+      if (itemId === 'human_flesh') {
+        this.showToast('Kekaisaran menolak kontrabando daging manusia! Reputasi turun sedikit.');
+        if (this.ecosystem.empire) {
+          this.ecosystem.empire.empireRelation = Math.max(-100, this.ecosystem.empire.empireRelation - 3);
+        }
         void this.saveGame();
         this.emitHud();
-        return true;
+        return false;
+      }
+      if (barnMeta && barnMeta.empireQuotaUsed >= BARN_EMPIRE_DAILY_QUOTA) {
+        this.showToast(`Kuota penjualan Kekaisaran hari ini sudah penuh (${BARN_EMPIRE_DAILY_QUOTA}/${BARN_EMPIRE_DAILY_QUOTA}).`);
+        return false;
+      }
+      this.consumeItem(itemId, 1);
+      this.player.coins += quote.empire;
+      if (barnMeta) barnMeta.empireQuotaUsed += 1;
+      if (this.ecosystem.empire) {
+        this.ecosystem.empire.empireRelation = Math.min(100, this.ecosystem.empire.empireRelation + 2);
+      }
+      this.village.reputation = Math.min(100, this.village.reputation + 1);
+      sound.playCoin();
+      this.showToast(`Jual 1× ${ITEMS[itemId].name} ke Kekaisaran (+${quote.empire}g, Rep +2).`);
+    } else if (channel === 'black_market') {
+      this.consumeItem(itemId, 1);
+      const bmSites = this.ecosystem.blackMarket?.sites ?? [];
+      const heatGain = itemId === 'human_flesh' ? 14 : 6;
+      for (const s of bmSites) s.heat = Math.min(100, (s.heat ?? 0) + Math.ceil(heatGain / 2));
+      if (this.ecosystem.blackMarket) {
+        this.ecosystem.blackMarket.network.reputation = Math.min(100, this.ecosystem.blackMarket.network.reputation + (itemId === 'human_flesh' ? 4 : 2));
+      }
+      const raidChance = Math.min(0.45, (bmHeat + heatGain) / 220 + (itemId === 'human_flesh' ? 0.12 : 0));
+      if (Math.random() < raidChance) {
+        const fine = Math.min(this.player.coins + quote.blackMarket, Math.round(quote.blackMarket * 0.55));
+        this.player.coins = Math.max(0, this.player.coins + quote.blackMarket - fine);
+        if (this.ecosystem.empire) {
+          this.ecosystem.empire.empireRelation = Math.max(-100, this.ecosystem.empire.empireRelation - 6);
+        }
+        if (itemId === 'human_flesh') {
+          this.village.reputation = Math.max(-100, this.village.reputation - 8);
+        }
+        if (barnMeta) barnMeta.lastEventNote = `Razia patroli saat transaksi Pasar Gelap! Denda -${fine}g.`;
+        sound.playHit();
+        this.showToast(`Razia Pasar Gelap! Untung ${quote.blackMarket}g tapi kena denda -${fine}g & Rep turun!`);
+      } else {
+        this.player.coins += quote.blackMarket;
+        if (itemId === 'human_flesh') {
+          this.village.reputation = Math.max(-100, this.village.reputation - 5);
+        }
+        sound.playCoin();
+        this.showToast(`Jual gelap 1× ${ITEMS[itemId].name} (+${quote.blackMarket}g, Risiko Razia naik!).`);
+      }
+    } else if (channel === 'ogre') {
+      this.consumeItem(itemId, 1);
+      const sel = getSelectedOgreVillage(this.ogreVillageState);
+      if (sel && itemId === 'human_flesh') sel.fleshStock += 1;
+      syncOgreLegacyFields(this.ogreVillageState);
+      this.player.coins += quote.ogre;
+      if (itemId === 'human_flesh') {
+        this.village.reputation = Math.max(-100, this.village.reputation - 10);
+        if (this.ecosystem.empire) {
+          this.ecosystem.empire.empireRelation = Math.max(-100, this.ecosystem.empire.empireRelation - 10);
+        }
+        if (this.village.criminalRecord) {
+          this.village.criminalRecord.enslavements = (this.village.criminalRecord.enslavements ?? 0) + 1;
+        }
+        this.ogreVillageState.hostileToEmpire = true;
+        if (barnMeta) barnMeta.lastEventNote = 'Suplai gelap ke Ogre memicu agresi & amarah Kekaisaran!';
+        sound.playCoin();
+        this.showToast(`Kontrabando Daging Manusia ke Ogre (+${quote.ogre}g)! Rep Desa/Kekaisaran -10.`);
+      } else {
+        if (this.ecosystem.empire) {
+          this.ecosystem.empire.empireRelation = Math.max(-100, this.ecosystem.empire.empireRelation - 2);
+        }
+        sound.playCoin();
+        this.showToast(`Menjual 1× ${ITEMS[itemId].name} ke Desa Ogre (+${quote.ogre}g)!`);
+      }
+    } else {
+      if (itemId === 'human_flesh') {
+        this.showToast('Warga desa ketakutan dan menolak daging manusia!');
+        return false;
+      }
+      this.consumeItem(itemId, 1);
+      this.player.coins += quote.villager;
+      this.village.reputation = Math.min(100, this.village.reputation + 1);
+      sound.playCoin();
+      this.showToast(`Menjual 1× ${ITEMS[itemId].name} ke NPC Villager (+${quote.villager}g).`);
+    }
+
+    void this.saveGame();
+    this.emitHud();
+    return true;
+  }
+
+  public sellMeatToOgre(itemId?: BarnMeatItemId): boolean {
+    const candidates: BarnMeatItemId[] = itemId
+      ? [itemId]
+      : ['smoked_meat', 'salted_meat', 'beef', 'mutton', 'chicken_meat', 'raw_meat'];
+    for (const id of candidates) {
+      if (this.countItem(id) > 0) {
+        return this.sellLivestockGoods('ogre', id);
       }
     }
-    this.showToast('Tidak ada daging (Ayam/Sapi/Domba/Mentah) di inventory!');
+    this.showToast('Tidak ada daging (Ayam/Sapi/Domba/Asin/Asap/Mentah) di inventory!');
     return false;
   }
 
   public sellMeatToVillager(itemId?: BarnMeatItemId): boolean {
-    const candidates: BarnMeatItemId[] = itemId ? [itemId] : ['beef', 'mutton', 'chicken_meat', 'raw_meat'];
+    const candidates: BarnMeatItemId[] = itemId
+      ? [itemId]
+      : ['smoked_meat', 'salted_meat', 'beef', 'mutton', 'chicken_meat', 'raw_meat'];
     for (const id of candidates) {
       if (this.countItem(id) > 0) {
-        const price = Math.max(8, ITEMS[id].sellPrice || 15);
-        this.consumeItem(id, 1);
-        this.player.coins += price;
-        sound.playCoin();
-        this.showToast(`Menjual 1× ${ITEMS[id].name} ke NPC Villager (+${price}g)!`);
-        void this.saveGame();
-        this.emitHud();
-        return true;
+        return this.sellLivestockGoods('villager', id);
       }
     }
-    this.showToast('Tidak ada daging (Ayam/Sapi/Domba/Mentah) di inventory!');
+    this.showToast('Tidak ada daging di inventory!');
     return false;
   }
 }
