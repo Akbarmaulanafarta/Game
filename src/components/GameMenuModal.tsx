@@ -148,6 +148,22 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
   const countOf = (item: ItemId) =>
     hud.inventory.reduce((sum, s) => (s && s.item === item ? sum + s.count : sum), 0);
 
+  const countWeddingRings = () =>
+    hud.inventory.reduce((sum, s) => {
+      if (!s) return sum;
+      const idLow = String(s.item).toLowerCase();
+      const nameLow = (ITEMS[s.item]?.name ?? '').toLowerCase();
+      const isRing =
+        idLow === 'wedding_ring' ||
+        idLow === 'starlight_ring' ||
+        idLow.includes('wedding_ring') ||
+        idLow.includes('cincin') ||
+        nameLow.includes('starlight ring') ||
+        nameLow.includes('wedding ring') ||
+        nameLow.includes('cincin');
+      return isRing ? sum + s.count : sum;
+    }, 0);
+
   const activeSlot = selectedIdx !== null ? hud.inventory[selectedIdx] : null;
   const activeDef = activeSlot ? ITEMS[activeSlot.item] : null;
 
@@ -1395,10 +1411,11 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                         {hud.family.children.map((c) => {
                           const isAdult = c.stage === 'adult' || c.stage === 'elder';
                           const isHeroRole = c.adultRole === 'true_hero' || c.adultRole === 'ordinary_hero' || c.heroAwakened || c.villageRecognizedHero;
+                          const isGuardRole = c.adultRole === 'guard';
                           const isMerchant = c.adultRole === 'merchant';
                           const isVillager = c.adultRole === 'villager';
                           const isDead = c.alive === false;
-                          const stageLabel = c.stage === 'elder' ? 'Lansia' : c.stage;
+                          const stageLabel = c.stage === 'elder' ? 'Lansia' : c.stage === 'baby' ? 'Bayi' : c.stage === 'child' ? 'Anak' : c.stage === 'adult' ? 'Dewasa' : c.stage;
                           return (
                             <div
                               key={c.id}
@@ -1425,12 +1442,14 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                                     className={`mr-1 rounded px-1.5 py-0.5 text-[9px] font-bold ${
                                       isHeroRole
                                         ? 'bg-[#dbeafe] text-[#1e3a8a]'
-                                        : isVillager
-                                          ? 'bg-[#f1ece1] text-[#5b4632]'
-                                          : 'bg-[#dcfce7] text-[#14532d]'
+                                        : isGuardRole
+                                          ? 'bg-[#e0e7ff] text-[#1e40af]'
+                                          : isVillager
+                                            ? 'bg-[#f1ece1] text-[#5b4632]'
+                                            : 'bg-[#dcfce7] text-[#14532d]'
                                     }`}
                                   >
-                                    {c.professionLabel ?? (isHeroRole ? 'Pahlawan Desa' : isVillager ? 'Villager Elaria' : 'Pedagang')}
+                                    {c.professionLabel ?? (isHeroRole ? 'Pahlawan Desa' : isGuardRole ? 'Guard Kekaisaran' : isVillager ? 'Villager Elaria' : 'Pedagang')}
                                   </span>
                                 )}
                                 {c.ownHomeBuildingId !== undefined && !isDead && (
@@ -2188,11 +2207,12 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   {hud.villagersList.map((v) => {
                     const favItem = v.likes.find((it) => countOf(it) > 0) ?? hud.inventory.find((s) => s !== null)?.item;
                     const minTrustForMarriage = v.enslavedByPlayer ? 20 : 55;
+                    const ringCount = countWeddingRings();
+                    const isMarriageCandidate = !v.marriedToPlayer && (v.romanceable || v.enslavedByPlayer);
                     const canPropose =
-                      !v.marriedToPlayer &&
-                      (v.romanceable || v.enslavedByPlayer) &&
+                      isMarriageCandidate &&
                       v.trust >= minTrustForMarriage &&
-                      countOf('wedding_ring') > 0 &&
+                      ringCount > 0 &&
                       hud.playerHouseCount > 0;
                     const partnerName = v.spouseVillagerId
                       ? hud.villagersList.find((x) => x.id === v.spouseVillagerId)?.name
@@ -2220,7 +2240,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                         <div className="mt-0.5 text-[10px] text-[#5e4129]">
                           {v.personality} · <span className="capitalize">{v.personalityTrait ?? 'accepting'}</span> ·{' '}
                           <span className="capitalize">{v.lifeStage ?? 'adult'}</span> ({v.ageDays ?? 20}d)
-                          {partnerName ? ` · Pasangan: ${partnerName}` : ''}
+                          {partnerName ? ` · Sudah Menikah (${partnerName})` : ''}
                         </div>
                         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#4a311f]/15">
                           <div className="h-full bg-[#d95b7a]" style={{ width: `${Math.min(100, v.trust)}%` }} />
@@ -2249,11 +2269,27 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                               Quest ({v.personalQuestCount}× {ITEMS[v.personalQuestItem].name})
                             </button>
                           )}
-                          {canPropose && (
+                          {v.marriedToPlayer && (
+                            <span className="rounded border border-[#a84a68]/40 bg-[#fce7f3] px-2 py-0.5 text-[10px] font-bold text-[#9d174d]">
+                              Sudah Menikah ♥
+                            </span>
+                          )}
+                          {isMarriageCandidate && (
                             <button
                               type="button"
                               onClick={() => engine?.proposeToVillager(v.id)}
-                              className="rounded border border-[#a84a68] bg-[#d95b7a] px-2 py-0.5 text-[10px] font-bold text-white"
+                              title={
+                                canPropose
+                                  ? partnerName
+                                    ? `Nikahi (memutuskan pernikahan dengan ${partnerName})`
+                                    : 'Lamar sekarang'
+                                  : `Syarat: Trust ${minTrustForMarriage}+, Cincin Nikah (${ringCount}), Rumah+Bed`
+                              }
+                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                                canPropose
+                                  ? 'border-[#a84a68] bg-[#d95b7a] text-white'
+                                  : 'border-[#a84a68]/45 bg-[#f9dde6] text-[#83304d]'
+                              }`}
                             >
                               {v.enslavedByPlayer ? 'Nikahi Budak ♥' : 'Marry ♥'}
                             </button>

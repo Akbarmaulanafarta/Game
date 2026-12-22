@@ -7,11 +7,19 @@ import {
 } from './empire';
 import {
   TileType,
+  type Direction,
   type EmpireState,
+  type Season,
   type SettlementState,
   type VillageState,
   type WorldData,
 } from './types';
+import {
+  NPC_WALK_MOVE_THRESHOLD,
+  NPC_WALK_PHASE_SPEED,
+  moveSmoothWithSteering,
+  resolveFacing4,
+} from './walkAnim';
 
 export type RoadSegmentStatus = 'intact' | 'damaged' | 'buried';
 
@@ -55,7 +63,18 @@ export interface RoadRepairWorker {
   id: string;
   tx: number;
   ty: number;
+  /** Smooth world-pixel position (kept in sync with tx/ty). */
+  x?: number;
+  y?: number;
+  facing?: Direction;
+  isMoving?: boolean;
+  walkAnimTime?: number;
   targetSegmentId: string | null;
+  /** Optional damaged/snow_drift tile target (packed idx = ty * width + tx). */
+  targetTileTx?: number | null;
+  targetTileTy?: number | null;
+  targetTileCond?: 1 | 2 | null;
+  repairProgressTile?: number;
   working: boolean;
   speedTilesPerSec: number;
   facingLeft: boolean;
@@ -788,10 +807,32 @@ export function triggerEmpireFlareBoost(net: RoadNetworkState): number {
   return spawned;
 }
 
+export interface RoadStepOptions {
+  /** 0..100 official corruption score (higher = slower/delayed repairs, max 1 worker). */
+  corruptionScore?: number;
+  /** Optional imperial gate spawn anchor in tile coords. */
+  gateTx?: number;
+  gateTy?: number;
+  /** Full collision check (solid obstacles, water, lava). */
+  isSolidAt?: (wx: number, wy: number) => boolean;
+  /** Optional road/path tile preference check. */
+  isRoadAt?: (wx: number, wy: number) => boolean;
+  /** Returns a damaged (1) or snow_drift (2) road tile target not already assigned. */
+  pickConditionTile?: (excludeKeySet: Set<string>) => { tx: number; ty: number; cond: 1 | 2 } | null;
+  /** Called once a worker finishes repairing a condition tile (caller invalidates chunk!). */
+  onConditionTileRepaired?: (tx: number, ty: number, prevCond: 1 | 2) => void;
+  /** Optional light puff VFX when a worker finishes repairing or clears snow. */
+  onRepairPuff?: (wx: number, wy: number, cond: 1 | 2) => void;
+}
+
+const _assignedTileKeysScratch = new Set<string>();
+
 export function stepRoadNetwork(
   net: RoadNetworkState,
-  dt: number
-): { reconnected: string[] } {
+  dt: number,
+  opts?: RoadStepOptions
+): { reconnected: string[]; repairedTiles: number } {
+  const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
   for (let i = 0; i < net.segments.length; i++) {
     if (net.segments[i].damageCooldown > 0) {
       net.segments[i].damageCooldown = Math.max(0, net.segments[i].damageCooldown - dt);
@@ -801,75 +842,207 @@ export function stepRoadNetwork(
     net.flareBoostTimer = Math.max(0, net.flareBoostTimer - dt);
   }
 
+  const corruption = Math.max(0, Math.min(100, opts?.corruptionScore ?? 35));
+  const isHonest = corruption < 45;
+  const isCorrupt = corruption >= 65;
+  // Honest officials dispatch up to 2 fast workers; corrupt officials stall with max 1 slow worker
+  const maxRegularWorkers = net.flareBoostTimer > 0 ? 2 : isCorrupt ? 1 : 2;
+  const dispatchInterval =
+    net.flareBoostTimer > 0 ? 4 : isHonest ? 12 : isCorrupt ? 46 : 24;
+  const corruptionSpeedMult = isHonest ? 1.25 : isCorrupt ? 0.58 : 1.0;
+
   // Count broken segments
   let brokenCount = 0;
   for (let i = 0; i < net.segments.length; i++) {
     if (net.segments[i].status !== 'intact') brokenCount++;
   }
 
-  // Auto-dispatch regular Empire repair workers when roads are broken
+  // Track already-assigned condition tile targets (zero per-frame Set allocation)
+  _assignedTileKeysScratch.clear();
+  for (let i = 0; i < net.workers.length; i++) {
+    const wk = net.workers[i];
+    if (wk.targetTileTx != null && wk.targetTileTy != null) {
+      _assignedTileKeysScratch.add(`${wk.targetTileTx},${wk.targetTileTy}`);
+    }
+  }
+
+  // Auto-dispatch regular Empire repair workers when roads are broken OR damaged/snow-drifted tiles exist
   net.workerSpawnCooldown -= dt;
-  const regularWorkers = net.workers.filter((w) => !w.fromFlare).length;
-  const desiredRegular = brokenCount > 0 ? Math.min(2, brokenCount) : 0;
-  if (net.workerSpawnCooldown <= 0 && regularWorkers < desiredRegular) {
-    net.workerSpawnCooldown = net.flareBoostTimer > 0 ? 4 : 11;
-    const cap = net.nodes[0];
-    if (cap) {
-      const target = net.segments.find(
-        (s) => s.status !== 'intact' && !net.workers.some((w) => w.targetSegmentId === s.id)
-      ) ?? net.segments.find((s) => s.status !== 'intact');
-      if (target) {
+  let regularWorkers = 0;
+  for (let i = 0; i < net.workers.length; i++) {
+    if (!net.workers[i].fromFlare) regularWorkers++;
+  }
+
+  if (net.workerSpawnCooldown <= 0 && regularWorkers < maxRegularWorkers) {
+    const spawnTx = opts?.gateTx ?? net.nodes[0]?.tx;
+    const spawnTy = opts?.gateTy ?? net.nodes[0]?.ty;
+    if (spawnTx !== undefined && spawnTy !== undefined) {
+      const targetSeg =
+        brokenCount > 0
+          ? net.segments.find(
+              (s) => s.status !== 'intact' && !net.workers.some((w) => w.targetSegmentId === s.id)
+            ) ?? net.segments.find((s) => s.status !== 'intact')
+          : undefined;
+      const targetTile = !targetSeg && opts?.pickConditionTile
+        ? opts.pickConditionTile(_assignedTileKeysScratch)
+        : null;
+
+      if (targetSeg || targetTile) {
+        net.workerSpawnCooldown = dispatchInterval;
+        const wx = (spawnTx + 0.5) * TILE_SIZE;
+        const wy = (spawnTy + 0.5) * TILE_SIZE;
+        const goalTx = targetSeg ? targetSeg.midTx : targetTile!.tx;
         net.workers.push({
           id: `rw_${Date.now()}_${Math.floor(Math.random() * 999)}`,
-          tx: cap.tx,
-          ty: cap.ty,
-          targetSegmentId: target.id,
+          tx: spawnTx,
+          ty: spawnTy,
+          x: wx,
+          y: wy,
+          facing: goalTx < spawnTx ? 'left' : 'right',
+          isMoving: false,
+          walkAnimTime: 0,
+          targetSegmentId: targetSeg ? targetSeg.id : null,
+          targetTileTx: targetTile ? targetTile.tx : null,
+          targetTileTy: targetTile ? targetTile.ty : null,
+          targetTileCond: targetTile ? targetTile.cond : null,
+          repairProgressTile: 0,
           working: false,
-          speedTilesPerSec: net.flareBoostTimer > 0 ? 2.8 : 1.75,
-          facingLeft: target.midTx < cap.tx,
+          speedTilesPerSec: net.flareBoostTimer > 0 ? 2.1 : 1.18, // ~38 px/s aligned with NPCs
+          facingLeft: goalTx < spawnTx,
           fromFlare: false,
-          ttl: 180,
+          ttl: 200,
         });
+        if (targetTile) {
+          _assignedTileKeysScratch.add(`${targetTile.tx},${targetTile.ty}`);
+        }
+      } else {
+        net.workerSpawnCooldown = 6;
       }
     }
   }
 
   const reconnected: string[] = [];
-  const boostMult = net.flareBoostTimer > 0 ? 2.8 : 1;
+  let repairedTiles = 0;
+  const boostMult = (net.flareBoostTimer > 0 ? 2.4 : 1) * corruptionSpeedMult;
 
   for (let i = net.workers.length - 1; i >= 0; i--) {
     const w = net.workers[i];
     w.ttl -= dt;
-    let target = w.targetSegmentId ? net.segmentById.get(w.targetSegmentId) : undefined;
-    if (!target || target.status === 'intact') {
-      target = net.segments.find((s) => s.status !== 'intact');
-      w.targetSegmentId = target ? target.id : null;
+    if (w.x === undefined || !Number.isFinite(w.x)) w.x = (w.tx + 0.5) * TILE_SIZE;
+    if (w.y === undefined || !Number.isFinite(w.y)) w.y = (w.ty + 0.5) * TILE_SIZE;
+
+    // Resolve segment target or condition-tile target
+    let targetSeg = w.targetSegmentId ? net.segmentById.get(w.targetSegmentId) : undefined;
+    if (targetSeg && targetSeg.status === 'intact') {
+      targetSeg = undefined;
+      w.targetSegmentId = null;
       w.working = false;
     }
-    if (!target || w.ttl <= 0) {
+
+    const hasTileTarget = !targetSeg && w.targetTileTx != null && w.targetTileTy != null && w.targetTileCond != null;
+    if (!targetSeg && !hasTileTarget) {
+      targetSeg = net.segments.find((s) => s.status !== 'intact');
+      if (targetSeg) {
+        w.targetSegmentId = targetSeg.id;
+        w.targetTileTx = null;
+        w.targetTileTy = null;
+        w.targetTileCond = null;
+        w.working = false;
+      } else if (opts?.pickConditionTile) {
+        const nextTile = opts.pickConditionTile(_assignedTileKeysScratch);
+        if (nextTile) {
+          w.targetTileTx = nextTile.tx;
+          w.targetTileTy = nextTile.ty;
+          w.targetTileCond = nextTile.cond;
+          w.repairProgressTile = 0;
+          w.working = false;
+          _assignedTileKeysScratch.add(`${nextTile.tx},${nextTile.ty}`);
+        }
+      }
+    }
+
+    const activeTileTarget = !targetSeg && w.targetTileTx != null && w.targetTileTy != null && w.targetTileCond != null;
+    if ((!targetSeg && !activeTileTarget) || w.ttl <= 0) {
       net.workers.splice(i, 1);
       continue;
     }
-    const dx = target.midTx - w.tx;
-    const dy = target.midTy - w.ty;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= 0.75) {
+
+    const goalX = targetSeg
+      ? (targetSeg.midTx + 0.5) * TILE_SIZE
+      : (w.targetTileTx! + 0.5) * TILE_SIZE;
+    const goalY = targetSeg
+      ? (targetSeg.midTy + 0.5) * TILE_SIZE
+      : (w.targetTileTy! + 0.5) * TILE_SIZE;
+    const dx = goalX - w.x;
+    const dy = goalY - w.y;
+    const distPx = Math.hypot(dx, dy);
+
+    if (distPx <= 16) {
       w.working = true;
-      const baseRate = target.status === 'buried' ? 0.065 : 0.095;
-      const res = applyRoadRepairProgress(net, target, baseRate * boostMult * dt);
-      if (res.reconnectedLabels.length > 0) {
-        reconnected.push(...res.reconnectedLabels);
+      w.isMoving = false;
+      w.facing = resolveFacing4(dx, dy, w.facing ?? 'down');
+      if (w.facing === 'left') w.facingLeft = true;
+      else if (w.facing === 'right') w.facingLeft = false;
+
+      if (targetSeg) {
+        const baseRate = targetSeg.status === 'buried' ? 0.065 : 0.095;
+        const res = applyRoadRepairProgress(net, targetSeg, baseRate * boostMult * safeDt);
+        if (res.reconnectedLabels.length > 0) {
+          reconnected.push(...res.reconnectedLabels);
+        }
+      } else {
+        const prevCond = w.targetTileCond!;
+        const rate = prevCond === 2 ? 0.28 : 0.22; // ~3.5-4.5s honest, ~6-8s corrupt
+        w.repairProgressTile = (w.repairProgressTile ?? 0) + rate * boostMult * safeDt;
+        if (w.repairProgressTile >= 1) {
+          const rtx = w.targetTileTx!;
+          const rty = w.targetTileTy!;
+          w.targetTileTx = null;
+          w.targetTileTy = null;
+          w.targetTileCond = null;
+          w.repairProgressTile = 0;
+          w.working = false;
+          repairedTiles++;
+          opts?.onConditionTileRepaired?.(rtx, rty, prevCond);
+          opts?.onRepairPuff?.(goalX, goalY, prevCond);
+        }
       }
     } else {
       w.working = false;
-      const spd = w.speedTilesPerSec * (net.flareBoostTimer > 0 ? 1.5 : 1);
-      w.tx += (dx / dist) * spd * dt;
-      w.ty += (dy / dist) * spd * dt;
-      w.facingLeft = dx < 0;
+      // Smooth continuous world-pixel locomotion aligned with NPC speed (38 px/s, boosted on flare)
+      const moveSpeedPx = Math.min(net.flareBoostTimer > 0 ? 58 : 42, w.speedTilesPerSec * TILE_SIZE);
+      const prevX = w.x;
+      const prevY = w.y;
+      if (opts?.isSolidAt) {
+        moveSmoothWithSteering(w as { x: number; y: number }, goalX, goalY, moveSpeedPx, safeDt, {
+          isSolidAt: opts.isSolidAt,
+          isRoadAt: opts.isRoadAt,
+          lookAhead: 20,
+        });
+      } else {
+        const step = Math.min(distPx, moveSpeedPx * safeDt);
+        w.x += (dx / distPx) * step;
+        w.y += (dy / distPx) * step;
+      }
+      const mdx = w.x - prevX;
+      const mdy = w.y - prevY;
+      const mDistSq = mdx * mdx + mdy * mdy;
+      const thresh = Math.max(0.05, NPC_WALK_MOVE_THRESHOLD * (safeDt / 0.05) * 0.25);
+      if (mDistSq > thresh * thresh) {
+        w.isMoving = true;
+        w.facing = resolveFacing4(mdx, mdy, w.facing ?? 'down');
+        if (w.facing === 'left') w.facingLeft = true;
+        else if (w.facing === 'right') w.facingLeft = false;
+        w.walkAnimTime = ((w.walkAnimTime ?? 0) + safeDt * NPC_WALK_PHASE_SPEED) % (Math.PI * 200);
+      } else {
+        w.isMoving = false;
+      }
+      w.tx = w.x / TILE_SIZE - 0.5;
+      w.ty = w.y / TILE_SIZE - 0.5;
     }
   }
 
-  return { reconnected };
+  return { reconnected, repairedTiles };
 }
 
 // ============================================================
@@ -1286,13 +1459,15 @@ export function renderRoadNetwork(
   viewW: number,
   viewH: number,
   animTime: number,
-  lowFx: boolean
+  lowFx: boolean,
+  season?: Season
 ): void {
   const pad = 160;
   const minX = camX - pad;
   const maxX = camX + viewW + pad;
   const minY = camY - pad;
   const maxY = camY + viewH + pad;
+  const isWinter = season === 'Winter';
 
   ctx.save();
   ctx.lineCap = 'round';
@@ -1301,28 +1476,40 @@ export function renderRoadNetwork(
   for (let i = 0; i < net.segments.length; i++) {
     const seg = net.segments[i];
     if (seg.status === 'intact') continue;
-    const mx = (seg.midTx + 0.5) * TILE_SIZE;
-    const my = (seg.midTy + 0.5) * TILE_SIZE;
+    const mx = Math.floor((seg.midTx + 0.5) * TILE_SIZE);
+    const my = Math.floor((seg.midTy + 0.5) * TILE_SIZE);
     if (mx < minX || mx > maxX || my < minY || my > maxY) continue;
 
     if (seg.status === 'buried') {
-      // Solid dirt/debris mound covering the road segment
-      ctx.fillStyle = '#6c4d32';
-      ctx.beginPath();
-      ctx.ellipse(mx, my + 2, 18, 10.5, -0.15, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#8b6845';
-      ctx.beginPath();
-      ctx.ellipse(mx - 4, my - 1, 10.5, 5.5, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      // Scattered stones/twigs
-      ctx.fillStyle = '#5a5f64';
-      ctx.fillRect(mx + 6, my - 3, 5, 3);
-      ctx.fillStyle = '#4e3521';
-      ctx.fillRect(mx - 11, my + 2, 8, 2.5);
+      if (isWinter) {
+        // Snow drift mound blocking road segment during Winter
+        ctx.fillStyle = '#bdcedd';
+        ctx.beginPath();
+        ctx.ellipse(mx, my + 2, 18, 10.5, -0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#eef5fb';
+        ctx.beginPath();
+        ctx.ellipse(mx - 3, my - 1, 11.5, 5.8, 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Solid dirt/debris mound covering the road segment
+        ctx.fillStyle = '#6c4d32';
+        ctx.beginPath();
+        ctx.ellipse(mx, my + 2, 18, 10.5, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#8b6845';
+        ctx.beginPath();
+        ctx.ellipse(mx - 4, my - 1, 10.5, 5.5, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Scattered stones/twigs
+        ctx.fillStyle = '#5a5f64';
+        ctx.fillRect(mx + 6, my - 3, 5, 3);
+        ctx.fillStyle = '#4e3521';
+        ctx.fillRect(mx - 11, my + 2, 8, 2.5);
+      }
     } else {
       // Cracks / potholes on damaged solid dirt road
-      ctx.strokeStyle = 'rgba(58, 36, 22, 0.78)';
+      ctx.strokeStyle = isWinter ? 'rgba(54, 66, 78, 0.78)' : 'rgba(58, 36, 22, 0.78)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(mx - 11, my - 2);
@@ -1337,7 +1524,7 @@ export function renderRoadNetwork(
     const bh = 4;
     ctx.fillStyle = 'rgba(24, 18, 14, 0.78)';
     ctx.fillRect(mx - bw / 2, my - 20, bw, bh);
-    ctx.fillStyle = seg.status === 'buried' ? '#d97706' : '#facc15';
+    ctx.fillStyle = seg.status === 'buried' ? (isWinter ? '#93c5fd' : '#d97706') : '#facc15';
     ctx.globalAlpha = pulse;
     ctx.fillRect(mx - bw / 2 + 1, my - 19, Math.max(2, (bw - 2) * seg.repairProgress), bh - 2);
     ctx.globalAlpha = 1;
@@ -1345,49 +1532,7 @@ export function renderRoadNetwork(
     ctx.font = 'bold 8px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff3d4';
-    ctx.fillText(seg.status === 'buried' ? 'Tertutup' : 'Rusak', mx, my - 23);
-  }
-
-  // Draw Empire repair workers
-  for (let i = 0; i < net.workers.length; i++) {
-    const w = net.workers[i];
-    const wx = (w.tx + 0.5) * TILE_SIZE;
-    const wy = (w.ty + 0.5) * TILE_SIZE;
-    if (wx < minX || wx > maxX || wy < minY || wy > maxY) continue;
-    const bob = w.working ? Math.sin(animTime * 11 + i) * 2.2 : Math.sin(animTime * 6 + i) * 1.1;
-    // Drop shadow
-    ctx.fillStyle = 'rgba(18, 16, 14, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(wx, wy + 7, 7, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Tunic (warm royal amber/blue empire worker)
-    ctx.fillStyle = w.fromFlare ? '#b45309' : '#2d537a';
-    ctx.strokeStyle = '#2d1c12';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(wx - 5, wy - 7 + bob, 10, 12, 3);
-    ctx.fill();
-    ctx.stroke();
-    // Head + helmet/hat
-    ctx.fillStyle = '#efc097';
-    ctx.beginPath();
-    ctx.arc(wx, wy - 11 + bob, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#d4a13d';
-    ctx.beginPath();
-    ctx.ellipse(wx, wy - 14 + bob, 5.2, 2.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Small shovel/hammer swing indicator
-    if (w.working) {
-      const dir = w.facingLeft ? -1 : 1;
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(wx + dir * 4, wy - 2 + bob);
-      ctx.lineTo(wx + dir * 10, wy + 4 - bob);
-      ctx.stroke();
-    }
+    ctx.fillText(seg.status === 'buried' ? (isWinter ? 'Salju' : 'Tertutup') : 'Rusak', mx, my - 23);
   }
 
   ctx.restore();

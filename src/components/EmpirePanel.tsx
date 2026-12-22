@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  BookOpen,
   Building2,
   Coins,
   Crown,
@@ -29,7 +30,7 @@ import { computeCoupRisk } from '../game/worldRealism';
 import type { ElariaEngine } from '../game/engine';
 import type { HudSnapshot, RoyalGuardOrder, RoyalTaxRate } from '../game/types';
 
-type EmpireSubTab = 'capital' | 'law' | 'economy' | 'politics';
+type EmpireSubTab = 'capital' | 'law' | 'economy' | 'politics' | 'ledger';
 
 const ROYAL_TAX_OPTIONS: { id: RoyalTaxRate; label: string }[] = [
   { id: 'low', label: 'Rendah' },
@@ -165,6 +166,7 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
             { id: 'law', label: `Hukum & Penjara (${law.npcCases.length})`, icon: Scale },
             { id: 'economy', label: 'Ekonomi Regional', icon: Store },
             { id: 'politics', label: `Politik & Perang (${pol.activeWars.length})`, icon: Crown },
+            { id: 'ledger', label: 'Buku Besar', icon: BookOpen },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -649,6 +651,21 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                             {entry.underPriceWar && (
                               <span className="rounded bg-[#9c231c] px-1 py-0 text-[7.5px] font-bold text-white">
                                 PERANG HARGA
+                              </span>
+                            )}
+                            {entry.hoarding && (
+                              <span className="rounded bg-[#b45309] px-1 py-0 text-[7.5px] font-bold text-white">
+                                HOARDING
+                              </span>
+                            )}
+                            {(entry.embargoDays ?? 0) > 0 && (
+                              <span className="rounded bg-[#5c2c8c] px-1 py-0 text-[7.5px] font-bold text-white">
+                                EMBARGO {entry.embargoDays}h
+                              </span>
+                            )}
+                            {(entry.boycottedDays ?? 0) > 0 && (
+                              <span className="rounded bg-[#374151] px-1 py-0 text-[7.5px] font-bold text-white">
+                                BOIKOT {entry.boycottedDays}h
                               </span>
                             )}
                           </div>
@@ -1277,6 +1294,266 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                     >
                       Perjanjian Damai (120g)
                     </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* BUKU BESAR KEKAISARAN (LEDGER) */}
+      {sub === 'ledger' && (
+        <div className="flex flex-col gap-2.5">
+          {/* Active Trade Contracts & Guild Rep */}
+          {emp.capitalEconomy && (() => {
+            const ce = emp.capitalEconomy;
+            const contracts = ce.contracts ?? [];
+            const activeContracts = contracts.filter((c) => c.status === 'active');
+            return (
+              <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-[#4a311f]">
+                    <Store className="h-3.5 w-3.5 text-[#8a5d10]" />
+                    Kontrak Suplai Dagang Antar-Distrik ({activeContracts.length})
+                  </div>
+                  <span className="rounded border border-[#8a5d10]/40 bg-[#fdeec8] px-1.5 py-0.5 text-[8.5px] font-bold text-[#6e4c0e]">
+                    Reputasi Guild: {ce.tradeGuildRep ?? 0}
+                  </span>
+                </div>
+                {contracts.length === 0 ? (
+                  <div className="text-[9.5px] italic text-[#7a5838]">
+                    Belum ada kontrak suplai hari ini. Kontrak baru terbit otomatis setiap pergantian hari.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {contracts.map((c) => {
+                      const itemName = ITEMS[c.itemId]?.name ?? c.itemId;
+                      const have = engine?.countItem(c.itemId) ?? 0;
+                      const done = c.status === 'completed';
+                      const expired = c.status === 'expired';
+                      return (
+                        <div
+                          key={c.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1.5 text-[9.5px] ${
+                            done
+                              ? 'border-[#2c6628]/40 bg-[#e3f5df]'
+                              : expired
+                                ? 'border-[#9c231c]/35 bg-[#fde8e6]'
+                                : 'border-[#4a311f]/20 bg-[#f7ebd1]'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-bold text-[#2f1c10]">
+                              {c.targetName} — {itemName} ({c.deliveredQty}/{c.targetQty})
+                            </div>
+                            <div className="text-[8.5px] text-[#6b4d34]">
+                              Hadiah: <b>{c.rewardGold}g</b> + {c.rewardGuildRep} Rep Guild · Batas: Hari {c.deadlineDay}
+                            </div>
+                          </div>
+                          {c.status === 'active' ? (
+                            <button
+                              type="button"
+                              disabled={have <= 0}
+                              onClick={() => engine?.deliverTradeContract(c.id)}
+                              className="rounded border border-[#2c6628]/60 bg-[#e3f5df] px-2 py-1 text-[9px] font-bold text-[#1e5c1f] hover:bg-[#cdebc6] disabled:opacity-40"
+                            >
+                              Kirim ({have} di tas)
+                            </button>
+                          ) : (
+                            <span className="text-[8.5px] font-bold uppercase text-[#5c4028]">
+                              {done ? 'Selesai' : 'Kedaluwarsa'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Richest Merchant Leaderboard */}
+          {emp.capitalEconomy && (() => {
+            const ce = emp.capitalEconomy;
+            const playerWealth = computePlayerMerchantWealth(hud.coins, ce, hud.inventory);
+            const { entries, playerPosition } = buildMerchantLeaderboard(hud.playerName, playerWealth, ce);
+            return (
+              <div className="rounded-lg border border-[#c99520]/50 bg-[#fff8e6] p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold text-[#6e4c0e]">
+                  <span className="flex items-center gap-1">
+                    <Crown className="h-3.5 w-3.5 text-[#b45309]" />
+                    Buku Besar Orang Terkaya (Posisi #{playerPosition})
+                  </span>
+                  <span className="text-[8.5px]">Total {entries.length} pedagang</span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {entries.map((entry, idx) => (
+                    <div
+                      key={entry.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-[9px] ${
+                        entry.isPlayer
+                          ? 'border-[#8a5d10] bg-[#fdeec8]'
+                          : 'border-[#4a311f]/15 bg-[#f7ebd1]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold">#{idx + 1} {entry.name}{entry.isPlayer ? ' (Kamu)' : ''}</span>
+                        <span className="text-[#6b4d34]">{entry.stallName}</span>
+                        {entry.hoarding && (
+                          <span className="rounded bg-[#b45309] px-1 text-[7.5px] font-bold text-white">HOARDING</span>
+                        )}
+                        {(entry.embargoDays ?? 0) > 0 && (
+                          <span className="rounded bg-[#5c2c8c] px-1 text-[7.5px] font-bold text-white">EMBARGO</span>
+                        )}
+                        {(entry.boycottedDays ?? 0) > 0 && (
+                          <span className="rounded bg-[#374151] px-1 text-[7.5px] font-bold text-white">BOIKOT</span>
+                        )}
+                      </div>
+                      <span className="font-bold text-[#2f1c10]">
+                        {entry.wealth.toLocaleString('id-ID')}g
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 5 Dewa Cahaya & Bandit Generation */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="rounded-lg border border-[#d97706]/40 bg-[#fffbeb] p-2.5">
+              <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#92400e]">
+                <span>Riwayat 5 Dewa Cahaya</span>
+                {hud.fiveGodsTitle && (
+                  <span className="rounded bg-[#fde68a] px-1.5 py-0.5 text-[8px] font-bold text-[#78350f]">
+                    {hud.fiveGodsTitle}
+                  </span>
+                )}
+              </div>
+              {(() => {
+                const fg = hud.civilization?.fiveGods;
+                if (!fg || fg.gods.length === 0) {
+                  return (
+                    <div className="text-[9.5px] italic text-[#7a5838]">
+                      Belum ada manifestasi 5 Dewa Cahaya yang tercatat.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="flex flex-col gap-1 text-[9px]">
+                    <div className="text-[#78350f]">
+                      Status: <b>{fg.condemnationActive ? 'Vonis Aktif' : fg.condemnationArmed ? 'Siaga' : 'Damai'}</b> · Selesai: <b>{fg.completedCount}</b>
+                    </div>
+                    {fg.gods.map((g) => (
+                      <div key={g.id} className="flex items-center justify-between rounded border border-[#d97706]/25 bg-[#fef3c7]/60 px-1.5 py-0.5">
+                        <span className="font-bold text-[#78350f]">{g.name}</span>
+                        <span className="text-[8.5px] text-[#92400e]">
+                          {g.hp > 0 ? `HP ${Math.round(g.hp)}/${g.maxHp}` : 'Tumbang'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+              <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#3a2415]">
+                <span>Generasi &amp; Umur Bandit</span>
+                <span className="text-[8.5px] text-[#6b4d34]">
+                  Gen #{hud.banditSummary?.generation ?? 1}
+                </span>
+              </div>
+              {(() => {
+                const bs = hud.banditSummary;
+                if (!bs) {
+                  return <div className="text-[9.5px] italic text-[#7a5838]">Belum ada catatan bandit.</div>;
+                }
+                return (
+                  <div className="flex flex-col gap-1 text-[9px]">
+                    <div className="text-[#6b4d34]">
+                      Karavan dirampok: <b>{bs.totalCaravansRaided}</b> · Bandit dikalahkan: <b>{bs.totalBanditsDefeated}</b>
+                    </div>
+                    {bs.units.length === 0 ? (
+                      <div className="italic text-[#7a5838]">Tidak ada bandit aktif saat ini.</div>
+                    ) : (
+                      bs.units.slice(0, 6).map((u) => (
+                        <div key={u.id} className="flex items-center justify-between rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-1.5 py-0.5">
+                          <span className="font-bold">
+                            {u.name} {u.isChild ? '(Anak)' : ''}
+                          </span>
+                          <span className="text-[8.5px] text-[#5c4028]">
+                            {u.ageDays}/{u.maxAgeDays} hr{u.aggro ? ' · Agresif' : ''}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* Riwayat Generasi & Pernikahan */}
+          <div className="rounded-lg border border-[#a84a68]/35 bg-[#fff5f8] p-2.5">
+            <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#831843]">
+              <span>Riwayat Generasi &amp; Pernikahan</span>
+              <span className="text-[8.5px] text-[#9d174d]">
+                Anak: <b>{hud.family?.children?.length ?? 0}</b>
+              </span>
+            </div>
+            {(() => {
+              const events = (hud.civilization?.events ?? []).filter(
+                (e) => e.kind === 'marriage' || e.kind === 'birth' || e.kind === 'generation'
+              );
+              if (events.length === 0) {
+                return (
+                  <div className="text-[9.5px] italic text-[#83435a]">
+                    Belum ada catatan pernikahan, kelahiran, atau pergantian generasi.
+                  </div>
+                );
+              }
+              return (
+                <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pr-0.5 text-[9px]">
+                  {events.slice(0, 12).map((ev, i) => (
+                    <div
+                      key={`${ev.day}_${i}_${ev.title}`}
+                      className="flex flex-col rounded border border-[#a84a68]/20 bg-white/80 px-1.5 py-1"
+                    >
+                      <div className="flex items-center justify-between gap-1 font-bold text-[#5e1c37]">
+                        <span className="truncate">{ev.title}</span>
+                        <span className="shrink-0 text-[8px] text-[#9d174d]">H{ev.day}</span>
+                      </div>
+                      <span className="text-[8.5px] text-[#6e3a50]">{ev.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* City Rumors & Alertness */}
+          <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-[#3a2415]">
+              <span>Kabar Burung Kota &amp; Kewaspadaan</span>
+              <span className="text-[8.5px] text-[#6b4d34]">
+                Waspada: <b>{emp.cityAlertness ?? 0}%</b> · Kasus Senyap: <b>{emp.silentOfficialKills ?? 0}</b>
+              </span>
+            </div>
+            {(emp.cityRumors ?? []).length === 0 ? (
+              <div className="text-[9.5px] italic text-[#7a5838]">
+                Jalanan Ibu Kota tenang — belum ada rumor mencurigakan beredar.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {(emp.cityRumors ?? []).map((r, i) => (
+                  <div
+                    key={`${i}_${r}`}
+                    className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1 text-[9px] italic text-[#4a311f]"
+                  >
+                    &ldquo;{r}&rdquo;
                   </div>
                 ))}
               </div>

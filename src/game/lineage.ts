@@ -16,10 +16,12 @@ import {
 } from './types';
 import { ensureFixedEntityId, ensureFixedEntityName, getCleanEntityName } from './npcIdentity';
 
-export const CHILD_ADULT_DAYS = 5;
+export const CHILD_BABY_DAYS = 1;
+export const CHILD_CHILD_DAYS = 2;
+export const CHILD_ADULT_DAYS = 3;
 export const CHILD_MARRIAGE_DAYS = 7;
-export const CHILD_ELDER_DAYS = 10;
-export const CHILD_DEATH_DAYS = 11;
+export const CHILD_ELDER_DAYS = 9;
+export const CHILD_DEATH_DAYS = 10;
 export const VILLAGER_ELDER_DAYS = 10;
 export const VILLAGER_DEATH_DAYS = 11;
 export const SPOUSE_SLAVE_DEATH_DAYS = 20;

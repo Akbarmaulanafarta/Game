@@ -1704,7 +1704,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     sellPrice: 84,
     buyPrice: 155,
     usage: 'Peralatan berburu & pertempuran',
-    toolKind: 'sword',
+    toolKind: 'bow',
     damage: 24,
     maxDurability: 120,
   },

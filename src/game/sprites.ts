@@ -3915,6 +3915,10 @@ export function drawChildSprite(
       px(ctx, -6, -12 - hop, 2, 10, '#3b82f6');
       px(ctx, 4, -12 - hop, 2, 10, '#3b82f6');
       px(ctx, -1, -26 - hop, 2, 2, '#facc15');
+    } else if (isGrown && child.adultRole === 'guard') {
+      px(ctx, -5, -12 - hop, 10, 4, '#2563eb');
+      px(ctx, -4, -12 - hop, 8, 2, '#cbd5e1');
+      px(ctx, 5, -18 - hop, 1, 14, '#e2e8f0');
     } else if (isGrown && child.adultRole === 'merchant') {
       px(ctx, 3, -9 - hop, 3, 4, '#22c55e');
     }
@@ -4250,7 +4254,7 @@ export function drawPlayerSprite(
   moving: boolean,
   appearance: PlayerAppearance,
   swingProgress: number,
-  swingKind: 'axe' | 'pick' | 'hand' | 'sword' | 'hoe' | 'water' | 'fish',
+  swingKind: 'axe' | 'pick' | 'hand' | 'sword' | 'hoe' | 'water' | 'fish' | 'bow',
   scale = 1,
   sitting = false,
   swimming = false,
@@ -4629,6 +4633,29 @@ export function drawPlayerSprite(
       px(ctx, 9, 0, 11, 1, '#7391a3');
       px(ctx, 21, -2, 4, 4, OL);
       px(ctx, 21, -1, 3, 2, '#ffffff');
+      ctx.restore();
+    } else if (swingKind === 'bow') {
+      // Crisp wooden recurve bow draw & string release animation oriented to facing direction
+      const drawBack = t < 0.38 ? Math.round((t / 0.38) * 3) : 0;
+      const pivotX = isSide ? 5 : dir === 'down' ? 1 : -1;
+      const pivotY = dir === 'down' ? -13 + yOff : dir === 'up' ? -19 + yOff : -16 + yOff;
+      ctx.save();
+      ctx.translate(pivotX, pivotY);
+      if (dir === 'down') ctx.rotate(Math.PI / 2);
+      else if (dir === 'up') ctx.rotate(-Math.PI / 2);
+      // Curved wooden bow limb
+      px(ctx, 2, -8, 2, 16, OL);
+      px(ctx, 3, -7, 2, 14, '#8b5a2b');
+      px(ctx, 4, -5, 1, 10, '#c89254');
+      px(ctx, 1, -9, 2, 2, '#6b4226');
+      px(ctx, 1, 7, 2, 2, '#6b4226');
+      // Taut bowstring pulling back during anticipation
+      px(ctx, 1 - drawBack, -7, 1, 14, '#e5e7eb');
+      // Nocked arrow briefly visible before release
+      if (t < 0.42) {
+        px(ctx, -2 - drawBack, -1, 10, 2, '#a16207');
+        px(ctx, 7 - drawBack, -1, 3, 2, '#f8fafc');
+      }
       ctx.restore();
     } else if (swingKind === 'water') {
       const angle = -0.9 + t * 1.6;

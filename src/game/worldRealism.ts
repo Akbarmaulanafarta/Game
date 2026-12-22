@@ -577,3 +577,29 @@ export function getMudSpeedFactor(
   }
   return 1;
 }
+
+/**
+ * Lightweight optional speed modifier for blizzard weather and damaged/snow-drifted road tiles.
+ * Never blocks movement or breaks pathing.
+ */
+export function getRoadConditionSpeedFactor(
+  weather: WeatherType,
+  roadCond: number,
+  isIndoor: boolean,
+  inBoat: boolean,
+  isSwimming: boolean,
+  hasStormCloak: boolean
+): number {
+  if (isIndoor || inBoat || isSwimming) return 1;
+  let factor = 1;
+  if (weather === 'blizzard') {
+    factor *= hasStormCloak ? 0.95 : 0.9;
+  }
+  if (roadCond === 1) {
+    factor *= 0.88; // damaged / cracked-muddy road tile
+  } else if (roadCond === 2) {
+    factor *= 0.85; // partial snow drift road tile
+  }
+  return factor;
+}
+

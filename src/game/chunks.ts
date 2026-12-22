@@ -140,6 +140,7 @@ export class ChunkManager {
   private atlas: SpriteAtlas;
   private season: Season = 'Spring';
   private roadMask: Uint8Array | null = null;
+  private roadConditionMap: Uint8Array | null = null;
   private roadTileCache = new RoadTileCache();
 
   constructor(world: WorldData, atlas: SpriteAtlas) {
@@ -271,6 +272,17 @@ export class ChunkManager {
     for (let i = 0; i < this.chunks.length; i++) {
       this.chunks[i].dirty = true;
     }
+  }
+
+  public setRoadConditionMap(map: Uint8Array | null): void {
+    this.roadConditionMap = map;
+    for (let i = 0; i < this.chunks.length; i++) {
+      this.chunks[i].dirty = true;
+    }
+  }
+
+  public invalidateRoadConditionTile(tx: number, ty: number): void {
+    this.markTileDirty(tx, ty);
   }
 
   public rebuildObjectBuckets(): void {
@@ -669,6 +681,80 @@ export class ChunkManager {
             ctx.restore();
           } else {
             ctx.drawImage(roadCanvas, pxX - ROAD_TILE_BLEED, pxY - ROAD_TILE_BLEED);
+          }
+
+          // Cached Winter partial snow patches (thin drifts hugging edges & partly creeping onto road surface)
+          // Keeps the central worn path crisp & readable with zero per-frame draw cost!
+          if (season === 'Winter') {
+            const sh = tileHash(tx, ty, 733);
+            if (sh > 0.28) {
+              ctx.globalAlpha = 0.54;
+              ctx.fillStyle = '#dce8f2';
+              const edgeSide = sh > 0.64 ? 1 : -1;
+              const offX = (tileHash(tx, ty, 739) - 0.5) * 8;
+              ctx.beginPath();
+              if (!nN || !nS) {
+                const ey = !nN ? pxY + 4.5 : pxY + TILE_SIZE - 4.5;
+                ctx.ellipse(pxX + 16 + offX, ey, 9.5 + (sh - 0.28) * 6, 4.2, (sh - 0.5) * 0.3, 0, Math.PI * 2);
+              } else if (!nW || !nE) {
+                const ex = !nW ? pxX + 4.5 : pxX + TILE_SIZE - 4.5;
+                ctx.ellipse(ex, pxY + 16 + offX, 4.2, 9.5 + (sh - 0.28) * 6, (sh - 0.5) * 0.3, 0, Math.PI * 2);
+              } else {
+                // Sparse partial snow crescent across road shoulder (center track stays visible)
+                ctx.ellipse(pxX + 16 + edgeSide * 8, pxY + 16 + offX * 0.6, 7.4, 3.8, edgeSide * 0.25, 0, Math.PI * 2);
+              }
+              ctx.fill();
+              ctx.globalAlpha = 0.72;
+              ctx.fillStyle = '#edf4fa';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 16 + edgeSide * 7, pxY + (!nN ? 3.5 : !nS ? TILE_SIZE - 3.5 : 15), 4.8, 1.9, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 1;
+            }
+          }
+
+          // Cached road tile condition overlay (1 = damaged/cracked-muddy, 2 = snow_drift)
+          if (this.roadConditionMap && this.roadConditionMap.length === ww * wh) {
+            const cond = this.roadConditionMap[idx];
+            if (cond === 1) {
+              // Damp cracked mud & loose pebbles on lightly damaged road tile
+              ctx.globalAlpha = 0.68;
+              ctx.fillStyle = season === 'Winter' ? '#5c6670' : '#5e432c';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 16, pxY + 17, 10.5, 5.2, 0.14, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = season === 'Winter' ? '#333d47' : '#3b2515';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(pxX + 6, pxY + 14);
+              ctx.lineTo(pxX + 15, pxY + 18);
+              ctx.lineTo(pxX + 25, pxY + 13);
+              ctx.moveTo(pxX + 14, pxY + 18);
+              ctx.lineTo(pxX + 19, pxY + 23);
+              ctx.stroke();
+              ctx.fillStyle = season === 'Winter' ? '#7b8a99' : '#7d6247';
+              ctx.fillRect(Math.floor(pxX + 9), Math.floor(pxY + 20), 3, 2);
+              ctx.fillRect(Math.floor(pxX + 22), Math.floor(pxY + 17), 2, 2);
+              ctx.globalAlpha = 1;
+            } else if (cond === 2) {
+              // Thicker partial snow drift mound across road tile (still readable & passable!)
+              ctx.globalAlpha = 0.78;
+              ctx.fillStyle = '#c9d9e8';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 15, pxY + 17, 12.2, 6.8, -0.14, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 0.92;
+              ctx.fillStyle = '#eef5fb';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 13, pxY + 15, 8.6, 4.2, -0.18, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 0.45;
+              ctx.fillStyle = '#8da4ba';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 16, pxY + 21, 9.5, 2.2, 0.08, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 1;
+            }
           }
         }
       }

@@ -281,6 +281,8 @@ function WeatherIcon({ weather }: { weather: HudSnapshot['weather'] }) {
       return <CloudFog className="h-3.5 w-3.5 text-[#c7cfcc]" />;
     case 'snow':
       return <Snowflake className="h-3.5 w-3.5 text-[#d6f0ff]" />;
+    case 'blizzard':
+      return <Snowflake className="h-3.5 w-3.5 text-[#a8e0ff]" />;
   }
 }
 
@@ -1106,6 +1108,17 @@ export default function App() {
             >
               {hud.toast.text}
             </div>
+          )}
+
+          {/* Lightweight Wedding Cutscene Skip Button */}
+          {hud.weddingCutscene?.active && (
+            <button
+              type="button"
+              onClick={() => engineRef.current?.skipWeddingCutscene()}
+              className="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#fde68a]/80 bg-[#3a1622]/90 px-4 py-1.5 text-[11px] font-bold text-[#fff4d6] shadow-lg active:scale-95"
+            >
+              Skip Cutscene
+            </button>
           )}
 
           {/* Activity Progress Bar (Diving / Fishing) */}

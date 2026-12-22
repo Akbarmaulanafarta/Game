@@ -1,4 +1,23 @@
 import { TILE_SIZE } from './constants';
+import { NPC_WALK_MOVE_THRESHOLD, moveSmoothWithSteering, resolveFacing4, sampleNpcWalkBob, updateWalkAnim } from './walkAnim';
+import { drawUnifiedVillagerSprite, type UnifiedVillagerDrawParams } from './worldPopulation';
+
+const _banditDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'citizen',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e0b18c',
+  hairColor: '#262129',
+  tunicColor: '#2d2b30',
+  pantsColor: '#1f1d22',
+  accentColor: '#8c2238',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+  roleOverlay: 'bandit',
+  overlayColor: '#8c2238',
+};
 import type {
   BanditLootEntry,
   BanditState,
@@ -84,6 +103,12 @@ export function ensureBanditState(raw: unknown, currentDay: number): BanditState
         walkPhase: Number.isFinite(u.walkPhase) ? (u.walkPhase as number) : 0,
         isMoving: false,
         smokeFlashTimer: 0,
+        facing: u.facing ?? u.dir ?? 'down',
+        walkAnimTime: Number.isFinite(u.walkAnimTime)
+          ? (u.walkAnimTime as number)
+          : Number.isFinite(u.walkPhase)
+            ? (u.walkPhase as number)
+            : 0,
       });
     }
   }
@@ -159,6 +184,8 @@ function makeBanditUnit(
     walkPhase: 0,
     isMoving: false,
     smokeFlashTimer: 0,
+    facing: 'down',
+    walkAnimTime: 0,
   };
 }
 
@@ -272,7 +299,14 @@ export function performBanditShadowStep(
       if (!isSolidAt(nx, ny) && !isSolidAt(midX, midY)) {
         b.x = nx;
         b.y = ny;
-        b.facingLeft = nx < oldX;
+        const stepDir = resolveFacing4(nx - oldX, ny - oldY, b.facing ?? b.dir ?? 'down');
+        b.facing = stepDir;
+        b.dir = stepDir;
+        b.facingLeft = stepDir === 'left' ? true : stepDir === 'right' ? false : nx < oldX;
+        b.lastAnimX = nx;
+        b.lastAnimY = ny;
+        b.isMoving = false;
+        b.walkPhase = b.walkAnimTime ?? b.walkPhase;
         b.shadowStepCd = BANDIT_SHADOW_STEP_COOLDOWN;
         b.smokeFlashTimer = 0.36;
         onSmoke?.(oldX, oldY, nx, ny);
@@ -289,6 +323,7 @@ export interface BanditStepCallbacks {
   onSmoke?: (oldX: number, oldY: number, newX: number, newY: number) => void;
   onTriggerPlayerMist?: (px: number, py: number) => void;
   isSolidAt: (wx: number, wy: number) => boolean;
+  isRoadAt?: (wx: number, wy: number) => boolean;
 }
 
 /**
@@ -309,7 +344,7 @@ export function stepBandits(
   caravans: RegionalCaravan[],
   cb: BanditStepCallbacks
 ): void {
-  const baseSpeed = isNight ? 80 : 44;
+  const baseSpeed = isNight ? 64 : 38;
 
   for (let i = 0; i < state.units.length; i++) {
     const b = state.units[i];
@@ -332,15 +367,20 @@ export function stepBandits(
       const cdy = b.targetY - b.y;
       const cd = Math.hypot(cdx, cdy);
       if (cd > 6) {
-        b.x += (cdx / cd) * 22 * dt;
-        b.y += (cdy / cd) * 22 * dt;
-        b.facingLeft = cdx < 0;
-        b.dir = Math.abs(cdx) > Math.abs(cdy) ? (cdx < 0 ? 'left' : 'right') : cdy < 0 ? 'up' : 'down';
-        b.walkPhase = (b.walkPhase ?? 0) + dt * 5.2;
-        b.isMoving = true;
-      } else {
-        b.isMoving = false;
+        moveSmoothWithSteering(b, b.targetX, b.targetY, 44, dt, {
+          isSolidAt: cb.isSolidAt,
+          isRoadAt: cb.isRoadAt,
+          lookAhead: 18,
+        });
       }
+      updateWalkAnim(b, b.x, b.y, 0, {
+        threshold: NPC_WALK_MOVE_THRESHOLD,
+        facingFallback: b.facing ?? b.dir ?? 'down',
+      });
+      b.dir = b.facing ?? b.dir;
+      b.walkPhase = b.walkAnimTime ?? b.walkPhase;
+      if (b.facing === 'left') b.facingLeft = true;
+      else if (b.facing === 'right') b.facingLeft = false;
       continue;
     }
 
@@ -383,7 +423,7 @@ export function stepBandits(
 
     let goalX = b.targetX;
     let goalY = b.targetY;
-    let moveSpeed = baseSpeed * 0.55;
+    let moveSpeed = 38;
     let movingGoal = false;
 
     if (targetCaravan) {
@@ -391,7 +431,7 @@ export function stepBandits(
       const cy = (targetCaravan.ty + 0.5) * TILE_SIZE;
       goalX = cx;
       goalY = cy;
-      moveSpeed = Math.max(baseSpeed, 84);
+      moveSpeed = 64;
       movingGoal = true;
 
       if (bestCarDist <= 34 && b.atkCd <= 0) {
@@ -415,7 +455,7 @@ export function stepBandits(
       if (distPlayer <= 360) {
         goalX = playerX;
         goalY = playerY;
-        moveSpeed = 88;
+        moveSpeed = 64;
         movingGoal = true;
         if (distPlayer <= 28 && b.atkCd <= 0) {
           b.atkCd = 1.12;
@@ -437,7 +477,7 @@ export function stepBandits(
       const awayLen = Math.max(1, Math.hypot(awayDx, awayDy));
       goalX = b.x + (awayDx / awayLen) * 68;
       goalY = b.y + (awayDy / awayLen) * 68;
-      moveSpeed = 86; // reasonable smooth escape speed (no magnetic teleport shove)
+      moveSpeed = 76; // match NPC fleeing speed
       movingGoal = true;
     } else {
       // Calm roadside camp patrol
@@ -451,24 +491,27 @@ export function stepBandits(
       }
       goalX = b.targetX;
       goalY = b.targetY;
-      moveSpeed = baseSpeed * 0.55;
+      moveSpeed = baseSpeed === 64 ? 46 : 38;
     }
 
     const dx = goalX - b.x;
     const dy = goalY - b.y;
     const dist = Math.hypot(dx, dy);
     if (dist > (movingGoal ? 16 : 8)) {
-      const nx = b.x + (dx / dist) * moveSpeed * dt;
-      const ny = b.y + (dy / dist) * moveSpeed * dt;
-      if (!cb.isSolidAt(nx, b.y)) b.x = nx;
-      if (!cb.isSolidAt(b.x, ny)) b.y = ny;
-      b.facingLeft = dx < 0;
-      b.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
-      b.walkPhase = (b.walkPhase ?? 0) + dt * (moveSpeed > 70 ? 11.5 : 6.4);
-      b.isMoving = true;
-    } else {
-      b.isMoving = false;
+      moveSmoothWithSteering(b, goalX, goalY, moveSpeed, dt, {
+        isSolidAt: cb.isSolidAt,
+        isRoadAt: cb.isRoadAt,
+        lookAhead: 22,
+      });
     }
+    updateWalkAnim(b, b.x, b.y, 0, {
+      threshold: NPC_WALK_MOVE_THRESHOLD,
+      facingFallback: b.facing ?? b.dir ?? 'down',
+    });
+    b.dir = b.facing ?? b.dir;
+    b.walkPhase = b.walkAnimTime ?? b.walkPhase;
+    if (b.facing === 'left') b.facingLeft = true;
+    else if (b.facing === 'right') b.facingLeft = false;
   }
 }
 
@@ -484,74 +527,92 @@ function pxRect(
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-/** Crisp outlined pixel-art sprite for road bandits with clear running/walk cycle & smoke flash. */
+/** Unified pixel-art 4-direction Bandit & Anak Bandit sprite reusing base NPC walk-cycle. */
 export function drawBanditSprite(
   ctx: CanvasRenderingContext2D,
   b: BanditUnit,
   sx: number,
   sy: number,
-  animTime: number
+  animTime: number,
+  showLabel = false
 ): void {
-  const x = Math.round(sx);
-  const y = Math.round(sy);
-  const phase = b.walkPhase ?? animTime * 6;
-  const moving = Boolean(b.isMoving);
-  const stride = moving ? Math.round(Math.sin(phase) * 3) : 0;
-  const bob = moving ? Math.abs(Math.round(Math.sin(phase) * 1.4)) : Math.round(Math.sin(animTime * 2.8 + b.roamAngle) * 0.5);
+  const x = Math.floor(sx);
+  const footY = Math.floor(sy) + 4;
+  const facing = b.facing ?? b.dir ?? (b.facingLeft ? 'left' : 'down');
+  const moving = Boolean(b.isMoving) && (b.smokeFlashTimer ?? 0) <= 0.14;
+  const phase = b.walkAnimTime ?? b.walkPhase ?? 0;
   const flash = b.hurtTimer > 0;
+  const usePurple = b.name.charCodeAt(b.name.length - 1) % 2 === 1;
+  const scarfCol = b.aggroToPlayer ? '#b8252f' : usePurple ? '#5e2c7a' : '#8c2238';
+
+  const s = _banditDrawScratch;
+  s.facing = facing;
+  s.moving = moving;
+  s.walkPhase = phase;
+  s.animTime = animTime;
+  s.name = showLabel ? b.name : undefined;
 
   if (b.isChild) {
-    pxRect(ctx, x - 5, y - 2, 10, 4, 'rgba(12,10,8,0.3)');
-    pxRect(ctx, x - 4, y - 14 - bob, 8, 12, '#241612');
-    pxRect(ctx, x - 3, y - 12 - bob, 6, 5, '#e8bc94');
-    pxRect(ctx, x - 4, y - 15 - bob, 8, 4, '#593b27');
-    pxRect(ctx, x - 3, y - 7 - bob, 6, 6, '#7a4d30');
-    pxRect(ctx, x - 2, y - 2 + Math.round(stride * 0.5), 2, 2, '#3d281a');
-    pxRect(ctx, x + 1, y - 2 - Math.round(stride * 0.5), 2, 2, '#3d281a');
+    // Proportional ~0.82x child scale strictly pivoted at footY (zero vertical drift)
+    s.isChild = true;
+    s.role = 'child';
+    s.roleOverlay = 'bandit_child';
+    s.skinColor = '#e8bc94';
+    s.hairColor = '#3f2e24';
+    s.tunicColor = '#3a343b';
+    s.pantsColor = '#262229';
+    s.accentColor = scarfCol;
+    s.overlayColor = scarfCol;
+    ctx.save();
+    ctx.translate(x, footY);
+    ctx.scale(0.82, 0.82);
+    drawUnifiedVillagerSprite(ctx, s, 0, 0, animTime, false, showLabel, 0, 0);
+    ctx.restore();
     return;
   }
 
-  // Soft vanish/reappear ninja puff shimmer
+  // Lightweight thin mist / smoke puff behind bandit during Shadow Step or escape
   if ((b.smokeFlashTimer ?? 0) > 0) {
-    const a = Math.min(0.65, (b.smokeFlashTimer ?? 0) * 1.8);
+    const t = Math.min(1, (b.smokeFlashTimer ?? 0) / 0.36);
+    const a = t * 0.45;
+    const trailX = facing === 'left' ? 5 : facing === 'right' ? -5 : 0;
+    const trailY = facing === 'up' ? 4 : facing === 'down' ? -4 : 0;
     ctx.fillStyle = `rgba(218, 224, 232, ${a.toFixed(2)})`;
-    ctx.fillRect(x - 11, y - 24, 22, 24);
+    ctx.fillRect(x - 10 + Math.floor(trailX * (1 - t)), footY - 24 + Math.floor(trailY * (1 - t)), 20, 22);
+    ctx.fillStyle = `rgba(110, 118, 134, ${(a * 0.5).toFixed(2)})`;
+    ctx.fillRect(x - 7 - trailX, footY - 19 - trailY, 14, 15);
+  } else if (moving && !b.aggroToPlayer) {
+    // Ultra-lightweight thin trailing puff when fleeing fast
+    const dx = facing === 'left' ? 7 : facing === 'right' ? -9 : -2;
+    const dy = facing === 'up' ? 2 : -4;
+    ctx.fillStyle = 'rgba(205, 212, 222, 0.22)';
+    ctx.fillRect(x + dx, footY + dy, 4, 3);
   }
 
-  pxRect(ctx, x - 8, y - 2, 16, 5, 'rgba(12,10,8,0.36)');
-  // Flowing crimson scarf tail when running
-  const scarfDir = b.facingLeft ? 1 : -1;
-  pxRect(ctx, x + scarfDir * 5, y - 16 - bob + (stride > 0 ? 1 : 0), moving ? 6 : 3, 3, '#a8222c');
-  // Cloak silhouette outline
-  pxRect(ctx, x - 7, y - 22 - bob, 14, 19, '#241612');
-  // Animated running/walking boots
-  pxRect(ctx, x - 5, y - 4 + stride, 4, 4, '#362319');
-  pxRect(ctx, x + 1, y - 4 - stride, 4, 4, '#362319');
-  // Dark tunic & shoulder cape
-  pxRect(ctx, x - 6, y - 14 - bob, 12, 10, flash ? '#ffffff' : '#4a3d38');
-  pxRect(ctx, x - 6, y - 15 - bob, 12, 3, flash ? '#ffe6e6' : b.aggroToPlayer ? '#d92626' : '#8c2329');
-  // Hooded head & bandana mask
-  pxRect(ctx, x - 5, y - 22 - bob, 10, 8, flash ? '#ffffff' : '#302926');
-  pxRect(ctx, x - 4, y - 19 - bob, 8, 3, '#e0b18c');
-  pxRect(ctx, x - 4, y - 17 - bob, 8, 3, b.aggroToPlayer ? '#c92121' : '#9e262c');
-  pxRect(ctx, x - 2, y - 19 - bob, 2, 1, '#1a1210');
-  pxRect(ctx, x + 1, y - 19 - bob, 2, 1, '#1a1210');
-  // Steel blade held with swing sway
-  const side = b.facingLeft ? -9 : 6;
-  const armSway = moving ? -stride : 0;
-  pxRect(ctx, x + side, y - 15 - bob + armSway, 3, 9, '#b8c4cf');
-  pxRect(ctx, x + side, y - 15 - bob + armSway, 2, 3, '#eef6ff');
-  pxRect(ctx, x + side - 1, y - 8 - bob + armSway, 5, 2, '#5c3c22');
-  // Loot sack indicator when carrying stolen merchant cargo
+  s.isChild = false;
+  s.role = 'citizen';
+  s.roleOverlay = 'bandit';
+  s.skinColor = '#e0b18c';
+  s.hairColor = '#262129';
+  s.tunicColor = flash ? '#f5f0f0' : '#2d2b30';
+  s.pantsColor = '#1f1d22';
+  s.accentColor = scarfCol;
+  s.overlayColor = scarfCol;
+  drawUnifiedVillagerSprite(ctx, s, x, footY, animTime, false, showLabel, 0, 0);
+
+  // Loot sack indicator synced strictly to the shared NPC bobbing curve & symmetric left/right pivot
   if (b.loot.length > 1 || b.coins > 45) {
-    pxRect(ctx, x + (b.facingLeft ? 5 : -9), y - 14 - bob, 5, 6, '#9c6e3b');
-    pxRect(ctx, x + (b.facingLeft ? 6 : -8), y - 13 - bob, 3, 2, '#e3be5d');
+    const sackBob = sampleNpcWalkBob(phase, moving);
+    const sackX = facing === 'up' ? x - 2 : x + (facing === 'left' ? 5 : -10);
+    pxRect(ctx, sackX, footY - 14 + sackBob, 5, 6, '#9c6e3b');
+    pxRect(ctx, sackX + 1, footY - 13 + sackBob, 3, 2, '#e3be5d');
   }
+
   // Tiny HP bar when injured
   if (b.hp < b.maxHp) {
     const pct = Math.max(0, Math.min(1, b.hp / b.maxHp));
-    pxRect(ctx, x - 9, y - 27, 18, 3, '#1e1410');
-    pxRect(ctx, x - 8, y - 26, Math.round(16 * pct), 1, '#e6423d');
+    pxRect(ctx, x - 9, footY - 29, 18, 3, '#1e1410');
+    pxRect(ctx, x - 8, footY - 28, Math.round(16 * pct), 1, '#e6423d');
   }
 }
 

@@ -2,6 +2,25 @@ import { TILE_SIZE } from './constants';
 import type { CapitalShopPlot, CapitalShopStaff, RivalMerchant } from './capitalEconomy';
 import { getCachedImperialLayout, type ImperialStructure } from './empire';
 import type { ImperialDistrict, ImperialLocation, ImperialPatrolUnit, RegionalCaravan } from './types';
+import { drawUnifiedVillagerSprite, type UnifiedVillagerDrawParams } from './worldPopulation';
+
+const _patrolDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'guard',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e8c49e',
+  hairColor: '#3a2b20',
+  tunicColor: '#2c5a99',
+  pantsColor: '#28364a',
+  accentColor: '#dce6f2',
+  badgeColor: '#f0c858',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+  roleOverlay: 'imperial_guard',
+  overlayAccent: '#3b82d6',
+};
 
 function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
   ctx.fillStyle = color;
@@ -185,8 +204,8 @@ export function drawImperialGroundDetails(
   loc: ImperialLocation,
   animTime: number
 ): void {
-  const cx = Math.round((loc.mapTx + 0.5) * TILE_SIZE);
-  const cy = Math.round((loc.mapTy + 0.5) * TILE_SIZE);
+  const cx = Math.floor((loc.mapTx + 0.5) * TILE_SIZE);
+  const cy = Math.floor((loc.mapTy + 0.5) * TILE_SIZE);
 
   if (loc.kind === 'capital') {
     // Grand Royal crimson runner carpet from Palace down to the Central Fountain Plaza
@@ -306,8 +325,8 @@ export function drawImperialStructure(
   rivalMerchant?: RivalMerchant,
   skipStaffIds?: ReadonlySet<string>
 ): void {
-  const x = Math.round(worldX);
-  const y = Math.round(footY);
+  const x = Math.floor(worldX);
+  const y = Math.floor(footY);
   const lit = isNight;
 
   if (CACHEABLE_IMP_KINDS.has(st.kind) && typeof document !== 'undefined') {
@@ -334,6 +353,40 @@ export function drawImperialStructure(
     return;
   }
 
+  // Bake/cache player owned shop facades (Lv.0..3) offscreen with camera-independent key for low-end FPS
+  if (st.kind === 'shop_plot' && shopPlot?.owned && typeof document !== 'undefined') {
+    const facadeLv = Math.min(3, Math.max(0, Math.floor(shopPlot.facadeLevel ?? 0)));
+    const isShopOpen = shopPlot.isOpen ?? (shopPlot.staff?.length ?? 0) > 0;
+    const stockTier = shopPlot.stock >= 10 ? 2 : shopPlot.stock > 0 ? 1 : 0;
+    const preserved = (shopPlot.preservedDaysLeft ?? 0) > 0 ? 1 : 0;
+    const key = `shop_facade|${st.w}|${st.h}|${shopPlot.commodity}|${facadeLv}|${lit ? 1 : 0}|${isShopOpen ? 1 : 0}|${stockTier}|${preserved}|${shopPlot.name}`;
+    let entry = _impStaticCache.get(key);
+    if (!entry) {
+      const hw = Math.ceil(st.w * 0.5) + 18;
+      const top = 84;
+      const bot = 22;
+      const c = document.createElement('canvas');
+      c.width = hw * 2;
+      c.height = top + bot;
+      const cctx = c.getContext('2d')!;
+      cctx.imageSmoothingEnabled = false;
+      drawImperialStructureRaw(cctx, st, hw, top, 0, isNight, shopPlot, undefined, skipStaffIds, true);
+      entry = { canvas: c, originX: hw, originY: top };
+      if (_impStaticCache.size >= MAX_IMP_STATIC_CACHE) {
+        const oldest = _impStaticCache.keys().next().value;
+        if (oldest !== undefined) _impStaticCache.delete(oldest);
+      }
+      _impStaticCache.set(key, entry);
+    }
+    ctx.drawImage(entry.canvas, x - entry.originX, y - entry.originY);
+    const staffList = (shopPlot.staff ?? []).filter(
+      (s) => s.source !== 'villager' || !skipStaffIds?.has(s.entityId)
+    );
+    if (staffList.length > 0) drawShopStaffSprite(ctx, staffList[0], x - 18, y + 6, animTime);
+    if (staffList.length > 1) drawShopStaffSprite(ctx, staffList[1], x + 19, y + 6, animTime + 1.3);
+    return;
+  }
+
   drawImperialStructureRaw(ctx, st, x, y, animTime, isNight, shopPlot, rivalMerchant, skipStaffIds);
 }
 
@@ -346,7 +399,8 @@ function drawImperialStructureRaw(
   isNight: boolean,
   shopPlot?: CapitalShopPlot,
   rivalMerchant?: RivalMerchant,
-  skipStaffIds?: ReadonlySet<string>
+  skipStaffIds?: ReadonlySet<string>,
+  skipDynamicStaff = false
 ): void {
   const lit = isNight;
 
@@ -401,13 +455,14 @@ function drawImperialStructureRaw(
     case 'gate_south': {
       // Grand overhead archway spanning open walkable road
       const gw = st.w;
+      const ghw = Math.floor(gw * 0.5);
       const gh = 26;
       const gy = y - st.h + 18;
       // Overhead stone bridge arch
-      px(ctx, x - gw / 2, gy - 4, gw, gh + 4, '#241c16');
-      drawStoneBlocks(ctx, x - gw / 2 + 2, gy, gw - 4, gh - 2, '#aba496', '#5c554b', '#d1cabd');
+      px(ctx, x - ghw, gy - 4, gw, gh + 4, '#241c16');
+      drawStoneBlocks(ctx, x - ghw + 2, gy, gw - 4, gh - 2, '#aba496', '#5c554b', '#d1cabd');
       // Battlements on top of gatehouse
-      for (let bx = -gw / 2 + 4; bx < gw / 2 - 8; bx += 14) {
+      for (let bx = -ghw + 4; bx < ghw - 8; bx += 14) {
         px(ctx, x + bx, gy - 10, 9, 8, '#cfc7ba');
         px(ctx, x + bx, gy - 10, 9, 2, '#ece6dc');
       }
@@ -917,6 +972,42 @@ function drawImperialStructureRaw(
       for (let ax = 0; ax < w - 12; ax += 8) {
         px(ctx, x - hw + 6 + ax, y - 34, 8, 8, Math.floor(ax / 8) % 2 === 0 ? stripeA : stripeB);
       }
+      // Facade Upgrade Visual Tiers (baked/cached offscreen by drawImperialStructure!)
+      const facadeLv = Math.min(3, Math.max(0, Math.floor(shopPlot?.facadeLevel ?? 0)));
+      const preserved = (shopPlot?.preservedDaysLeft ?? 0) > 0;
+      if (facadeLv >= 1) {
+        // Lv.1: Ornate carved wooden signboard + gold corners above awning
+        px(ctx, x - hw + 8, y - 42, w - 16, 7, '#2b1a10');
+        px(ctx, x - hw + 9, y - 41, w - 18, 5, '#7a4b26');
+        px(ctx, x - hw + 9, y - 41, 2, 2, '#f5c842');
+        px(ctx, x + hw - 11, y - 41, 2, 2, '#f5c842');
+        px(ctx, x - hw + 9, y - 38, 2, 2, '#f5c842');
+        px(ctx, x + hw - 11, y - 38, 2, 2, '#f5c842');
+      }
+      if (facadeLv >= 2) {
+        // Lv.2: Twin special brass amber lanterns & royal gold awning trim
+        drawWallLantern(ctx, x - 14, y - 23, true);
+        px(ctx, x - 15, y - 24, 6, 1, '#f5c842');
+        px(ctx, x + 8, y - 24, 6, 1, '#f5c842');
+        px(ctx, x - hw + 4, y - 26, w - 8, 2, '#f5c842');
+      }
+      if (facadeLv >= 3) {
+        // Lv.3: Deluxe stepped outdoor display rack + gilded roof finial
+        px(ctx, x - 3, y - 64, 6, 6, '#b8860b');
+        px(ctx, x - 2, y - 66, 4, 4, '#ffe57f');
+        px(ctx, x - hw + 4, y - 13, 16, 3, '#4f331d');
+        px(ctx, x + hw - 20, y - 13, 16, 3, '#4f331d');
+        px(ctx, x - hw + 6, y - 16, 4, 3, '#38bdf8');
+        px(ctx, x - hw + 12, y - 16, 4, 3, '#f59e0b');
+        px(ctx, x + hw - 18, y - 16, 4, 3, '#22c55e');
+        px(ctx, x + hw - 12, y - 16, 4, 3, '#f43f5e');
+      }
+      if (preserved) {
+        // Frost Dragon preserver ice crystal shimmer dot on doorway arch
+        px(ctx, x - 2, y - 27, 4, 3, '#7dd3fc');
+        px(ctx, x - 1, y - 26, 2, 1, '#e0f2fe');
+      }
+
       // Crisp BUKA / TUTUP hanging plaque above doorway
       px(ctx, x - 16, y - 49, 32, 10, '#1e1410');
       px(ctx, x - 15, y - 48, 30, 8, isShopOpen ? '#246b28' : '#7a221c');
@@ -937,15 +1028,17 @@ function drawImperialStructureRaw(
         px(ctx, x + hw - 17, y - 8, 10, 7, '#a67440');
         px(ctx, x + hw - 15, y - 11, 5, 4, '#f2c144');
       }
-      // Only draw static miniature staff sprite for non-physical staff (avoid duplicating real villagers!)
-      const staffList = (shopPlot?.staff ?? []).filter(
-        (s) => s.source !== 'villager' || !skipStaffIds?.has(s.entityId)
-      );
-      if (staffList.length > 0) {
-        drawShopStaffSprite(ctx, staffList[0], x - 18, y + 6, animTime);
-      }
-      if (staffList.length > 1) {
-        drawShopStaffSprite(ctx, staffList[1], x + 19, y + 6, animTime + 1.3);
+      if (!skipDynamicStaff) {
+        // Only draw static miniature staff sprite for non-physical staff (avoid duplicating real villagers!)
+        const staffList = (shopPlot?.staff ?? []).filter(
+          (s) => s.source !== 'villager' || !skipStaffIds?.has(s.entityId)
+        );
+        if (staffList.length > 0) {
+          drawShopStaffSprite(ctx, staffList[0], x - 18, y + 6, animTime);
+        }
+        if (staffList.length > 1) {
+          drawShopStaffSprite(ctx, staffList[1], x + 19, y + 6, animTime + 1.3);
+        }
       }
       drawLabel(ctx, `${shopPlot?.name ?? st.label ?? 'Toko'}`, x, y + 14, isShopOpen ? '#d6ffbf' : '#fff2b8');
       break;
@@ -1299,33 +1392,21 @@ export function drawImperialLocationProps(
 export function drawImperialPatrolSprite(
   ctx: CanvasRenderingContext2D,
   unit: ImperialPatrolUnit,
-  animTime: number
+  animTime: number,
+  screenX?: number,
+  screenY?: number,
+  showLabel = false
 ): void {
-  const x = Math.round((unit.tx + 0.5) * TILE_SIZE);
-  const y = Math.round((unit.ty + 0.5) * TILE_SIZE);
-  const bob = Math.sin(animTime * 6 + unit.tx) * 1.5;
-
-  // Shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 8, 7, 3, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Imperial silver/gold armor & red cape
-  ctx.fillStyle = '#a82222';
-  ctx.fillRect(x - 6, y - 6 + bob, 12, 12);
-  ctx.fillStyle = '#c8d0d8';
-  ctx.fillRect(x - 4, y - 7 + bob, 8, 10);
-  // Helmet with plume
-  ctx.fillStyle = '#e0e6ed';
-  ctx.fillRect(x - 4, y - 14 + bob, 8, 7);
-  ctx.fillStyle = '#d93829';
-  ctx.fillRect(x - 1, y - 17 + bob, 3, 4);
-  // Spear
-  const sx = unit.facingLeft ? x - 7 : x + 6;
-  ctx.fillStyle = '#6e4c2e';
-  ctx.fillRect(sx, y - 18 + bob, 2, 24);
-  ctx.fillStyle = '#f2f7fc';
-  ctx.fillRect(sx - 1, y - 20 + bob, 4, 3);
+  const x = Math.floor(screenX !== undefined ? screenX : (unit.tx + 0.5) * TILE_SIZE);
+  const footY = Math.floor(screenY !== undefined ? screenY : (unit.ty + 0.5) * TILE_SIZE) + 8;
+  const s = _patrolDrawScratch;
+  s.facing = unit.facing ?? (unit.facingLeft ? 'left' : 'right');
+  s.moving = Boolean(unit.isMoving);
+  s.walkPhase = unit.walkAnimTime ?? 0;
+  s.animTime = animTime;
+  s.name = showLabel ? unit.label || 'Patroli' : undefined;
+  s.overlayAccent = unit.mission === 'reinforce' ? '#f0c858' : '#3b82d6';
+  drawUnifiedVillagerSprite(ctx, s, x, footY, animTime, false, showLabel, 0, 0);
 }
 
 export function drawCaravanSprite(

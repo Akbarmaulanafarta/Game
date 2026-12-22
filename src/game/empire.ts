@@ -1,4 +1,5 @@
 import { TILE_SIZE } from './constants';
+import { NPC_WALK_MOVE_THRESHOLD, moveSmoothWithSteering, updateWalkAnim } from './walkAnim';
 import {
   advanceRegionalEconomyDay,
   createInitialRegionalEconomy,
@@ -571,8 +572,34 @@ export function stepEmpirePatrols(
   empire: EmpireState,
   villageTx: number,
   villageTy: number,
-  dt: number
+  dt: number,
+  isSolidAt?: (wx: number, wy: number) => boolean,
+  isRoadAt?: (wx: number, wy: number) => boolean
 ): void {
+  const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+  if (safeDt <= 0) return;
+  const solidFn = isSolidAt ?? (() => false);
+  const pos = { x: 0, y: 0 };
+
+  const pickRoadBiasedWaypoint = (baseTx: number, baseTy: number, spread: number) => {
+    let bestTx = baseTx + (Math.random() - 0.5) * spread;
+    let bestTy = baseTy + (Math.random() - 0.5) * spread;
+    if (isRoadAt) {
+      for (let k = 0; k < 6; k++) {
+        const candTx = baseTx + (Math.random() - 0.5) * spread;
+        const candTy = baseTy + (Math.random() - 0.5) * spread;
+        const cwx = (candTx + 0.5) * TILE_SIZE;
+        const cwy = (candTy + 0.5) * TILE_SIZE;
+        if (!solidFn(cwx, cwy) && isRoadAt(cwx, cwy)) {
+          bestTx = candTx;
+          bestTy = candTy;
+          break;
+        }
+      }
+    }
+    return { tx: bestTx, ty: bestTy };
+  };
+
   for (let i = 0; i < empire.patrols.length; i++) {
     const p = empire.patrols[i];
     const dx = p.targetTx - p.tx;
@@ -581,20 +608,44 @@ export function stepEmpirePatrols(
     if (dist <= 1.2) {
       // Alternate naturally between visiting the village and patrolling back toward capital/road
       if (Math.hypot(p.targetTx - villageTx, p.targetTy - villageTy) < 12) {
-        p.targetTx = p.homeTx + (Math.random() - 0.5) * 10;
-        p.targetTy = p.homeTy + (Math.random() - 0.5) * 10;
+        const wp = pickRoadBiasedWaypoint(p.homeTx, p.homeTy, 10);
+        p.targetTx = wp.tx;
+        p.targetTy = wp.ty;
         p.mission = Math.random() < 0.35 ? 'tax_inspect' : 'patrol';
       } else {
-        p.targetTx = villageTx + (Math.random() - 0.5) * 10;
-        p.targetTy = villageTy + (Math.random() - 0.5) * 10;
+        const wp = pickRoadBiasedWaypoint(villageTx, villageTy, 10);
+        p.targetTx = wp.tx;
+        p.targetTy = wp.ty;
         p.mission = Math.random() < 0.5 ? 'visit_village' : 'patrol';
       }
     } else {
-      const speed = 1.65;
-      p.tx += (dx / dist) * speed * dt;
-      p.ty += (dy / dist) * speed * dt;
-      p.facingLeft = dx < 0;
+      pos.x = (p.tx + 0.5) * TILE_SIZE;
+      pos.y = (p.ty + 0.5) * TILE_SIZE;
+      const goalX = (p.targetTx + 0.5) * TILE_SIZE;
+      const goalY = (p.targetTy + 0.5) * TILE_SIZE;
+      const moved = moveSmoothWithSteering(pos, goalX, goalY, 38, safeDt, {
+        isSolidAt: solidFn,
+        isRoadAt,
+        lookAhead: 24,
+      });
+      if (moved) {
+        p.tx = pos.x / TILE_SIZE - 0.5;
+        p.ty = pos.y / TILE_SIZE - 0.5;
+      } else if (Math.random() < 0.08) {
+        // Safely repick a nearby road-biased waypoint if boxed in
+        const wp = pickRoadBiasedWaypoint(p.tx, p.ty, 8);
+        p.targetTx = wp.tx;
+        p.targetTy = wp.ty;
+      }
     }
+    const worldX = (p.tx + 0.5) * TILE_SIZE;
+    const worldY = (p.ty + 0.5) * TILE_SIZE;
+    updateWalkAnim(p, worldX, worldY, 0, {
+      threshold: NPC_WALK_MOVE_THRESHOLD,
+      facingFallback: p.facingLeft ? 'left' : 'right',
+    });
+    if (p.facing === 'left') p.facingLeft = true;
+    else if (p.facing === 'right') p.facingLeft = false;
   }
 }
 

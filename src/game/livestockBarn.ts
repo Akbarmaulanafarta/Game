@@ -451,7 +451,7 @@ export function getBarnRaidRiskPct(
   if (isNight) risk += 12;
   if (warActive) risk += 22;
   if (ogreHostile) risk += 15;
-  if (weather === 'storm' || weather === 'fog') risk += 8;
+  if (weather === 'storm' || weather === 'fog' || weather === 'blizzard') risk += 8;
   if (meta.workerAutoCare) risk -= 8;
   if (meta.guardLevel === 1) risk -= 24;
   if (meta.guardLevel >= 2) risk -= 44;

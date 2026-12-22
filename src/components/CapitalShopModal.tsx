@@ -15,11 +15,14 @@ import {
 } from 'lucide-react';
 import {
   COMMODITY_LABELS,
+  FACADE_UPGRADE_COSTS,
+  FACADE_UPGRADE_LABELS,
   MERCHANT_RANK_MAP,
   STAFF_ROLE_LABELS,
   STAFF_SHIFT_LABELS,
   TREND_META,
   getPlotEffectivePurchasePrice,
+  getStockFreshnessTier,
   type CommodityCategory,
   type ShopStaffRole,
   type ShopStaffShift,
@@ -343,6 +346,80 @@ export function CapitalShopModal({
                       )}
                     </div>
                   </div>
+
+                  {/* Freshness, Facade Upgrade & Price-Cut Campaign */}
+                  {(() => {
+                    const fresh = getStockFreshnessTier(
+                      plot.stockFreshness ?? 100,
+                      plot.preservedDaysLeft ?? 0
+                    );
+                    const facadeLv = plot.facadeLevel ?? 0;
+                    const facadeNextCost = FACADE_UPGRADE_COSTS[facadeLv] ?? 0;
+                    const hasFrost = bagItems.some(
+                      (it) => it.itemId === 'frost_preserver_crystal' && it.count > 0
+                    );
+                    return (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="flex flex-col justify-between gap-1 rounded-lg border border-[#4a311f]/20 bg-[#fff9eb] p-2">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[9px] font-bold text-[#6b4d34]">KESEGARAN STOK</span>
+                            <span
+                              className={`rounded border px-1.5 py-0 text-[8.5px] font-bold ${fresh.badgeClass}`}
+                            >
+                              {fresh.label}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!hasFrost}
+                            onClick={() => engine?.applyFrostPreserverToShop(plot.id)}
+                            className="rounded border border-[#0ea5e9]/60 bg-[#e0f2fe] px-2 py-1 text-[9px] font-bold text-[#0369a1] hover:bg-[#bae6fd] disabled:opacity-45"
+                            title="Gunakan 1 Kristal Pengawet Frost Dragon (+5 hari, harga +25%)"
+                          >
+                            Awetkan (Frost Crystal)
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col justify-between gap-1 rounded-lg border border-[#4a311f]/20 bg-[#fff9eb] p-2">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[9px] font-bold text-[#6b4d34]">FASAD TOKO</span>
+                            <span className="rounded border border-[#8a5d10]/35 bg-[#fdeec8] px-1.5 py-0 text-[8.5px] font-bold text-[#5c3d0c]">
+                              Lv.{facadeLv}/3 · {FACADE_UPGRADE_LABELS[facadeLv]}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={facadeLv >= 3 || playerCoins < facadeNextCost}
+                            onClick={() => engine?.upgradeCapitalShopFacade(plot.id)}
+                            className="rounded border border-[#8a5d10]/60 bg-[#fff3cf] px-2 py-1 text-[9px] font-bold text-[#6e4c0e] hover:bg-[#fde6a8] disabled:opacity-45"
+                          >
+                            {facadeLv >= 3
+                              ? 'Fasad Maksimal'
+                              : `Upgrade: ${FACADE_UPGRADE_LABELS[facadeLv + 1]} (${facadeNextCost}g)`}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col justify-between gap-1 rounded-lg border border-[#4a311f]/20 bg-[#fff9eb] p-2">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[9px] font-bold text-[#6b4d34]">PERANG HARGA</span>
+                            <span className="rounded border border-[#4a311f]/25 bg-[#f7ebd1] px-1.5 py-0 text-[8.5px] font-bold text-[#4a311f]">
+                              {(plot.priceCutDaysLeft ?? 0) > 0
+                                ? `Aktif ${plot.priceCutDaysLeft}h (-15%)`
+                                : 'Normal'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={playerCoins < 45}
+                            onClick={() => engine?.toggleMarketPriceCut(plot.id)}
+                            className="rounded border border-[#9c231c]/45 bg-[#fde8e6] px-2 py-1 text-[9px] font-bold text-[#7a1e16] hover:bg-[#fbd5d2] disabled:opacity-45"
+                          >
+                            Potong Harga -15% (45g · 2h)
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Active Storefront Breakdown (per item type!) */}
                   <div className="rounded-lg border border-[#4a311f]/20 bg-[#fff9eb] p-3">
@@ -696,13 +773,30 @@ export function CapitalShopModal({
                                   </option>
                                 ))}
                               </select>
-                              <button
-                                type="button"
-                                onClick={() => engine?.removeStaffFromCapitalShop(plot.id, s.id)}
-                                className="rounded border border-[#9c231c]/40 bg-[#fde8e8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#9c231c]"
-                              >
-                                Lepas
-                              </button>
+                                <button
+                                  type="button"
+                                  disabled={playerCoins < 25}
+                                  onClick={() => engine?.payStaffBonus(plot.id, s.id)}
+                                  className="rounded border border-[#2c6628]/45 bg-[#e3f5df] px-1.5 py-0.5 text-[9px] font-bold text-[#1e5c1f] disabled:opacity-40"
+                                  title="Beri bonus moral (+25 moral, naikkan efisiensi)"
+                                >
+                                  +Moral (25g)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => engine?.cycleStaffShift(plot.id, s.id)}
+                                  className="rounded border border-[#8a5d10]/40 bg-[#fff3cf] px-1.5 py-0.5 text-[9px] font-bold text-[#6e4c0e]"
+                                  title="Ganti shift kerja (pagi / malam / penuh)"
+                                >
+                                  Shift
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => engine?.removeStaffFromCapitalShop(plot.id, s.id)}
+                                  className="rounded border border-[#9c231c]/40 bg-[#fde8e8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#9c231c]"
+                                >
+                                  Lepas
+                                </button>
                             </div>
                           </div>
                         ))}
@@ -835,6 +929,21 @@ export function CapitalShopModal({
                                     PERANG HARGA
                                   </span>
                                 )}
+                                {entry.hoarding && (
+                                  <span className="rounded bg-[#b45309] px-1 py-0 text-[8px] font-bold text-white">
+                                    HOARDING
+                                  </span>
+                                )}
+                                {(entry.embargoDays ?? 0) > 0 && (
+                                  <span className="rounded bg-[#5c2c8c] px-1 py-0 text-[8px] font-bold text-white">
+                                    EMBARGO {entry.embargoDays}h
+                                  </span>
+                                )}
+                                {(entry.boycottedDays ?? 0) > 0 && (
+                                  <span className="rounded bg-[#374151] px-1 py-0 text-[8px] font-bold text-white">
+                                    BOIKOT {entry.boycottedDays}h
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[9px] text-[#5c4028]">
                                 {entry.stallName}
@@ -859,26 +968,39 @@ export function CapitalShopModal({
                               </div>
                             </div>
                             {entry.isRival && (
-                              <button
-                                type="button"
-                                disabled={
-                                  !canLaunchPriceWar ||
-                                  Boolean(entry.underPriceWar) ||
-                                  playerCoins < priceWarFee
-                                }
-                                onClick={() => engine?.startPriceWar(entry.id)}
-                                className="inline-flex shrink-0 items-center gap-1 rounded border border-[#9c231c]/60 bg-[#fff5f5] px-2 py-1 text-[9px] font-bold text-[#8c1d18] hover:bg-[#fde4e2] disabled:opacity-40"
-                                title={
-                                  !canLaunchPriceWar
-                                    ? 'Butuh minimal peringkat Pemilik Kios'
-                                    : entry.underPriceWar
-                                      ? 'Rival sedang dalam perang harga'
-                                      : `Luncurkan perang harga (${priceWarFee}g)`
-                                }
-                              >
-                                <Swords className="h-3 w-3" />
-                                {entry.underPriceWar ? 'Aktif' : 'Perang'}
-                              </button>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !canLaunchPriceWar ||
+                                    Boolean(entry.underPriceWar) ||
+                                    playerCoins < priceWarFee
+                                  }
+                                  onClick={() => engine?.startPriceWar(entry.id)}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#9c231c]/60 bg-[#fff5f5] px-2 py-1 text-[9px] font-bold text-[#8c1d18] hover:bg-[#fde4e2] disabled:opacity-40"
+                                  title={
+                                    !canLaunchPriceWar
+                                      ? 'Butuh minimal peringkat Pemilik Kios'
+                                      : entry.underPriceWar
+                                        ? 'Rival sedang dalam perang harga'
+                                        : `Luncurkan perang harga (${priceWarFee}g)`
+                                  }
+                                >
+                                  <Swords className="h-3 w-3" />
+                                  {entry.underPriceWar ? 'Aktif' : 'Perang'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    (entry.boycottedDays ?? 0) > 0 || playerCoins < 90
+                                  }
+                                  onClick={() => engine?.boycottRivalMerchant(entry.id)}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#4b5563]/60 bg-[#f3f4f6] px-2 py-1 text-[9px] font-bold text-[#1f2937] hover:bg-[#e5e7eb] disabled:opacity-40"
+                                  title="Boikot lapak rival selama 3 hari (90g)"
+                                >
+                                  {(entry.boycottedDays ?? 0) > 0 ? 'Diboikot' : 'Boikot 90g'}
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>

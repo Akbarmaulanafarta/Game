@@ -1,4 +1,4 @@
-type WeatherAudioMode = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow';
+type WeatherAudioMode = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow' | 'blizzard';
 
 interface WeatherAudioNodes {
   master: GainNode;
@@ -181,6 +181,7 @@ class SoundEngine {
     const shouldSilence = this.muted || this.weatherPaused || this.weatherLowFx;
     const isRain = this.weatherMode === 'rain';
     const isStorm = this.weatherMode === 'storm';
+    const isBlizzard = this.weatherMode === 'blizzard';
     const indoor = this.weatherIndoor;
     const tornado = this.weatherTornadoActive && !indoor;
     const key = `${shouldSilence ? 1 : 0}|${this.weatherMode}|${indoor ? 1 : 0}|${tornado ? 1 : 0}`;
@@ -192,7 +193,7 @@ class SoundEngine {
     // Smooth exponential crossfade (~1.4s to reach ~95% target) avoids clicks
     const tc = shouldSilence ? 0.22 : 0.46;
 
-    const masterTarget = shouldSilence ? 0 : isRain || isStorm || tornado ? 1 : 0;
+    const masterTarget = shouldSilence ? 0 : isRain || isStorm || isBlizzard || tornado ? 1 : 0;
     let rainPinkTarget = 0;
     let rainPinkFreq = indoor ? 680 : 1550;
     let rainBrownTarget = 0;
@@ -219,6 +220,15 @@ class SoundEngine {
       windFreq = tornado ? 460 : indoor ? 200 : 390;
       windLfoAmp = tornado ? 240 : indoor ? 85 : 195;
       windLfoRate = tornado ? 0.28 : 0.18;
+    } else if (isBlizzard) {
+      // Gentle whistling snow-wind (no rain droplets, heavily muffled indoors)
+      rainPinkTarget = 0;
+      rainBrownTarget = indoor ? 0.025 : 0.055;
+      rainBrownFreq = indoor ? 200 : 380;
+      windTarget = indoor ? 0.048 : 0.165;
+      windFreq = indoor ? 240 : 540;
+      windLfoAmp = indoor ? 75 : 220;
+      windLfoRate = 0.13;
     }
 
     n.master.gain.cancelScheduledValues(now);
@@ -260,7 +270,7 @@ class SoundEngine {
       !this.muted &&
       !this.weatherPaused &&
       !this.weatherLowFx &&
-      (this.weatherMode === 'rain' || this.weatherMode === 'storm' || this.weatherTornadoActive);
+      (this.weatherMode === 'rain' || this.weatherMode === 'storm' || this.weatherMode === 'blizzard' || this.weatherTornadoActive);
 
     // Do not lazily create an AudioContext until weather audio is actually needed & allowed
     if (!this.ctx) {
@@ -282,7 +292,7 @@ class SoundEngine {
     if (!this.ctx || this.ctx.state !== 'running') return;
 
     // Quiet night cricket ambience (natural intervals, softens during rain/storm or indoors)
-    if (this.weatherNight && this.weatherMode !== 'snow') {
+    if (this.weatherNight && this.weatherMode !== 'snow' && this.weatherMode !== 'blizzard') {
       this.nightCricketTimer -= dt;
       if (this.nightCricketTimer <= 0) {
         const isRainy = this.weatherMode === 'rain' || this.weatherMode === 'storm';
@@ -380,7 +390,7 @@ class SoundEngine {
   public unlock(): void {
     const ctx = this.ensureContext();
     if (ctx && ctx.state === 'running' && !this.weatherNodes && !this.weatherLowFx) {
-      if (this.weatherMode === 'rain' || this.weatherMode === 'storm' || this.weatherTornadoActive) {
+      if (this.weatherMode === 'rain' || this.weatherMode === 'storm' || this.weatherMode === 'blizzard' || this.weatherTornadoActive) {
         this.ensureWeatherNodes(ctx);
         this.applyWeatherTargets(true);
       }

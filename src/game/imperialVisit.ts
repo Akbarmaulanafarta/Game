@@ -1,5 +1,25 @@
 import { TILE_SIZE } from './constants';
 import type { OfficialGuardUnit, OfficialVisitState } from './types';
+import { NPC_WALK_MOVE_THRESHOLD, moveSmoothWithSteering, updateWalkAnim } from './walkAnim';
+import { drawUnifiedVillagerSprite, type UnifiedVillagerDrawParams } from './worldPopulation';
+
+const _offGuardDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'guard',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e5bc96',
+  hairColor: '#3a2b20',
+  tunicColor: '#25528a',
+  pantsColor: '#28364a',
+  accentColor: '#dce6f2',
+  badgeColor: '#f0c858',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+  roleOverlay: 'imperial_guard',
+  overlayAccent: '#d93829',
+};
 
 const OFFICIAL_NAMES = [
   'Baron Mahendra',
@@ -152,9 +172,11 @@ export function stepOfficialVisit(
   dt: number,
   villageTx: number,
   villageTy: number,
-  isSolidAt: (wx: number, wy: number) => boolean
+  isSolidAt: (wx: number, wy: number) => boolean,
+  isRoadAt?: (wx: number, wy: number) => boolean
 ): boolean {
   if (!visit.active || visit.dead) return false;
+  const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
   visit.durationLeft -= dt;
   if (visit.hurtTimer > 0) visit.hurtTimer = Math.max(0, visit.hurtTimer - dt);
 
@@ -183,19 +205,23 @@ export function stepOfficialVisit(
     }
   }
 
-  // Move official smoothly toward target
+  // Move official smoothly toward target with full collision sliding & road bias
   const dx = visit.targetX - visit.x;
   const dy = visit.targetY - visit.y;
   const dist = Math.hypot(dx, dy);
   if (dist > 8) {
     const sp = visit.phase === 'edge' ? 38 : 30;
-    const nx = visit.x + (dx / dist) * sp * dt;
-    const ny = visit.y + (dy / dist) * sp * dt;
-    if (!isSolidAt(nx, visit.y)) visit.x = nx;
-    if (!isSolidAt(visit.x, ny)) visit.y = ny;
-    visit.facingLeft = dx < 0;
-    visit.walkPhase += dt * 7.2;
-    visit.isMoving = true;
+    const prevX = visit.x;
+    const moved = moveSmoothWithSteering(visit, visit.targetX, visit.targetY, sp, safeDt, {
+      isSolidAt,
+      isRoadAt,
+      lookAhead: 20,
+    });
+    if (moved) {
+      if (Math.abs(visit.x - prevX) > 0.05) visit.facingLeft = visit.x < prevX;
+      visit.walkPhase += safeDt * 7.2;
+    }
+    visit.isMoving = moved;
   } else {
     visit.isMoving = false;
   }
@@ -212,17 +238,19 @@ export function stepOfficialVisit(
     const gdy = guardAnchorY - g.y;
     const gDist = Math.hypot(gdx, gdy);
     if (gDist > 12) {
-      const sp = 42;
-      const nx = g.x + (gdx / gDist) * sp * dt;
-      const ny = g.y + (gdy / gDist) * sp * dt;
-      if (!isSolidAt(nx, g.y)) g.x = nx;
-      if (!isSolidAt(g.x, ny)) g.y = ny;
-      g.facingLeft = gdx < 0;
-      g.walkPhase += dt * 7.8;
-      g.isMoving = true;
-    } else {
-      g.isMoving = false;
+      moveSmoothWithSteering(g, guardAnchorX, guardAnchorY, 38, safeDt, {
+        isSolidAt,
+        isRoadAt,
+        lookAhead: 20,
+      });
     }
+    updateWalkAnim(g, g.x, g.y, 0, {
+      threshold: NPC_WALK_MOVE_THRESHOLD,
+      facingFallback: g.facingLeft ? 'left' : 'right',
+    });
+    g.walkPhase = g.walkAnimTime ?? g.walkPhase;
+    if (g.facing === 'left') g.facingLeft = true;
+    else if (g.facing === 'right') g.facingLeft = false;
     // Lightweight anti-stuck nudge
     const moved = Math.hypot(g.x - g.lastX, g.y - g.lastY);
     if (moved < 3 && gDist > 26) {
@@ -360,22 +388,17 @@ export function drawOfficialGuardSprite(
   ctx: CanvasRenderingContext2D,
   g: OfficialGuardUnit,
   sx: number,
-  sy: number
+  sy: number,
+  animTime = 0,
+  showLabel = false
 ): void {
-  const x = Math.round(sx);
-  const y = Math.round(sy);
-  const stride = g.isMoving ? Math.round(Math.sin(g.walkPhase) * 2) : 0;
-  px(ctx, x - 7, y - 2, 14, 4, 'rgba(12,10,8,0.32)');
-  px(ctx, x - 6, y - 22, 12, 20, '#241612');
-  px(ctx, x - 4, y - 4 + stride, 3, 4, '#362e29');
-  px(ctx, x + 1, y - 4 - stride, 3, 4, '#362e29');
-  px(ctx, x - 5, y - 14, 10, 10, '#8d99a6');
-  px(ctx, x - 5, y - 14, 10, 3, '#b82525');
-  px(ctx, x - 4, y - 20, 8, 6, '#e5bc96');
-  px(ctx, x - 5, y - 23, 10, 4, '#6d7782');
-  px(ctx, x - 1, y - 25, 2, 3, '#d92b2b');
-  // Spear
-  const side = g.facingLeft ? -8 : 6;
-  px(ctx, x + side, y - 26, 2, 24, '#6e4926');
-  px(ctx, x + side, y - 29, 2, 4, '#d9e6f2');
+  const x = Math.floor(sx);
+  const footY = Math.floor(sy) + 3;
+  const s = _offGuardDrawScratch;
+  s.facing = g.facing ?? (g.facingLeft ? 'left' : 'down');
+  s.moving = Boolean(g.isMoving);
+  s.walkPhase = g.walkAnimTime ?? g.walkPhase ?? 0;
+  s.animTime = animTime;
+  s.name = showLabel ? 'Pengawal' : undefined;
+  drawUnifiedVillagerSprite(ctx, s, x, footY, animTime, false, showLabel, 0, 0);
 }

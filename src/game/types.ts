@@ -16,7 +16,7 @@ export type GameMode = 'TITLE' | 'PLAYING' | 'PAUSED';
 
 export type Season = 'Spring' | 'Sakura' | 'Summer' | 'Autumn' | 'Winter';
 
-export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow';
+export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow' | 'blizzard';
 
 export type BiomeType =
   | 'meadow'
@@ -119,7 +119,7 @@ export type ItemCategory =
 
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic';
 
-export type ToolKind = 'axe' | 'pickaxe' | 'hoe' | 'watering_can' | 'fishing_rod' | 'sword' | 'armor';
+export type ToolKind = 'axe' | 'pickaxe' | 'hoe' | 'watering_can' | 'fishing_rod' | 'sword' | 'armor' | 'bow';
 
 export type StationType = 'hand' | 'workbench' | 'furnace' | 'cooking';
 
@@ -723,7 +723,7 @@ export interface PlayerState {
   maxWaterCanCharges: number;
   swingTimer: number;
   swingDuration: number;
-  swingKind: 'axe' | 'pick' | 'hand' | 'sword' | 'hoe' | 'water' | 'fish';
+  swingKind: 'axe' | 'pick' | 'hand' | 'sword' | 'hoe' | 'water' | 'fish' | 'bow';
   interactCooldown: number;
   dodgeTimer: number;
   dodgeCooldown: number;
@@ -923,7 +923,7 @@ export interface HouseInterior {
 
 export type ChildStage = 'baby' | 'toddler' | 'child' | 'adult' | 'elder';
 
-export type ChildAdultRole = 'true_hero' | 'ordinary_hero' | 'merchant' | 'villager';
+export type ChildAdultRole = 'true_hero' | 'ordinary_hero' | 'guard' | 'merchant' | 'villager';
 
 export interface ChildState {
   id: string;
@@ -943,6 +943,7 @@ export interface ChildState {
   heroTitle?: string;
   heroAwakened?: boolean;
   parentIsSlave?: boolean;
+  parentIsHero?: boolean;
   adultRole?: ChildAdultRole;
   professionLabel?: string;
   married?: boolean;
@@ -1442,6 +1443,12 @@ export interface NpcHeroState {
   lastSkillTime?: number;
   lastDashTime?: number;
   barrierTimer?: number;
+  /** Transient 4-direction walk animation state (optional for old saves). */
+  facing?: Direction;
+  walkAnimTime?: number;
+  isMoving?: boolean;
+  lastAnimX?: number;
+  lastAnimY?: number;
 }
 
 export interface NpcHeroHistoryEntry {
@@ -2748,6 +2755,12 @@ export interface ImperialPatrolUnit {
   hp: number;
   maxHp: number;
   facingLeft: boolean;
+  /** Transient 4-direction walk animation state (optional for old saves). */
+  facing?: Direction;
+  walkAnimTime?: number;
+  isMoving?: boolean;
+  lastAnimX?: number;
+  lastAnimY?: number;
 }
 
 export interface EmpireState {
@@ -2773,6 +2786,9 @@ export interface EmpireState {
   lastDailySimDay: number;
   warImpactNote: string;
   capitalEconomy?: CapitalEconomyState;
+  cityRumors?: string[];
+  cityAlertness?: number; // 0-100 subtle suspicion from repeated silent official kills
+  silentOfficialKills?: number;
 }
 
 export interface WorldData {
@@ -3008,6 +3024,10 @@ export interface HudSnapshot {
     hitsTaken: number;
     escapeCount: number;
   } | null;
+  weddingCutscene?: {
+    active: boolean;
+    spouseName: string;
+  } | null;
   invisibleShield?: {
     active: boolean;
     remaining: number;
@@ -3073,6 +3093,13 @@ export interface HudSnapshot {
     leaderboard: MerchantLeaderboardEntry[];
     rivals: RivalMerchant[];
   } | null;
+  fiveGodsTitle?: string | null;
+  banditSummary?: {
+    totalCaravansRaided: number;
+    totalBanditsDefeated: number;
+    generation: number;
+    units: { id: string; name: string; ageDays: number; maxAgeDays: number; isChild: boolean; aggro: boolean }[];
+  };
   villageSummary: {
     wood: number;
     stone: number;
@@ -3511,6 +3538,8 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   livestockStock?: BarnLivestockStock;
   barnCapacityBonus?: number;
   roadSegments?: { id: string; status: 'intact' | 'damaged' | 'buried'; repairProgress: number }[];
+  /** Optional sparse road tile conditions: [tileIdx, 1=damaged | 2=snow_drift] */
+  roadTileConditions?: [number, 1 | 2][];
   floodIntensity?: number;
   tornadoCooldown?: number;
   worldId?: 'overworld' | 'spirit_realm';
@@ -3570,6 +3599,11 @@ export interface BanditUnit {
   isMoving?: boolean;
   /** Brief smoke vanish/reappear flash timer */
   smokeFlashTimer?: number;
+  /** Transient 4-direction walk animation state (optional for old saves). */
+  facing?: Direction;
+  walkAnimTime?: number;
+  lastAnimX?: number;
+  lastAnimY?: number;
 }
 
 export interface OfficialGuardUnit {
@@ -3585,6 +3619,11 @@ export interface OfficialGuardUnit {
   stuckTimer: number;
   lastX: number;
   lastY: number;
+  /** Transient 4-direction walk animation state (optional for old saves). */
+  facing?: Direction;
+  walkAnimTime?: number;
+  lastAnimX?: number;
+  lastAnimY?: number;
 }
 
 export interface OfficialVisitState {

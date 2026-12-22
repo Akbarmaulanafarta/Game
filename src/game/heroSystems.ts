@@ -17,6 +17,27 @@ import {
 import { normalizeImperialFactions, normalizeRoyalFactions } from './worldRealism';
 import { drawSingleNameLabel, ensureFixedEntityId, ensureFixedEntityName } from './npcIdentity';
 import { normalizeFiveGodsState, normalizeMiniMonument } from './fiveGods';
+import { drawUnifiedVillagerSprite, type UnifiedVillagerDrawParams } from './worldPopulation';
+
+const _heroDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'citizen',
+  isChild: false,
+  isElder: false,
+  skinColor: '#f3cfb1',
+  hairColor: '#f2d16b',
+  tunicColor: '#dbe7f5',
+  pantsColor: '#2d3a4f',
+  accentColor: '#f5c842',
+  badgeColor: '#ffe680',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+  roleOverlay: 'hero',
+  overlayColor: '#2d7dd2',
+  overlayAccent: '#e0f7fa',
+  attackFlash: 0,
+};
 
 // ---------- Mythic & Invisible Shield Balance Constants ----------
 export const INVISIBLE_SHIELD_DURATION = 45;
@@ -1243,17 +1264,22 @@ export function drawNpcHeroSprite(
   worldTime: number,
   showLabel: boolean
 ): void {
-  const x = Math.round(screenX);
-  const y = Math.round(screenY);
+  const x = Math.floor(screenX);
+  const y = Math.floor(screenY);
+  const footY = y + 4;
+  const facing = hero.facing ?? (hero.facingLeft ? 'left' : 'down');
+  const moving = Boolean(hero.isMoving);
+  const isElder = hero.stage === 'elder';
+  const isChild = hero.stage === 'child';
 
-  // Soft stage aura
+  // Soft stage aura (subtle, low-overhead)
   ctx.save();
   if (hero.stage === 'adult') {
     ctx.fillStyle = 'rgba(255, 224, 110, 0.2)';
     ctx.beginPath();
     ctx.arc(x, y - 6, 15 + Math.sin(worldTime * 4) * 1.5, 0, Math.PI * 2);
     ctx.fill();
-  } else if (hero.stage === 'child') {
+  } else if (isChild) {
     ctx.fillStyle = 'rgba(130, 238, 255, 0.22)';
     ctx.beginPath();
     ctx.arc(x, y - 3, 9 + Math.sin(worldTime * 3.5) * 1, 0, Math.PI * 2);
@@ -1266,76 +1292,30 @@ export function drawNpcHeroSprite(
   }
   ctx.restore();
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.fillRect(x - (hero.stage === 'child' ? 4 : 6), y + 4, hero.stage === 'child' ? 8 : 12, 4);
+  const sinceAction = hero.lastActionTime ? worldTime - hero.lastActionTime : 99;
+  const attackFlash = !isChild && !isElder && sinceAction >= 0 && sinceAction < 0.24 ? 1 - sinceAction / 0.24 : 0;
 
-  const bob =
-    hero.stage === 'elder'
-      ? Math.round(Math.sin(worldTime * 3.2) * 0.6)
-      : Math.round(Math.sin(worldTime * 6.5) * 1);
+  const s = _heroDrawScratch;
+  s.role = isChild ? 'child' : 'citizen';
+  s.isChild = isChild;
+  s.isElder = isElder;
+  s.skinColor = hero.skinColor;
+  s.hairColor = isElder ? '#e2e8f0' : hero.hairColor;
+  s.tunicColor = isChild ? hero.cloakColor : isElder ? '#aeb8c4' : hero.armorColor;
+  s.pantsColor = isElder ? '#4a5568' : '#2d3a4f';
+  s.accentColor = isElder ? '#94a3b8' : '#f5c842';
+  s.badgeColor = isElder ? '#cbd5e1' : '#ffe680';
+  s.facing = facing;
+  s.moving = moving;
+  s.walkPhase = hero.walkAnimTime ?? 0;
+  s.animTime = worldTime;
+  s.roleOverlay = 'hero';
+  s.overlayColor = hero.cloakColor;
+  s.overlayAccent = hero.power === 'shield_bearer' ? '#90caf9' : '#e0f7fa';
+  s.attackFlash = attackFlash;
+  s.name = showLabel ? hero.name : undefined;
 
-  if (hero.stage === 'child') {
-    // Small glowing toddler hero
-    ctx.fillStyle = '#1f1610';
-    ctx.fillRect(x - 4, y - 7 + bob, 8, 9);
-    ctx.fillStyle = hero.cloakColor;
-    ctx.fillRect(x - 3, y - 6 + bob, 6, 7);
-    ctx.fillStyle = hero.skinColor;
-    ctx.fillRect(x - 3, y - 12 + bob, 6, 6);
-    ctx.fillStyle = hero.hairColor;
-    ctx.fillRect(x - 3, y - 13 + bob, 6, 2);
-    // Tiny star crown mark
-    ctx.fillStyle = '#ffe680';
-    ctx.fillRect(x - 1, y - 16 + bob, 2, 2);
-  } else {
-    const isElder = hero.stage === 'elder';
-    const bodyTop = y - (isElder ? 10 : 12) + bob;
-    const headTop = bodyTop - 8;
-
-    // Heroic Cape
-    ctx.fillStyle = isElder ? '#6f7785' : hero.cloakColor;
-    ctx.fillRect(hero.facingLeft ? x + 2 : x - 6, bodyTop, 4, isElder ? 10 : 13);
-
-    // Legs
-    ctx.fillStyle = '#2b2119';
-    ctx.fillRect(x - 3, y + bob - 2, 2, 5);
-    ctx.fillRect(x + 1, y + bob - 2, 2, 5);
-
-    // Armor body
-    ctx.fillStyle = '#1f1610';
-    ctx.fillRect(x - 5, bodyTop - 1, 10, 12);
-    ctx.fillStyle = isElder ? '#aeb8c4' : hero.armorColor;
-    ctx.fillRect(x - 4, bodyTop, 8, 10);
-    ctx.fillStyle = isElder ? '#7a828c' : '#f2c94c';
-    ctx.fillRect(x - 4, bodyTop + 6, 8, 2);
-
-    // Head
-    ctx.fillStyle = '#1f1610';
-    ctx.fillRect(x - 5, headTop - 1, 10, 10);
-    ctx.fillStyle = hero.skinColor;
-    ctx.fillRect(x - 4, headTop, 8, 8);
-    ctx.fillStyle = isElder ? '#e2e8f0' : hero.hairColor;
-    ctx.fillRect(x - 4, headTop, 8, 3);
-
-    // Crown / circlet for adult Hero
-    if (!isElder) {
-      ctx.fillStyle = '#ffd54f';
-      ctx.fillRect(x - 4, headTop - 2, 8, 2);
-      ctx.fillRect(x - 1, headTop - 4, 2, 2);
-      // Radiant blade or shield
-      const wx = hero.facingLeft ? x - 7 : x + 5;
-      ctx.fillStyle = hero.power === 'shield_bearer' ? '#90caf9' : '#e0f7fa';
-      ctx.fillRect(wx, bodyTop - 5, 2, 14);
-      ctx.fillStyle = '#ffd54f';
-      ctx.fillRect(wx - 1, bodyTop + 4, 4, 2);
-    } else {
-      // Wooden walking cane for aging hero
-      const cx = hero.facingLeft ? x - 6 : x + 5;
-      ctx.fillStyle = '#6e4c2e';
-      ctx.fillRect(cx, bodyTop + 1, 2, 11);
-    }
-  }
+  drawUnifiedVillagerSprite(ctx, s, x, footY, worldTime, false, showLabel, 0, 0);
 
   if (hero.invulnerable !== false && (hero.stage === 'adult' || (hero.barrierTimer ?? 0) > 0)) {
     const barrierStrong = (hero.barrierTimer ?? 0) > 0;
@@ -1346,12 +1326,6 @@ export function drawNpcHeroSprite(
     ctx.arc(x, y - 6, 15 + (barrierStrong ? 2 : 0) + Math.sin(worldTime * 4.5) * 0.8, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }
-
-  if (showLabel) {
-    const baseLabelY = y - (hero.stage === 'child' ? 20 : 27);
-    const nameColor = hero.stage === 'adult' ? '#ffe680' : hero.stage === 'child' ? '#9ceeff' : '#e2e8f0';
-    drawSingleNameLabel(ctx, hero.name, x, baseLabelY, nameColor, 6);
   }
 }
 

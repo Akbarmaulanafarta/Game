@@ -142,6 +142,19 @@ export function BlackMarketPanel({ hud, engine }: { hud: HudSnapshot; engine: El
         </div>
       )}
 
+      {/* Night Black Market bonus banner */}
+      <div
+        className={`rounded-md border px-2.5 py-1.5 text-[10px] font-semibold ${
+          hud.isNight
+            ? 'border-[#6d28d9]/45 bg-[#2e1065] text-[#f3e8ff]'
+            : 'border-[#4a311f]/20 bg-[#f7ebd1] text-[#5c4028]'
+        }`}
+      >
+        {hud.isNight
+          ? 'Jam Malam Aktif: +35% margin untuk loot bandit, barang langka & ilegal (Risiko razia Patroli meningkat jika Heat tinggi).'
+          : 'Siang Hari: Bonus margin malam (+35%) untuk loot bandit & barang ilegal aktif pukul 19:00–05:00.'}
+      </div>
+
       {/* TRADE TAB */}
       {tab === 'trade' && (
         <div className="flex flex-col gap-2">
@@ -290,22 +303,38 @@ export function BlackMarketPanel({ hud, engine }: { hud: HudSnapshot; engine: El
                     .map(({ slot, idx }) => {
                       if (!slot) return null;
                       const def = ITEMS[slot.item];
+                      const isLootLike =
+                        slot.item === 'shadow_essence' ||
+                        slot.item === 'ancient_jade' ||
+                        slot.item === 'shadow_relic' ||
+                        slot.item === 'gold_ore' ||
+                        def?.rarity === 'rare' ||
+                        def?.rarity === 'epic';
                       const sellBreak = engine?.getBlackMarketPrice(
                         activeSite.id,
                         getItemSellBasePrice(slot.item),
                         1.05,
                         'sell',
-                        def?.rarity === 'rare' || def?.rarity === 'epic'
+                        isLootLike
                       );
-                      const sellPrice = sellBreak?.unitPrice ?? def?.sellPrice ?? 10;
+                      const baseSell = sellBreak?.unitPrice ?? def?.sellPrice ?? 10;
+                      const nightBoosted = hud.isNight && isLootLike;
+                      const sellPrice = nightBoosted ? Math.round(baseSell * 1.35) : baseSell;
                       return (
                         <button
                           key={`${slot.item}_${idx}`}
                           type="button"
                           onClick={() => engine?.sellBlackMarketItem(activeSite.id, idx)}
-                          className="rounded border border-[#4a311f]/25 bg-[#fffdf5] px-1.5 py-0.5 text-[9px] font-semibold hover:bg-[#f0e2c0]"
+                          className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold hover:bg-[#f0e2c0] ${
+                            nightBoosted
+                              ? 'border-[#7c3aed]/50 bg-[#f5f3ff]'
+                              : 'border-[#4a311f]/25 bg-[#fffdf5]'
+                          }`}
                         >
-                          {def?.name ?? slot.item} ({slot.count}) → <span className="font-bold text-[#2f6e27]">+{sellPrice}g</span>
+                          {def?.name ?? slot.item} ({slot.count}) →{' '}
+                          <span className="font-bold text-[#2f6e27]">
+                            +{sellPrice}g{nightBoosted ? ' (Malam)' : ''}
+                          </span>
                         </button>
                       );
                     })}

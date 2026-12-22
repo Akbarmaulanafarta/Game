@@ -1,5 +1,6 @@
 import { TILE_SIZE } from './constants';
 import { createRng } from './noise';
+import { NPC_WALK_PHASE_SPEED, sampleNpcWalkBob, sampleNpcWalkStep } from './walkAnim';
 import type {
   CivilizationState,
   ElfCivilizationState,
@@ -923,7 +924,7 @@ export function stepWorldPopulation(
   const isEvening = hour >= 16 && hour < 20;
   const isMorning = hour >= 6 && hour < 11;
   const isRoyalCrowdHours = hour >= 11 && hour < 19; // Siang / sore cap on non-VIP fountain plaza crowd
-  const isBadWeather = weather === 'rain' || weather === 'storm';
+  const isBadWeather = weather === 'rain' || weather === 'storm' || weather === 'blizzard';
   const isMealHour = (hour >= 12 && hour < 13) || (hour >= 18 && hour < 19);
   const shouldLightNight = isNight || isEvening;
 
@@ -2227,6 +2228,16 @@ export interface UnifiedVillagerDrawParams {
   speechText?: string;
   speechTimer?: number;
   name?: string;
+  /** Optional displacement-gated walk phase (overrides animTime * 9 when provided). */
+  walkPhase?: number;
+  /** Optional lightweight role identity overlay reusing the exact base walk cycle. */
+  roleOverlay?: 'imperial_guard' | 'bandit' | 'bandit_child' | 'hero' | 'road_worker';
+  /** Secondary garment color (e.g. Hero cape, Bandit scarf/mask). */
+  overlayColor?: string;
+  /** Tertiary accent (e.g. weapon blade tint / plume). */
+  overlayAccent?: string;
+  /** Brief attack slash intensity (0..1) for Hero combat swing. */
+  attackFlash?: number;
 }
 
 /**
@@ -2254,9 +2265,12 @@ export function drawUnifiedVillagerSprite(
   const facingLeft = p.facing === 'left';
   const facingUp = p.facing === 'up';
   const facingSide = p.facing === 'left' || p.facing === 'right';
-  const phase = animTime * 9 + p.phaseOffset;
-  const bob = p.moving ? Math.floor(Math.abs(Math.sin(phase)) * -1.4) : 0;
-  const step = p.moving ? Math.floor(Math.sin(phase) * 1.8) : 0;
+  const phase = p.walkPhase !== undefined ? p.walkPhase : animTime * NPC_WALK_PHASE_SPEED + p.phaseOffset;
+  const overlay = p.roleOverlay;
+  const step = sampleNpcWalkStep(phase, p.moving);
+  // Subtle nimble step bounce for Anak Bandit without drifting foot shadow
+  const childBounce = overlay === 'bandit_child' && p.moving && step !== 0 ? -1 : 0;
+  const bob = sampleNpcWalkBob(phase, p.moving) + childBounce;
   const outline = '#3b281d';
 
   const bodyW = isChild ? 9 : 11;
@@ -2295,6 +2309,61 @@ export function drawUnifiedVillagerSprite(
   ctx.fillRect(x - 3, legTop + 3 + lOff, 3, 2);
   ctx.fillStyle = '#472d1a';
   ctx.fillRect(x + 1, legTop + 3 + rOff, 3, 2);
+
+  // 2b. Role back-layer props (cape / trailing scarf / weapon behind torso when facing up)
+  if (overlay === 'hero' && !p.isChild) {
+    const capeCol = p.isElder ? '#6f7785' : p.overlayColor ?? '#2d7dd2';
+    const capeSway = p.moving ? (step > 0 ? 1 : step < 0 ? -1 : 0) : 0;
+    if (!facingUp) {
+      if (facingSide) {
+        const cx = facingLeft ? x + halfBW - 1 : x - halfBW - 4;
+        const tailLift = p.moving && step !== 0 ? 1 : 0;
+        ctx.fillStyle = shadeHex(capeCol, 0.78);
+        ctx.fillRect(cx + (facingLeft ? capeSway : -capeSway), bodyTop + 1, 5, p.isElder ? 10 : 12);
+        // Fluttering cape tip pixel when Hero moves
+        if (p.moving && !p.isElder) {
+          ctx.fillStyle = shadeHex(capeCol, 0.92);
+          ctx.fillRect(cx + (facingLeft ? 2 + capeSway : -1 - capeSway), bodyTop + 11 - tailLift, 4, 2);
+        }
+      } else {
+        ctx.fillStyle = shadeHex(capeCol, 0.82);
+        ctx.fillRect(x - halfBW - 1 + (p.moving ? capeSway : 0), bodyTop + 1, bodyW + 2, p.isElder ? 10 : 12);
+      }
+    }
+    if (facingUp) {
+      const wx = x + halfBW + 1;
+      const wy = bodyTop - 6 + rOff;
+      if (p.isElder) {
+        ctx.fillStyle = '#6e4c2e';
+        ctx.fillRect(wx, bodyTop + 2 + rOff, 2, 11);
+      } else {
+        ctx.fillStyle = p.overlayAccent ?? '#e0f7fa';
+        ctx.fillRect(wx, wy, 2, 14);
+        ctx.fillStyle = '#ffd54f';
+        ctx.fillRect(wx - 1, wy + 10, 4, 2);
+      }
+    }
+  } else if (overlay === 'imperial_guard' && facingUp) {
+    const sx = x + halfBW + 1 + (p.moving ? (step > 0 ? 1 : step < 0 ? -1 : 0) : 0);
+    const syOff = rOff;
+    ctx.fillStyle = '#6e4c2e';
+    ctx.fillRect(sx, bodyTop - 8 + syOff, 2, 20);
+    ctx.fillStyle = '#e6f0fa';
+    ctx.fillRect(sx - 1, bodyTop - 11 + syOff, 4, 3);
+  } else if (overlay === 'bandit' && facingUp) {
+    const bx = x + halfBW + 1;
+    ctx.fillStyle = '#b8c4cf';
+    ctx.fillRect(bx, bodyTop + 2 + rOff, 2, 8);
+    ctx.fillStyle = '#eef6ff';
+    ctx.fillRect(bx, bodyTop + 2 + rOff, 2, 2);
+  } else if (overlay === 'road_worker' && facingUp) {
+    const workSwing = (p.attackFlash ?? 0) > 0 ? Math.round(Math.sin(animTime * 14) * 3) : 0;
+    const sx = x + halfBW + 1;
+    ctx.fillStyle = '#6e4c2e';
+    ctx.fillRect(sx, bodyTop - 3 + rOff + workSwing, 2, 13);
+    ctx.fillStyle = '#cfd8dc';
+    ctx.fillRect(sx - 1, bodyTop - 5 + rOff + workSwing, 4, 3);
+  }
 
   // 3. Arms swinging gently beside torso
   if (!facingSide) {
@@ -2349,6 +2418,51 @@ export function drawUnifiedVillagerSprite(
     ctx.fillStyle = p.accentColor;
     ctx.fillRect(facingLeft ? x + 2 : x - halfBW, bodyTop, 2, bodyH);
     ctx.fillRect(x - halfBW, bodyTop + bodyH - 2, bodyW, 2);
+  }
+
+  // Distinct role torso overlays (preserving exact base body silhouette & walk cycle)
+  if (overlay === 'imperial_guard') {
+    if (facingUp) {
+      ctx.fillStyle = '#214475';
+      ctx.fillRect(x - halfBW + 1, bodyTop + 1, bodyW - 2, bodyH - 2);
+      ctx.fillStyle = '#dce6f2';
+      ctx.fillRect(x - 1, bodyTop + 2, 2, 5);
+    } else {
+      ctx.fillStyle = '#dce6f2';
+      ctx.fillRect(x - 3, bodyTop + 1, 6, 4);
+      ctx.fillStyle = '#2c5a99';
+      ctx.fillRect(x - 1, bodyTop + 1, 2, bodyH - 2);
+    }
+  } else if (overlay === 'hero' && !p.isChild) {
+    const capeCol = p.isElder ? '#6f7785' : p.overlayColor ?? '#2d7dd2';
+    if (facingUp) {
+      ctx.fillStyle = capeCol;
+      ctx.fillRect(x - halfBW, bodyTop, bodyW, bodyH + 1);
+      if (!p.isElder) {
+        ctx.fillStyle = '#f5c842';
+        ctx.fillRect(x - 2, bodyTop + 2, 4, 2);
+      }
+    } else if (!p.isElder) {
+      ctx.fillStyle = '#f5c842';
+      ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
+      ctx.fillRect(x - 1, bodyTop + 2, 2, 4);
+    }
+  } else if (overlay === 'bandit' || overlay === 'bandit_child') {
+    const scarfCol = p.overlayColor ?? '#8c2238';
+    ctx.fillStyle = scarfCol;
+    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
+    if (overlay === 'bandit' && facingSide) {
+      const flutter = p.moving && step !== 0 ? 1 : 0;
+      const tailLen = p.moving ? 4 + flutter : 2;
+      const tx = facingLeft ? x + halfBW : x - halfBW - tailLen;
+      ctx.fillRect(tx, bodyTop + 1 + flutter, tailLen, 2);
+      if (p.moving) {
+        ctx.fillRect(facingLeft ? tx + tailLen - 1 : tx - 1, bodyTop + 2 + flutter, 2, 1);
+      }
+    } else if (overlay === 'bandit' && facingUp) {
+      const flutter = p.moving && step !== 0 ? 1 : 0;
+      ctx.fillRect(x - 2 + (p.moving ? (step > 0 ? 1 : -1) : 0), bodyTop + 2, 4, 3 + flutter);
+    }
   }
 
   // Belt & brass buckle + subtle village emblem trim on shoulder
@@ -2409,6 +2523,8 @@ export function drawUnifiedVillagerSprite(
     ctx.fillRect(x + 2, headTopPx - 5, 2, 2);
     ctx.fillStyle = '#e04f48';
     ctx.fillRect(x - 1, headTopPx - 2, 2, 1);
+  } else if (overlay === 'imperial_guard' || overlay === 'bandit') {
+    // Headgear and moving weapons are drawn crisply in section 8b (zero double-draw).
   } else if (role === 'soldier' || role === 'guard') {
     ctx.fillStyle = '#404a54';
     ctx.fillRect(x - halfHW - 1, headTopPx - 1, headW + 2, 5);
@@ -2520,6 +2636,123 @@ export function drawUnifiedVillagerSprite(
     ctx.fillRect(tx - 1, ty - 3 - flick, 4, 4);
     ctx.fillStyle = '#fff1bd';
     ctx.fillRect(tx, ty - 2 - flick, 2, 2);
+  }
+
+  // 8b. Crisp 4-direction role headgear, face mask & swinging weapon overlays
+  if (overlay === 'imperial_guard') {
+    // Soldier steel helmet in ALL 4 directions (including up!)
+    ctx.fillStyle = '#24303d';
+    ctx.fillRect(x - halfHW - 1, headTopPx - 2, headW + 2, facingUp ? 7 : 5);
+    ctx.fillStyle = '#c8d6e5';
+    ctx.fillRect(x - halfHW, headTopPx - 1, headW, facingUp ? 5 : 4);
+    ctx.fillStyle = '#eef5fc';
+    ctx.fillRect(x - halfHW + 1, headTopPx - 1, 4, 2);
+    // Crisp blue/gold helmet plume
+    ctx.fillStyle = p.overlayAccent ?? '#3b82d6';
+    ctx.fillRect(x - 1, headTopPx - 4, 3, 3);
+    if (facingSide) {
+      ctx.fillRect(x + (facingLeft ? 1 : -3), headTopPx - 3, 2, 2);
+    }
+    // Moving spear/short halberd with subtle 1px step-synced sway (front/side views; back drawn earlier)
+    if (!facingUp) {
+      const spearSwing = p.moving ? (step > 0 ? 1 : step < 0 ? -1 : 0) : 0;
+      const sx = (facingLeft ? x - halfBW - 3 : x + halfBW + 1) + (facingLeft ? -spearSwing : spearSwing);
+      const syOff = rOff;
+      ctx.fillStyle = '#6e4c2e';
+      ctx.fillRect(sx, bodyTop - 8 + syOff, 2, 20);
+      ctx.fillStyle = '#e6f0fa';
+      ctx.fillRect(sx - 1, bodyTop - 11 + syOff, 4, 3);
+    }
+  } else if (overlay === 'bandit') {
+    const scarfCol = p.overlayColor ?? '#8c2238';
+    // Dark stealth hood across all 4 directions
+    ctx.fillStyle = '#1b181f';
+    ctx.fillRect(x - halfHW - 1, headTopPx - 2, headW + 2, facingUp ? headH + 1 : 5);
+    ctx.fillStyle = '#2d2933';
+    ctx.fillRect(x - halfHW, headTopPx - 1, headW, facingUp ? headH - 1 : 4);
+    // Maroon / deep purple face mask covering mouth & lower jaw
+    if (!facingUp) {
+      ctx.fillStyle = scarfCol;
+      if (facingSide) {
+        const mx = facingLeft ? x - halfHW : x;
+        ctx.fillRect(mx, headTopPx + headH - 3, halfHW + 1, 3);
+      } else {
+        ctx.fillRect(x - halfHW + 1, headTopPx + headH - 3, headW - 2, 3);
+      }
+      // Small dagger/short blade moving with stride
+      const bx = facingLeft ? x - halfBW - 3 : x + halfBW + 1;
+      ctx.fillStyle = '#b8c4cf';
+      ctx.fillRect(bx, bodyTop + 1 + rOff, 2, 8);
+      ctx.fillStyle = '#eef6ff';
+      ctx.fillRect(bx, bodyTop + 1 + rOff, 2, 2);
+      ctx.fillStyle = '#4a3121';
+      ctx.fillRect(bx - 1, bodyTop + 7 + rOff, 4, 2);
+    }
+  } else if (overlay === 'bandit_child') {
+    const scarfCol = p.overlayColor ?? '#7a2c3b';
+    // Small dark cap/bandana accent
+    ctx.fillStyle = scarfCol;
+    ctx.fillRect(x - halfHW, headTopPx + 1, headW, 1);
+  } else if (overlay === 'hero') {
+    if (p.isChild) {
+      // Tiny golden star crown mark on child Hero
+      ctx.fillStyle = '#ffe680';
+      ctx.fillRect(x - 1, headTopPx - 4, 2, 2);
+    } else if (!p.isElder) {
+      // Golden hero circlet/crown in all 4 directions
+      ctx.fillStyle = '#f5c842';
+      ctx.fillRect(x - halfHW + 1, headTopPx - 2, headW - 2, 2);
+      ctx.fillRect(x - 1, headTopPx - 4, 2, 2);
+    }
+    if (!p.isChild && !facingUp) {
+      const wx = facingLeft ? x - halfBW - 3 : x + halfBW + 1;
+      if (p.isElder) {
+        ctx.fillStyle = '#6e4c2e';
+        ctx.fillRect(wx, bodyTop + 2 + rOff, 2, 11);
+      } else {
+        ctx.fillStyle = p.overlayAccent ?? '#e0f7fa';
+        ctx.fillRect(wx, bodyTop - 6 + rOff, 2, 14);
+        ctx.fillStyle = '#ffd54f';
+        ctx.fillRect(wx - 1, bodyTop + 4 + rOff, 4, 2);
+      }
+    }
+    // Lightweight crescent slash effect when Hero is actively attacking
+    if (p.attackFlash && p.attackFlash > 0 && !p.isChild && !p.isElder) {
+      const dir = facingLeft ? -1 : 1;
+      const sx = facingUp ? x : x + dir * 9;
+      const sy = facingUp ? bodyTop - 5 : bodyTop + 2;
+      ctx.globalAlpha = Math.min(0.9, p.attackFlash);
+      ctx.fillStyle = '#fff9c4';
+      if (facingUp) {
+        ctx.fillRect(sx - 6, sy, 12, 2);
+        ctx.fillRect(sx - 4, sy - 2, 8, 2);
+      } else {
+        ctx.fillRect(sx - 1, sy - 6, 3, 12);
+        ctx.fillRect(sx + dir * 2, sy - 4, 2, 8);
+      }
+      ctx.globalAlpha = 1;
+    }
+  } else if (overlay === 'road_worker') {
+    // Contrasting amber/ochre worker cap + leather visor across all 4 directions
+    ctx.fillStyle = '#3b2412';
+    ctx.fillRect(x - halfHW - 1, headTopPx - 2, headW + 2, facingUp ? 6 : 4);
+    ctx.fillStyle = p.overlayAccent ?? '#e8b339';
+    ctx.fillRect(x - halfHW, headTopPx - 1, headW, facingUp ? 4 : 3);
+    ctx.fillStyle = '#ffe58f';
+    ctx.fillRect(x - halfHW + 1, headTopPx - 1, Math.max(2, headW - 3), 1);
+    if (!facingUp) {
+      // Shovel / hammer prop with subtle swing while working (attackFlash > 0)
+      const isWorking = (p.attackFlash ?? 0) > 0;
+      const swing = isWorking ? Math.round(Math.sin(animTime * 14) * 3) : p.moving ? (step > 0 ? 1 : -1) : 0;
+      const sx = (facingLeft ? x - halfBW - 3 : x + halfBW + 1) + (facingLeft ? -swing : swing);
+      const sy = bodyTop - 3 + rOff + (isWorking ? Math.abs(swing) : 0);
+      ctx.fillStyle = '#6e4c2e';
+      ctx.fillRect(sx, sy, 2, 13);
+      ctx.fillStyle = isWorking ? '#e2e8f0' : '#b8c4cf';
+      ctx.fillRect(sx - 1, sy + 11, 4, 3);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(sx - 1, sy + 11, 4, 1);
+    }
   }
 
   if (distLod === 1) return;

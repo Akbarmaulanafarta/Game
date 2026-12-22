@@ -114,6 +114,68 @@ export interface RivalMerchant {
   hairColor: string;
   personality: 'agresif' | 'seimbang' | 'mewah';
   underPriceWar?: boolean;
+  hoarding?: boolean;
+  embargoDays?: number;
+  boycottedDays?: number;
+}
+
+export interface TradeContract {
+  id: string;
+  targetName: string;
+  category: CommodityCategory;
+  itemId: ItemId;
+  targetQty: number;
+  deliveredQty: number;
+  deadlineDay: number;
+  rewardGold: number;
+  rewardGuildRep: number;
+  status: 'active' | 'completed' | 'expired';
+}
+
+export type StockFreshnessTier = 'prima' | 'segar' | 'layu';
+
+export const FACADE_UPGRADE_COSTS: readonly number[] = [140, 260, 420];
+export const FACADE_UPGRADE_LABELS: readonly string[] = [
+  'Kios Standar',
+  'Papan Nama Ukir',
+  'Lentera Emas Khusus',
+  'Rak Pajangan Agung',
+];
+
+export function getStockFreshnessTier(
+  freshness = 100,
+  preservedDaysLeft = 0
+): { tier: StockFreshnessTier; label: string; priceMult: number; badgeClass: string } {
+  if (preservedDaysLeft > 0) {
+    return {
+      tier: 'prima',
+      label: `Prima·Frost (${preservedDaysLeft}h)`,
+      priceMult: 1.25,
+      badgeClass: 'border-[#0ea5e9]/50 bg-[#e0f2fe] text-[#0369a1]',
+    };
+  }
+  if (freshness >= 80) {
+    return {
+      tier: 'prima',
+      label: `Prima (${Math.round(freshness)}%)`,
+      priceMult: 1.12,
+      badgeClass: 'border-[#2c6628]/45 bg-[#e3f5df] text-[#1e5c1f]',
+    };
+  }
+  if (freshness >= 50) {
+    return {
+      tier: 'segar',
+      label: `Segar (${Math.round(freshness)}%)`,
+      priceMult: 1.0,
+      badgeClass: 'border-[#8a5d10]/35 bg-[#f7ebd1] text-[#5c4028]',
+    };
+  }
+  return {
+    tier: 'layu',
+    label: `Layu (${Math.round(freshness)}%)`,
+    priceMult: 0.78,
+    badgeClass: 'border-[#9c231c]/45 bg-[#fde8e6] text-[#7a1e16]',
+  };
 }
 
 export interface MerchantLeaderboardEntry {
@@ -130,6 +192,9 @@ export interface MerchantLeaderboardEntry {
   stock?: number;
   maxStock?: number;
   underPriceWar?: boolean;
+  hoarding?: boolean;
+  embargoDays?: number;
+  boycottedDays?: number;
 }
 
 export interface CommodityMarketEntry {
@@ -221,6 +286,13 @@ export interface CapitalShopPlot {
   pendingOrders: ShopDeliveryOrder[];
   offsetTx: number;
   offsetTy: number;
+  /** Stock quality/freshness 0-100 and Frost Dragon preserver duration */
+  stockFreshness?: number;
+  preservedDaysLeft?: number;
+  /** Physical shop facade upgrade level 0..3 (baked/cached offscreen!) */
+  facadeLevel?: number;
+  /** Temporary market price-cut undercut duration (days) */
+  priceCutDaysLeft?: number;
 }
 
 export interface CapitalEconomyState {
@@ -232,6 +304,9 @@ export interface CapitalEconomyState {
   lastHierarchyRank?: MerchantRankId;
   priceWarTargetId?: string | null;
   priceWarDaysLeft?: number;
+  contracts?: TradeContract[];
+  tradeGuildRep?: number;
+  lastContractGenDay?: number;
   lastTickDay: number;
   lastTickSeconds: number;
 }
@@ -739,6 +814,9 @@ export function buildMerchantLeaderboard(
       stock: r.stock,
       maxStock: r.maxStock,
       underPriceWar: r.underPriceWar,
+      hoarding: r.hoarding,
+      embargoDays: r.embargoDays,
+      boycottedDays: r.boycottedDays,
     });
   }
   entries.sort((a, b) => b.wealth - a.wealth || b.dailyRevenue - a.dailyRevenue);
@@ -949,6 +1027,10 @@ export function ensureCapitalEconomyState(empire: EmpireState, day = 1): Capital
         p.ownerNpcName = null;
       }
       if (!Number.isFinite(p.npcInactivityDays)) p.npcInactivityDays = 0;
+      if (!Number.isFinite(p.stockFreshness)) p.stockFreshness = 100;
+      if (!Number.isFinite(p.preservedDaysLeft)) p.preservedDaysLeft = 0;
+      if (!Number.isFinite(p.facadeLevel)) p.facadeLevel = 0;
+      if (!Number.isFinite(p.priceCutDaysLeft)) p.priceCutDaysLeft = 0;
       // Migrate legacy numeric stock into explicit per-item stockItems map safely
       syncPlotStockItems(p);
       // Safe migration: align plot coordinates to physical shop buildings inside expanded Capital Market District
@@ -959,6 +1041,9 @@ export function ensureCapitalEconomyState(empire: EmpireState, day = 1): Capital
         p.district = target.district;
       }
     }
+    if (!Array.isArray(ce.contracts)) ce.contracts = [];
+    if (!Number.isFinite(ce.tradeGuildRep)) ce.tradeGuildRep = 0;
+    if (!Number.isFinite(ce.lastContractGenDay)) ce.lastContractGenDay = 0;
     // Append newly introduced grand expansion plots safely without disturbing owned plots
     for (const defPlot of defaults.plots) {
       if (!existingIds.has(defPlot.id)) {
@@ -1081,16 +1166,77 @@ function getSeasonCommodityMult(season: Season, cat: CommodityCategory): number 
  * Computes dynamic village -> capital commodity prices, route health, per-item shop sales,
  * rival merchant competition, hierarchy perks, and delivery ETAs.
  */
+export function generateDailyTradeContracts(
+  day: number,
+  locations: { id: string; name: string }[]
+): TradeContract[] {
+  const pool: { category: CommodityCategory; itemId: ItemId; minQ: number; maxQ: number; unitReward: number }[] = [
+    { category: 'food', itemId: 'apple', minQ: 6, maxQ: 12, unitReward: 18 },
+    { category: 'food', itemId: 'corn_bread', minQ: 4, maxQ: 9, unitReward: 28 },
+    { category: 'materials', itemId: 'wood', minQ: 8, maxQ: 16, unitReward: 15 },
+    { category: 'materials', itemId: 'stone', minQ: 8, maxQ: 14, unitReward: 17 },
+    { category: 'tools', itemId: 'iron_ore', minQ: 5, maxQ: 10, unitReward: 26 },
+  ];
+  const targets = locations.length > 0 ? locations : [{ id: 'emp_cap', name: 'Distrik Istana Aurelia' }];
+  const contracts: TradeContract[] = [];
+  for (let i = 0; i < 3; i++) {
+    const spec = pool[(day + i * 2) % pool.length];
+    const tgt = targets[(day + i) % targets.length];
+    const qty = spec.minQ + ((day * 3 + i * 5) % (spec.maxQ - spec.minQ + 1));
+    contracts.push({
+      id: `tc_${day}_${i}_${spec.itemId}`,
+      targetName: tgt.name,
+      category: spec.category,
+      itemId: spec.itemId,
+      targetQty: qty,
+      deliveredQty: 0,
+      deadlineDay: day + 3 + (i % 2),
+      rewardGold: Math.round(qty * spec.unitReward * 1.25),
+      rewardGuildRep: 12 + i * 4,
+      status: 'active',
+    });
+  }
+  return contracts;
+}
+
 export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickContext): {
   deliveredOrders: { plotName: string; qty: number; itemId: ItemId }[];
   soldItems: { plotName: string; itemId: ItemId; qty: number; net: number }[];
   npcLandEvents: { plotName: string; action: 'buy' | 'release'; npcName: string }[];
+  staffEvents: { plotName: string; staffName: string; kind: 'sabotage' | 'escape'; detail: string }[];
+  expiredContracts: number;
   totalTaxCollected: number;
 } {
   const deliveredOrders: { plotName: string; qty: number; itemId: ItemId }[] = [];
   const soldItems: { plotName: string; itemId: ItemId; qty: number; net: number }[] = [];
   const npcLandEvents: { plotName: string; action: 'buy' | 'release'; npcName: string }[] = [];
+  const staffEvents: { plotName: string; staffName: string; kind: 'sabotage' | 'escape'; detail: string }[] = [];
+  let expiredContracts = 0;
   let totalTaxCollected = 0;
+
+  if (!Array.isArray(state.contracts)) state.contracts = [];
+  if (!Number.isFinite(state.tradeGuildRep)) state.tradeGuildRep = 0;
+  if (ctx.isNewDay || (state.contracts.length === 0 && (state.lastContractGenDay ?? 0) !== ctx.day)) {
+    for (const c of state.contracts) {
+      if (c.status === 'active' && c.deadlineDay < ctx.day) {
+        c.status = 'expired';
+        expiredContracts++;
+      }
+    }
+    const activeCount = state.contracts.filter((c) => c.status === 'active').length;
+    if (activeCount < 2) {
+      const fresh = generateDailyTradeContracts(ctx.day, ctx.empire.locations);
+      const keep = state.contracts.filter((c) => c.status === 'active');
+      for (const f of fresh) {
+        if (keep.length >= 3) break;
+        if (!keep.some((k) => k.itemId === f.itemId && k.targetName === f.targetName)) {
+          keep.push(f);
+        }
+      }
+      state.contracts = keep;
+      state.lastContractGenDay = ctx.day;
+    }
+  }
 
   // 1. Evaluate aggregate road health from roadNetwork & disasters
   const segments = ctx.roadNetwork?.segments ?? [];
@@ -1341,9 +1487,55 @@ export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickC
     if (ctx.isNewDay) {
       plot.dailyRevenue = 0;
       plot.dailyTaxPaid = 0;
-      for (const s of plot.staff) {
-        const shiftWear = s.shift === 'penuh' ? -4 : 1;
-        s.morale = clamp(s.morale + shiftWear, 20, 100);
+      if ((plot.priceCutDaysLeft ?? 0) > 0) {
+        plot.priceCutDaysLeft = Math.max(0, (plot.priceCutDaysLeft ?? 0) - 1);
+      }
+      // Stock freshness & Frost Dragon preserver crystal tick (daily only!)
+      if ((plot.preservedDaysLeft ?? 0) > 0) {
+        plot.preservedDaysLeft = Math.max(0, (plot.preservedDaysLeft ?? 0) - 1);
+        plot.stockFreshness = 100;
+      } else if (plot.stock > 0) {
+        const decay = plot.commodity === 'food' ? 6 : 2;
+        plot.stockFreshness = clamp((plot.stockFreshness ?? 100) - decay, 25, 100);
+      } else {
+        plot.stockFreshness = 100;
+      }
+      // Worker/slave morale tied to shift, wage, freshness & facade upgrades
+      const facadeBonus = (plot.facadeLevel ?? 0) >= 2 ? 2 : 0;
+      const conditionPenalty = (plot.stockFreshness ?? 100) < 50 ? -3 : 0;
+      for (let si = plot.staff.length - 1; si >= 0; si--) {
+        const s = plot.staff[si];
+        const shiftDelta = s.shift === 'penuh' ? -6 : s.shift === 'malam' ? -2 : 2;
+        const wageDelta = s.wagePerDay < 8 ? -4 : s.wagePerDay >= 15 ? 3 : 0;
+        s.morale = clamp(s.morale + shiftDelta + wageDelta + facadeBonus + conditionPenalty, 10, 100);
+        s.efficiency = Math.round(clamp(0.45 + (s.morale / 100) * 1.15, 0.45, 1.6) * 100) / 100;
+        if (s.morale < 20 && Math.random() < 0.25) {
+          staffEvents.push({
+            plotName: plot.name,
+            staffName: s.name,
+            kind: 'escape',
+            detail: `${s.name} kabur dari ${plot.name} karena moral sangat rendah!`,
+          });
+          plot.staff.splice(si, 1);
+        } else if (s.morale < 30 && plot.stock > 0 && Math.random() < 0.28) {
+          const loss = Math.min(plot.stock, 1 + Math.floor(Math.random() * 2));
+          plot.stock = Math.max(0, plot.stock - loss);
+          if (plot.stockItems) {
+            const keys = Object.keys(plot.stockItems) as ItemId[];
+            if (keys.length > 0) {
+              const k = keys[0];
+              const rem = Math.max(0, (plot.stockItems[k] ?? 0) - loss);
+              if (rem > 0) plot.stockItems[k] = rem;
+              else delete plot.stockItems[k];
+            }
+          }
+          staffEvents.push({
+            plotName: plot.name,
+            staffName: s.name,
+            kind: 'sabotage',
+            detail: `${s.name} tidak puas di ${plot.name} (sabotase kecil: -${loss} stok).`,
+          });
+        }
       }
     }
 
@@ -1355,8 +1547,10 @@ export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickC
 
     const comm = state.commodities[plot.commodity];
     const marketAvgPrice = comm.marketAvgPrice ?? computeMarketAveragePrice(comm, rivalsList);
-    const shopRefPrice = Math.max(4, Math.round(comm.capitalPrice * plot.priceMultiplier));
+    const effectivePriceCut = (plot.priceCutDaysLeft ?? 0) > 0 ? 0.85 : 1.0;
+    const shopRefPrice = Math.max(4, Math.round(comm.capitalPrice * plot.priceMultiplier * effectivePriceCut));
     const curve = evaluateShopPriceCurve(shopRefPrice, marketAvgPrice, comm.trend);
+    const freshInfo = getStockFreshnessTier(plot.stockFreshness ?? 100, plot.preservedDaysLeft ?? 0);
     plot.lastSalesStatus = curve.status;
 
     if (plot.stock > 0 && plot.stockItems) {
@@ -1386,7 +1580,13 @@ export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickC
           const avail = plot.stockItems[itemId] ?? 0;
           if (avail <= 0) continue;
           const sold = Math.min(avail, remainingToSell);
-          const unitSell = estimateItemMarketUnitPrice(itemId, state.commodities, plot.priceMultiplier);
+          const unitSell = Math.max(
+            4,
+            Math.round(
+              estimateItemMarketUnitPrice(itemId, state.commodities, plot.priceMultiplier * effectivePriceCut) *
+                freshInfo.priceMult
+            )
+          );
           const gross = sold * unitSell;
           const baseTaxPct = plot.taxRatePct * rankTaxFactor * (1 - eff.taxMitigation);
           const effectiveTaxPct = Math.max(2, Math.round(baseTaxPct));
@@ -1408,21 +1608,32 @@ export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickC
     }
   }
 
-  // 5. Simulate active rival merchants + periodic NPC vacant land purchasing
+  // 5. Simulate active rival merchants (hoarding/embargo on blocked routes + guild boycott)
   for (let i = 0; i < rivalsList.length; i++) {
     const r = rivalsList[i];
     if (ctx.isNewDay) {
       r.dailyRevenue = 0;
-      r.stock = Math.min(r.maxStock, r.stock + Math.round(4 + globalRouteHealth * 0.08));
+      if ((r.boycottedDays ?? 0) > 0) r.boycottedDays = Math.max(0, (r.boycottedDays ?? 0) - 1);
+      const isRouteDistressed = globalRouteHealth < 60 || state.commodities[r.specialty].trend === 'crisis';
+      if (isRouteDistressed) {
+        r.hoarding = true;
+        r.embargoDays = Math.min(10, (r.embargoDays ?? 0) + 1);
+      } else {
+        r.hoarding = false;
+        r.embargoDays = 0;
+      }
+      r.stock = Math.min(r.maxStock, r.stock + Math.round((r.hoarding ? 2 : 4) + globalRouteHealth * 0.08));
       const baseP = r.personality === 'agresif' ? 0.94 : r.personality === 'mewah' ? 1.16 : 1.03;
       const trendShift = state.commodities[r.specialty].trend === 'crisis' ? 0.14 : state.commodities[r.specialty].trend === 'rising' ? 0.06 : 0;
-      r.priceMultiplier = Math.round(clamp(baseP + trendShift + (Math.random() - 0.5) * 0.08, 0.85, 1.38) * 100) / 100;
+      const hoardShift = r.hoarding ? 0.2 : 0;
+      r.priceMultiplier = Math.round(clamp(baseP + trendShift + hoardShift + (Math.random() - 0.5) * 0.08, 0.85, 1.55) * 100) / 100;
     }
     const isUnderWar = activeWarTarget === r.id || Boolean(r.underPriceWar);
+    const isBoycotted = (r.boycottedDays ?? 0) > 0;
     r.underPriceWar = isUnderWar;
-    if (r.stock > 0) {
+    if (r.stock > 0 && !isBoycotted) {
       const comm = state.commodities[r.specialty];
-      const warPenalty = isUnderWar ? 0.45 : 1.0;
+      const warPenalty = isUnderWar ? 0.45 : r.hoarding ? 0.68 : 1.0;
       const rivalSold = Math.min(r.stock, Math.max(0, Math.round((dtSec / 18) * warPenalty * (comm.trend === 'crisis' ? 1.3 : 1.0))));
       if (rivalSold > 0) {
         const unitP = Math.max(6, Math.round(comm.capitalPrice * r.priceMultiplier * (isUnderWar ? 0.82 : 1.0)));
@@ -1432,7 +1643,9 @@ export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickC
         r.dailyRevenue += gross;
         r.wealth += net;
       }
-    } else if (Math.random() < 0.35) {
+    } else if (isBoycotted && ctx.isNewDay) {
+      r.wealth = Math.max(0, r.wealth - 28);
+    } else if (Math.random() < 0.35 && !isBoycotted) {
       r.stock = Math.min(r.maxStock, r.stock + 4);
     }
   }
@@ -1481,7 +1694,7 @@ export function tickCapitalEconomy(state: CapitalEconomyState, ctx: EconomyTickC
 
   state.lastTickDay = ctx.day;
   state.lastTickSeconds += dtSec;
-  return { deliveredOrders, soldItems, npcLandEvents, totalTaxCollected };
+  return { deliveredOrders, soldItems, npcLandEvents, staffEvents, expiredContracts, totalTaxCollected };
 }
 
 export interface VillageTradeTrendInfo {
