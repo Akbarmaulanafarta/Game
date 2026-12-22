@@ -80,8 +80,7 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d')!;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'low';
+  ctx.imageSmoothingEnabled = false;
   return [c, ctx];
 }
 
@@ -97,13 +96,19 @@ function px(
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
+const adjustHexCache = new Map<string, string>();
 function adjustHex(hex: string, factor: number): string {
+  const key = `${hex}_${factor}`;
+  const cached = adjustHexCache.get(key);
+  if (cached) return cached;
   const clean = hex.replace('#', '');
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  return `rgb(${clamp(r * factor)}, ${clamp(g * factor)}, ${clamp(b * factor)})`;
+  const out = `rgb(${clamp(r * factor)}, ${clamp(g * factor)}, ${clamp(b * factor)})`;
+  if (adjustHexCache.size < 512) adjustHexCache.set(key, out);
+  return out;
 }
 
 function drawOval(
@@ -115,9 +120,16 @@ function drawOval(
   col: string
 ) {
   ctx.fillStyle = col;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
-  ctx.fill();
+  const w = Math.max(1, Math.round(rx * 2));
+  const h = Math.max(1, Math.round(ry * 2));
+  const x = Math.round(cx - w * 0.5);
+  const y = Math.round(cy - h * 0.5);
+  if (w >= 6 && h >= 5) {
+    ctx.fillRect(x + 1, y, w - 2, h);
+    ctx.fillRect(x, y + 1, w, h - 2);
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
 }
 
 function fillRoundRect(
@@ -126,30 +138,22 @@ function fillRoundRect(
   y: number,
   w: number,
   h: number,
-  r: number,
+  _r: number,
   fill: string,
   stroke?: string,
   lineWidth = 1.1
 ) {
-  const rad = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const rw = Math.max(1, Math.round(w));
+  const rh = Math.max(1, Math.round(h));
   if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
+    const pad = Math.max(1, Math.round(lineWidth));
+    ctx.fillStyle = stroke;
+    ctx.fillRect(rx - pad, ry - pad, rw + pad * 2, rh + pad * 2);
   }
+  ctx.fillStyle = fill;
+  ctx.fillRect(rx, ry, rw, rh);
 }
 
 function drawGrassTile(variant: number, palette: string[], seedOffset: number): HTMLCanvasElement {
@@ -482,19 +486,27 @@ function drawSeasonalOakTree(variant: number, season: Season): HTMLCanvasElement
   }
 
   const pal =
-    season === 'Summer'
-      ? ['#2c5938', '#417c47', '#5ea157', '#86c46d', '#addb8d']
-      : variant === 1
-        ? ['#75361d', '#a64d24', '#cd7030', '#e39e46', '#f2c872']
-        : ['#693b1f', '#965626', '#be7d30', '#dbae4e', '#edd07c'];
-  drawCanopyLobes(ctx, pal, season === 'Autumn' ? OUTLINE_AUTUMN : OUTLINE_FOLIAGE);
+    season === 'Sakura'
+      ? variant === 1
+        ? ['#8c465c', '#c96b88', '#e895ae', '#f7bdd0', '#ffe4ec']
+        : ['#7e3f57', '#ba6080', '#e089a7', '#f4b6cc', '#ffe8f0']
+      : season === 'Summer'
+        ? ['#2c5938', '#417c47', '#5ea157', '#86c46d', '#addb8d']
+        : variant === 1
+          ? ['#75361d', '#a64d24', '#cd7030', '#e39e46', '#f2c872']
+          : ['#693b1f', '#965626', '#be7d30', '#dbae4e', '#edd07c'];
+  drawCanopyLobes(ctx, pal, season === 'Autumn' ? OUTLINE_AUTUMN : season === 'Sakura' ? '#5e2b3f' : OUTLINE_FOLIAGE);
 
-  if (season === 'Autumn') {
-    for (let i = 0; i < 6; i++) {
+  if (season === 'Autumn' || season === 'Sakura') {
+    for (let i = 0; i < (season === 'Sakura' ? 8 : 6); i++) {
       ctx.save();
-      ctx.translate(15 + rng() * 34, 58 + rng() * 6);
+      ctx.translate(14 + rng() * 36, 57 + rng() * 7);
       ctx.rotate(rng() * Math.PI);
-      drawOval(ctx, 0, 0, 2.8, 1.4, i % 2 === 0 ? '#cc6c33' : '#dfa944');
+      const col =
+        season === 'Sakura'
+          ? i % 3 === 0 ? '#f7b2c8' : i % 3 === 1 ? '#ffe0ea' : '#e082a0'
+          : i % 2 === 0 ? '#cc6c33' : '#dfa944';
+      drawOval(ctx, 0, 0, 2.6, 1.35, col);
       ctx.restore();
     }
   }
@@ -2479,6 +2491,147 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 9, 8, 6, 6, '#fff9d6');
       px(ctx, 10, 10, 4, 4, '#7ce8ff');
       break;
+    case 'ancient_stone':
+      px(ctx, 6, 7, 12, 11, '#58665e');
+      px(ctx, 7, 8, 10, 9, '#7a8a80');
+      px(ctx, 9, 10, 6, 2, '#62d6c8');
+      px(ctx, 11, 13, 3, 2, '#3d5e48');
+      break;
+    case 'jasmine_flower':
+      px(ctx, 11, 14, 2, 6, '#3f7d47');
+      drawOval(ctx, 12, 10, 5, 5, '#f8fafc');
+      drawOval(ctx, 12, 10, 2, 2, '#fde047');
+      break;
+    case 'incense':
+      px(ctx, 8, 16, 8, 4, '#6b4226');
+      px(ctx, 11, 7, 2, 10, '#c08457');
+      px(ctx, 11, 5, 2, 2, '#fb923c');
+      px(ctx, 12, 2, 2, 3, '#cbd5e1');
+      break;
+    case 'spirit_mustika':
+      drawOval(ctx, 12, 12, 6, 6, '#0f766e');
+      drawOval(ctx, 12, 12, 4, 4, '#2dd4bf');
+      px(ctx, 10, 9, 2, 2, '#ecfeff');
+      break;
+    case 'spirit_dust':
+      px(ctx, 7, 13, 10, 6, '#5eead4');
+      px(ctx, 9, 10, 6, 4, '#99f6e4');
+      px(ctx, 11, 7, 2, 2, '#ecfeff');
+      break;
+    case 'ectoplasm':
+      drawOval(ctx, 12, 13, 6, 6, '#22c55e');
+      drawOval(ctx, 12, 12, 4, 4, '#86efac');
+      px(ctx, 9, 10, 2, 2, '#f0fdf4');
+      break;
+    case 'dark_fur':
+    case 'guardian_pelt':
+      px(ctx, 6, 7, 12, 11, item === 'dark_fur' ? '#2c2533' : '#854d0e');
+      px(ctx, 8, 9, 8, 7, item === 'dark_fur' ? '#4a3d55' : '#ca8a04');
+      if (item === 'guardian_pelt') px(ctx, 9, 10, 2, 5, '#1e293b');
+      break;
+    case 'ancient_claw':
+    case 'spirit_fang':
+      px(ctx, 11, 4, 4, 6, item === 'spirit_fang' ? '#a5f3fc' : '#d6d3d1');
+      px(ctx, 9, 9, 5, 7, item === 'spirit_fang' ? '#67e8f9' : '#a8a29e');
+      px(ctx, 7, 15, 4, 5, '#44403c');
+      break;
+    case 'spirit_flame':
+    case 'burning_core':
+      drawOval(ctx, 12, 13, 6, 6, item === 'burning_core' ? '#ea580c' : '#0284c7');
+      drawOval(ctx, 12, 11, 4, 5, item === 'burning_core' ? '#fb923c' : '#38bdf8');
+      px(ctx, 11, 9, 2, 3, '#f0f9ff');
+      break;
+    case 'phantom_hair':
+    case 'white_veil':
+      px(ctx, 7, 6, 10, 13, item === 'white_veil' ? '#e2e8f0' : '#94a3b8');
+      px(ctx, 9, 8, 6, 10, item === 'white_veil' ? '#f8fafc' : '#cbd5e1');
+      px(ctx, 10, 17, 2, 3, '#64748b');
+      break;
+    case 'ancient_spirit_key':
+      drawOval(ctx, 9, 9, 4, 4, '#2dd4bf');
+      drawOval(ctx, 9, 9, 2, 2, '#0f172a');
+      px(ctx, 12, 9, 7, 2, '#fbbf24');
+      px(ctx, 16, 11, 2, 3, '#fbbf24');
+      px(ctx, 18, 11, 1, 2, '#fbbf24');
+      break;
+    case 'ghost_mushroom':
+      px(ctx, 10, 13, 4, 6, '#e2e8f0');
+      drawOval(ctx, 12, 10, 6, 4, '#5eead4');
+      px(ctx, 10, 8, 2, 2, '#f0fdfa');
+      break;
+    case 'moonflower':
+      px(ctx, 11, 14, 2, 6, '#38bdf8');
+      drawOval(ctx, 12, 10, 5, 5, '#e0f2fe');
+      px(ctx, 11, 9, 2, 2, '#bae6fd');
+      break;
+    case 'spirit_root':
+      px(ctx, 9, 8, 6, 9, '#a16207');
+      px(ctx, 7, 15, 3, 4, '#713f12');
+      px(ctx, 14, 15, 3, 4, '#713f12');
+      px(ctx, 11, 6, 2, 3, '#5eead4');
+      break;
+    case 'blood_lotus':
+      px(ctx, 8, 15, 8, 4, '#14532d');
+      drawOval(ctx, 12, 11, 6, 4, '#be123c');
+      drawOval(ctx, 12, 10, 3, 3, '#fb7185');
+      break;
+    case 'eternal_grass':
+      px(ctx, 9, 10, 2, 10, '#2dd4bf');
+      px(ctx, 12, 8, 2, 12, '#34d399');
+      px(ctx, 15, 11, 2, 9, '#10b981');
+      break;
+    case 'phantom_fish':
+      drawOval(ctx, 12, 12, 6, 4, '#67e8f9');
+      px(ctx, 5, 10, 3, 4, '#22d3ee');
+      px(ctx, 15, 11, 2, 2, '#0f172a');
+      break;
+    case 'spirit_seed_pack':
+      px(ctx, 6, 5, 12, 14, '#1e3a3a');
+      px(ctx, 7, 6, 10, 12, '#115e59');
+      drawOval(ctx, 12, 12, 3, 3, '#5eead4');
+      break;
+    case 'soul_kris':
+      px(ctx, 6, 16, 4, 4, '#713f12');
+      px(ctx, 9, 13, 3, 3, '#fbbf24');
+      px(ctx, 11, 10, 3, 3, '#2dd4bf');
+      px(ctx, 13, 7, 3, 3, '#5eead4');
+      px(ctx, 15, 4, 3, 3, '#ccfbf1');
+      break;
+    case 'banaspati_blade':
+      px(ctx, 5, 16, 4, 4, '#451a03');
+      px(ctx, 8, 13, 5, 3, '#f97316');
+      px(ctx, 11, 8, 5, 5, '#38bdf8');
+      px(ctx, 14, 3, 5, 6, '#e0f2fe');
+      break;
+    case 'tiger_fang_spear':
+      px(ctx, 6, 16, 3, 5, '#78350f');
+      px(ctx, 9, 12, 3, 4, '#92400e');
+      px(ctx, 12, 8, 3, 4, '#b45309');
+      px(ctx, 14, 4, 4, 5, '#a5f3fc');
+      break;
+    case 'phantom_cloak':
+      px(ctx, 6, 5, 12, 15, '#334155');
+      px(ctx, 8, 6, 8, 12, '#cbd5e1');
+      px(ctx, 10, 8, 4, 4, '#2dd4bf');
+      break;
+    case 'spirit_amulet':
+      px(ctx, 10, 4, 4, 4, '#fbbf24');
+      drawOval(ctx, 12, 13, 5, 5, '#0d9488');
+      drawOval(ctx, 12, 13, 3, 3, '#5eead4');
+      break;
+    case 'spirit_elixir':
+    case 'water_ward_flask':
+      px(ctx, 10, 5, 4, 3, '#cbd5e1');
+      drawOval(ctx, 12, 14, 6, 5, item === 'spirit_elixir' ? '#e11d48' : '#0284c7');
+      px(ctx, 10, 12, 2, 2, '#f0f9ff');
+      break;
+    case 'prabu_crown':
+      px(ctx, 5, 12, 14, 6, '#d97706');
+      px(ctx, 6, 8, 3, 4, '#fbbf24');
+      px(ctx, 10, 6, 4, 6, '#fde047');
+      px(ctx, 15, 8, 3, 4, '#fbbf24');
+      px(ctx, 11, 13, 2, 2, '#2dd4bf');
+      break;
     default:
       if (def.category === 'seeds' && def.cropId && CROPS[def.cropId]) {
         const crop = CROPS[def.cropId];
@@ -2552,12 +2705,21 @@ export function createSpriteAtlas(): SpriteAtlas {
   const winterMeadow = ['#c2d1de', '#d2dfe9', '#a9bbca', '#e0eaf2'];
   const winterForest = ['#a5b7c6', '#b8c8d6', '#8d9fb0', '#ccd8e3'];
 
+  const sakuraGrass = ['#7ea971', '#92ba82', '#68925e', '#f2bed0'];
+  const sakuraMeadow = ['#8cb47a', '#9fc58d', '#739a65', '#f7d2df'];
+  const sakuraForest = ['#5b825d', '#6f986f', '#476b4b', '#e5b0c2'];
   const seasonalTiles: Record<Season, Record<number, HTMLCanvasElement[]>> = {
     Spring: {
       [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, springGrass, 100)),
       [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, springMeadow, 200)),
       [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, springForest, 300)),
       [TileType.DIRT]: tiles[TileType.DIRT],
+    },
+    Sakura: {
+      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, sakuraGrass, 100)),
+      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, sakuraMeadow, 200)),
+      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, sakuraForest, 300)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#c89b79', '#d9b193', '#a77c5c', 4050 + v * 41)),
     },
     Summer: {
       [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, summerGrass, 100)),
@@ -2583,6 +2745,7 @@ export function createSpriteAtlas(): SpriteAtlas {
   const oakSpring = [0, 1, 2].map((v) => drawOakTree(v));
   const seasonalOakTree: Record<Season, HTMLCanvasElement[]> = {
     Spring: oakSpring,
+    Sakura: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Sakura')),
     Summer: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Summer')),
     Autumn: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Autumn')),
     Winter: [0, 1, 2].map((v) => drawSeasonalOakTree(v, 'Winter')),

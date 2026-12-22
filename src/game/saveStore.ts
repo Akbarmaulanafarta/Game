@@ -162,7 +162,7 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
   const maxMana = clampFinite(obj.maxMana, 60, 400, 100 + magic.maxManaBonus);
   const mana = clampFinite(obj.mana, 0, maxMana, maxMana);
 
-  const validSeasons: Season[] = ['Spring', 'Summer', 'Autumn', 'Winter'];
+  const validSeasons: Season[] = ['Spring', 'Sakura', 'Autumn', 'Winter'];
   const season: Season = validSeasons.includes(obj.season as Season) ? (obj.season as Season) : 'Spring';
 
   // Deduplicate monsters by ID so load never duplicates bosses/creatures
@@ -314,6 +314,39 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
       typeof obj.whiteFairyClaimedDay === 'number' && Number.isFinite(obj.whiteFairyClaimedDay)
         ? Math.max(0, Math.floor(obj.whiteFairyClaimedDay))
         : 0,
+    lastFairyDay:
+      typeof obj.lastFairyDay === 'number' && Number.isFinite(obj.lastFairyDay)
+        ? Math.max(0, Math.floor(obj.lastFairyDay))
+        : typeof obj.whiteFairySpawnedDay === 'number' && Number.isFinite(obj.whiteFairySpawnedDay)
+          ? Math.max(0, Math.floor(obj.whiteFairySpawnedDay))
+          : 0,
+    fairyClaimedDay:
+      typeof obj.fairyClaimedDay === 'number' && Number.isFinite(obj.fairyClaimedDay)
+        ? Math.max(0, Math.floor(obj.fairyClaimedDay))
+        : typeof obj.whiteFairyClaimedDay === 'number' && Number.isFinite(obj.whiteFairyClaimedDay)
+          ? Math.max(0, Math.floor(obj.whiteFairyClaimedDay))
+          : 0,
+    fairyRolledDay:
+      typeof obj.fairyRolledDay === 'number' && Number.isFinite(obj.fairyRolledDay)
+        ? Math.max(0, Math.floor(obj.fairyRolledDay))
+        : 0,
+    fairyEligibleToday: Boolean(obj.fairyEligibleToday),
+    rareMobDay:
+      typeof obj.rareMobDay === 'number' && Number.isFinite(obj.rareMobDay)
+        ? Math.max(0, Math.floor(obj.rareMobDay))
+        : 0,
+    rareMobSpawnedCount:
+      typeof obj.rareMobSpawnedCount === 'number' && Number.isFinite(obj.rareMobSpawnedCount)
+        ? Math.max(0, Math.min(1, Math.floor(obj.rareMobSpawnedCount)))
+        : 0,
+    lastRareMobSpawnDay:
+      typeof obj.lastRareMobSpawnDay === 'number' && Number.isFinite(obj.lastRareMobSpawnDay)
+        ? Math.max(0, Math.floor(obj.lastRareMobSpawnDay))
+        : 0,
+    lastRareMobCooldownUntil:
+      typeof obj.lastRareMobCooldownUntil === 'number' && Number.isFinite(obj.lastRareMobCooldownUntil)
+        ? Math.max(0, obj.lastRareMobCooldownUntil)
+        : 0,
     mountainTeleportUnlocked: Boolean(obj.mountainTeleportUnlocked),
     demonGodContractState: normalizeDemonGodContractState(obj.demonGodContractState),
     contractKillCount:
@@ -418,6 +451,11 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
     tornadoCooldown:
       typeof obj.tornadoCooldown === 'number' && Number.isFinite(obj.tornadoCooldown)
         ? Math.max(0, obj.tornadoCooldown)
+        : undefined,
+    worldId: obj.worldId === 'spirit_realm' ? 'spirit_realm' : 'overworld',
+    spiritRealm:
+      obj.spiritRealm && typeof obj.spiritRealm === 'object'
+        ? (obj.spiritRealm as Record<string, unknown>)
         : undefined,
   };
 }

@@ -10,6 +10,7 @@ import {
   type SettlementState,
   type WorldEventEntry,
 } from './types';
+import { createRng } from './noise';
 import { normalizeHeroSystems } from './heroSystems';
 
 export const OFFICIAL_ROLE_LABELS: Record<OfficialRole, string> = {
@@ -83,9 +84,28 @@ function scoreToStatus(score: number, currentlyAtWar: boolean): DiplomacyStatus 
   return 'hostile';
 }
 
-export function createInitialCivilization(worldWidth: number, worldHeight: number): CivilizationState {
+export function createInitialCivilization(worldWidth: number, worldHeight: number, seed?: number): CivilizationState {
   const cx = Math.floor(worldWidth / 2);
   const cy = Math.floor(worldHeight / 2);
+  const hasSeed = typeof seed === 'number' && Number.isFinite(seed) && seed > 0;
+  const rng = createRng(hasSeed ? Math.floor(seed) + 5101 : 5101);
+  const rot = hasSeed ? rng() * Math.PI * 2 : 0;
+  const cosR = Math.cos(rot);
+  const sinR = Math.sin(rot);
+  const pos = (ox: number, oy: number) => {
+    const rx = ox * cosR - oy * sinR + (hasSeed ? (rng() - 0.5) * 16 : 0);
+    const ry = ox * sinR + oy * cosR + (hasSeed ? (rng() - 0.5) * 16 : 0);
+    return {
+      x: Math.max(18, Math.min(worldWidth - 18, Math.round(cx + rx))),
+      y: Math.max(18, Math.min(worldHeight - 18, Math.round(cy + ry))),
+    };
+  };
+  const pGreen = pos(-34, 16);
+  const pIron = pos(-22, -32);
+  const pRiver = pos(30, 28);
+  const pOak = pos(36, -18);
+  const pStone = pos(8, -38);
+  const pGloom = pos(-38, -26);
   const settlements: SettlementState[] = [
     {
       id: 'greenfield',
@@ -107,8 +127,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       diplomacy: 'friendly',
       relationScore: 38,
       warCooldownDays: 0,
-      mapTx: Math.max(12, Math.min(worldWidth - 12, cx - 34)),
-      mapTy: Math.max(12, Math.min(worldHeight - 12, cy + 16)),
+      mapTx: pGreen.x,
+      mapTy: pGreen.y,
     },
     {
       id: 'ironhold',
@@ -130,8 +150,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       diplomacy: 'neutral',
       relationScore: 12,
       warCooldownDays: 0,
-      mapTx: Math.max(12, Math.min(worldWidth - 12, cx - 22)),
-      mapTy: Math.max(12, Math.min(worldHeight - 12, cy - 32)),
+      mapTx: pIron.x,
+      mapTy: pIron.y,
     },
     {
       id: 'riverdale',
@@ -153,8 +173,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       diplomacy: 'friendly',
       relationScore: 34,
       warCooldownDays: 0,
-      mapTx: Math.max(12, Math.min(worldWidth - 12, cx + 30)),
-      mapTy: Math.max(12, Math.min(worldHeight - 12, cy + 28)),
+      mapTx: pRiver.x,
+      mapTy: pRiver.y,
     },
     {
       id: 'oakwood',
@@ -176,8 +196,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       diplomacy: 'neutral',
       relationScore: 18,
       warCooldownDays: 0,
-      mapTx: Math.max(12, Math.min(worldWidth - 12, cx + 36)),
-      mapTy: Math.max(12, Math.min(worldHeight - 12, cy - 18)),
+      mapTx: pOak.x,
+      mapTy: pOak.y,
     },
     {
       id: 'stonewatch',
@@ -199,8 +219,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       diplomacy: 'friendly',
       relationScore: 30,
       warCooldownDays: 0,
-      mapTx: Math.max(12, Math.min(worldWidth - 12, cx + 8)),
-      mapTy: Math.max(12, Math.min(worldHeight - 12, cy - 38)),
+      mapTx: pStone.x,
+      mapTy: pStone.y,
     },
     {
       id: 'gloomfang',
@@ -222,8 +242,8 @@ export function createInitialCivilization(worldWidth: number, worldHeight: numbe
       diplomacy: 'tense',
       relationScore: -24,
       warCooldownDays: 0,
-      mapTx: Math.max(12, Math.min(worldWidth - 12, cx - 38)),
-      mapTy: Math.max(12, Math.min(worldHeight - 12, cy - 26)),
+      mapTx: pGloom.x,
+      mapTy: pGloom.y,
     },
   ];
 

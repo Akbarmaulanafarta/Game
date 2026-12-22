@@ -1627,163 +1627,118 @@ export function drawSettlementNpcSprite(
   showLabel: boolean,
   distLod: 0 | 1 = 0,
   labelOffsetY = 0,
-  season?: 'Spring' | 'Summer' | 'Autumn' | 'Winter'
+  season?: 'Spring' | 'Sakura' | 'Summer' | 'Autumn' | 'Winter'
 ): void {
-  const x = Math.round(screenX);
-  const y = Math.round(screenY);
+  const x = Math.floor(screenX);
+  const y = Math.floor(screenY);
   const isChild = npc.role === 'child' || npc.lifeStage === 'child';
   const moving = isSettlementNpcActuallyMoving(npc);
-  const bob = moving ? Math.sin(animTime * 9 + npc.animTime) * 1.3 : 0;
+  const bob = moving ? Math.floor(Math.sin(animTime * 9 + npc.animTime) * 1.2) : 0;
   const scaleH = isChild ? 0.78 : 1;
   const outline = '#473327';
 
-  // Soft directional drop shadow (light from top-left)
+  // Crisp pixel ground shadow (zero ellipse path tessellation)
   ctx.fillStyle = 'rgba(32, 38, 36, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(x + 1.2, y + 5.5, isChild ? 5.5 : 6.8, 2.8, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const shW = isChild ? 10 : 12;
+  ctx.fillRect(x - (shW >> 1), y + 3, shW, 4);
 
-  const bodyH = Math.round(11 * scaleH);
-  const headR = 4.5 * scaleH;
-  const bodyTop = y - bodyH + bob;
-  const headCY = bodyTop - headR + 1.2;
+  const bodyW = isChild ? 8 : 10;
+  const halfBW = bodyW >> 1;
+  const bodyH = Math.floor(11 * scaleH);
+  const headSz = isChild ? 7 : 9;
+  const halfHS = Math.floor(headSz / 2);
+  const bodyTop = Math.floor(y - bodyH + bob);
+  const headTopPx = bodyTop - headSz + 1;
 
-  // Rounded legs (animated step)
-  const step = moving ? Math.sin(animTime * 9 + npc.animTime) * 1.8 : 0;
+  // Legs (animated step, zero roundRect)
+  const step = moving ? Math.floor(Math.sin(animTime * 9 + npc.animTime) * 1.6) : 0;
   ctx.fillStyle = '#4c382a';
-  ctx.beginPath();
-  ctx.roundRect(x - 3.2, y + bob - 2.5 + step * 0.5, 2.6, 5.5, 1.2);
-  ctx.roundRect(x + 0.8, y + bob - 2.5 - step * 0.5, 2.6, 5.5, 1.2);
-  ctx.fill();
+  ctx.fillRect(x - 3, Math.floor(y + bob - 2 + (step > 0 ? 1 : 0)), 3, 5);
+  ctx.fillRect(x + 1, Math.floor(y + bob - 2 + (step < 0 ? 1 : 0)), 3, 5);
 
-  // Rounded tunic / armor / robe with warm thin outline
-  ctx.beginPath();
-  ctx.roundRect(x - 4.8, bodyTop, 9.6, bodyH, 3.2);
+  // Outlined tunic / armor / robe (fast fillRect quads — zero stroke()!)
+  ctx.fillStyle = outline;
+  ctx.fillRect(x - halfBW - 1, bodyTop - 1, bodyW + 2, bodyH + 2);
   ctx.fillStyle = npc.tunicColor;
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.05;
-  ctx.stroke();
+  ctx.fillRect(x - halfBW, bodyTop, bodyW, bodyH);
 
-  // Belt / trim
+  // Belt / trim & subtle left highlight (skip in far LOD)
   ctx.fillStyle = npc.accentColor;
-  ctx.beginPath();
-  ctx.roundRect(x - 4.1, bodyTop + bodyH - 4, 8.2, 2.1, 0.9);
-  ctx.fill();
+  ctx.fillRect(x - halfBW, bodyTop + bodyH - 4, bodyW, 2);
+  if (distLod === 0) {
+    ctx.fillStyle = 'rgba(255, 250, 232, 0.16)';
+    ctx.fillRect(x - halfBW + 1, bodyTop + 1, 3, Math.max(2, bodyH - 5));
+  }
 
-  // Subtle top-left tunic highlight
-  ctx.fillStyle = 'rgba(255, 250, 232, 0.16)';
-  ctx.beginPath();
-  ctx.roundRect(x - 3.6, bodyTop + 1, 3.2, Math.max(2, bodyH - 5), 1.4);
-  ctx.fill();
-
-  // Rounded illustrated head
-  ctx.beginPath();
-  ctx.arc(x, headCY, headR, 0, Math.PI * 2);
+  // Outlined head
+  ctx.fillStyle = outline;
+  ctx.fillRect(x - halfHS - 1, headTopPx - 1, headSz + 2, headSz + 2);
   ctx.fillStyle = npc.skinColor;
-  ctx.fill();
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.05;
-  ctx.stroke();
+  ctx.fillRect(x - halfHS, headTopPx, headSz, headSz);
 
-  // Hair / Hat / Crown / Helmet by role
+  // Hair / Hat / Crown / Helmet by role (fast fillRect pixel silhouettes)
   if (npc.role === 'emperor' || npc.role === 'monarch' || npc.role === 'royal') {
     ctx.fillStyle = npc.hairColor;
-    ctx.beginPath();
-    ctx.arc(x, headCY - 1.2, headR, Math.PI, 0);
-    ctx.fill();
+    ctx.fillRect(x - halfHS, headTopPx, headSz, 3);
+    ctx.fillStyle = '#6c4d1f';
+    ctx.fillRect(x - 5, headTopPx - 4, 10, 5);
     ctx.fillStyle = '#efd06c';
-    ctx.strokeStyle = '#6c4d1f';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.roundRect(x - 4.2, headCY - headR - 2.6, 8.4, 3.2, 1);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillRect(x - 4, headCY - headR - 4.6, 2, 2.2);
-    ctx.fillRect(x - 1, headCY - headR - 5, 2, 2.6);
-    ctx.fillRect(x + 2, headCY - headR - 4.6, 2, 2.2);
+    ctx.fillRect(x - 4, headTopPx - 3, 8, 3);
+    ctx.fillRect(x - 4, headTopPx - 5, 2, 2);
+    ctx.fillRect(x - 1, headTopPx - 5, 2, 2);
+    ctx.fillRect(x + 2, headTopPx - 5, 2, 2);
     ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(npc.facingLeft ? x + 2.8 : x - 4.8, bodyTop + 1, 2.2, bodyH - 2);
+    ctx.fillRect(npc.facingLeft ? x + 2 : x - halfBW, bodyTop, 2, bodyH);
   } else if (npc.role === 'soldier' || npc.role === 'guard') {
+    ctx.fillStyle = '#48525c';
+    ctx.fillRect(x - halfHS - 1, headTopPx - 1, headSz + 2, 5);
     ctx.fillStyle = '#adb9c4';
-    ctx.strokeStyle = '#48525c';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.arc(x, headCY - 1.3, headR + 0.5, Math.PI, 0);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillRect(x - halfHS, headTopPx, headSz, 4);
     ctx.fillStyle = '#c95244';
-    ctx.beginPath();
-    ctx.ellipse(x, headCY - headR - 2.6, 1.5, 2.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const sx = npc.facingLeft ? x - 6 : x + 5;
+    ctx.fillRect(x - 1, headTopPx - 4, 2, 3);
+    const sx = npc.facingLeft ? x - 7 : x + 6;
     ctx.fillStyle = '#7c5636';
-    ctx.fillRect(sx, bodyTop - 7, 1.8, 19);
+    ctx.fillRect(sx, bodyTop - 7, 2, 19);
     ctx.fillStyle = '#dbe6ef';
-    ctx.beginPath();
-    ctx.moveTo(sx + 0.9, bodyTop - 10);
-    ctx.lineTo(sx - 1.6, bodyTop - 6);
-    ctx.lineTo(sx + 3.4, bodyTop - 6);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fillRect(sx - 1, bodyTop - 10, 4, 3);
   } else if (npc.role === 'farmer') {
+    ctx.fillStyle = '#6c4d26';
+    ctx.fillRect(x - 7, headTopPx, 14, 3);
     ctx.fillStyle = '#dab66a';
-    ctx.strokeStyle = '#6c4d26';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.ellipse(x, headCY - headR + 1.1, 6.8, 2.1, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(x, headCY - headR + 0.5, 3.8, Math.PI, 0);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillRect(x - 6, headTopPx + 1, 12, 2);
+    ctx.fillRect(x - 4, headTopPx - 2, 8, 3);
   } else if (npc.role === 'cook') {
+    ctx.fillStyle = '#6c5c4c';
+    ctx.fillRect(x - 5, headTopPx - 4, 10, 5);
     ctx.fillStyle = '#f2ece0';
-    ctx.strokeStyle = '#6c5c4c';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.roundRect(x - 4, headCY - headR - 3.6, 8, 4.8, 2.2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillRect(x - 4, headTopPx - 3, 8, 4);
   } else if (npc.role === 'priest') {
     ctx.fillStyle = '#e8cf78';
-    ctx.fillRect(x - 4, headCY - headR - 0.8, 8, 2);
-    ctx.fillRect(x - 1, headCY - headR - 3.8, 2, 3.2);
+    ctx.fillRect(x - 4, headTopPx - 1, 8, 2);
+    ctx.fillRect(x - 1, headTopPx - 4, 2, 3);
   } else {
     ctx.fillStyle = npc.hairColor;
-    ctx.beginPath();
-    ctx.arc(x, headCY - 1.3, headR, Math.PI, 0);
-    ctx.fill();
-    // Tiny subtle Spring blossom pin on non-combat villagers
-    if (season === 'Spring' && !isWinter && (npc.role === 'citizen' || npc.role === 'child')) {
-      ctx.fillStyle = '#f2bcc8';
-      ctx.beginPath();
-      ctx.arc(x + 2.8, headCY - 2.6, 1.3, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.fillRect(x - halfHS, headTopPx - 1, headSz, 4);
+    if (distLod === 0 && (season === 'Spring' || season === 'Sakura') && !isWinter && (npc.role === 'citizen' || npc.role === 'child')) {
+      ctx.fillStyle = season === 'Sakura' ? '#f9a8d4' : '#f2bcc8';
+      ctx.fillRect(x + 2, headTopPx - 1, 2, 2);
     }
   }
 
   // Seasonal scarf / warm wrap accent
   if (isWinter && npc.activity !== 'sleeping') {
     ctx.fillStyle = npc.role === 'guard' || npc.role === 'soldier' ? '#a84744' : '#c97852';
-    ctx.beginPath();
-    ctx.roundRect(x - 4.4, bodyTop, 8.8, 2.4, 1);
-    ctx.fill();
+    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
   } else if (season === 'Autumn' && npc.activity !== 'sleeping' && npc.role === 'citizen') {
     ctx.fillStyle = '#c48942';
-    ctx.beginPath();
-    ctx.roundRect(x - 4.2, bodyTop, 8.4, 1.8, 0.8);
-    ctx.fill();
+    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
   }
 
   // Expressive eyes (only full LOD)
   if (distLod === 0) {
-    const ex = npc.facingLeft ? x - 1.8 : x + 1.4;
+    const ex = npc.facingLeft ? x - 2 : x + 1;
     ctx.fillStyle = '#33241c';
-    ctx.beginPath();
-    ctx.arc(ex, headCY + 0.5, 0.9, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(ex, headTopPx + Math.floor(headSz * 0.55), 2, 2);
   }
 
   // Visible handheld torch / lantern when outdoors at night!
@@ -1792,20 +1747,16 @@ export function drawSettlementNpcSprite(
     const ty = bodyTop + 1;
     ctx.fillStyle = '#6f4b2f';
     ctx.fillRect(tx, ty, 2, 9);
-    const flick = distLod === 0 && Math.sin(animTime * 11 + npc.animTime) > 0;
+    const flick = distLod === 0 && Math.sin(animTime * 11 + npc.animTime) > 0 ? 1 : 0;
     ctx.fillStyle = npc.faction === 'high_elf' ? '#7debd0' : npc.faction === 'dark_elf' ? '#c98ef2' : '#f2953f';
-    ctx.beginPath();
-    ctx.arc(tx + 1, ty - (flick ? 1.8 : 1.0), 2.6, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(tx - 1, ty - 3 - flick, 4, 4);
     ctx.fillStyle = '#fff1bd';
-    ctx.beginPath();
-    ctx.arc(tx + 1, ty - 1.2, 1.3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(tx, ty - 2 - flick, 2, 2);
   }
 
   if (distLod === 1) return;
 
-  const headTop = headCY - headR;
+  const headTop = headTopPx;
   // Sleeping indicator
   if (npc.activity === 'sleeping') {
     ctx.font = 'bold 6px monospace';

@@ -2,7 +2,7 @@ export type Direction = 'down' | 'up' | 'left' | 'right';
 
 export type GameMode = 'TITLE' | 'PLAYING' | 'PAUSED';
 
-export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+export type Season = 'Spring' | 'Sakura' | 'Summer' | 'Autumn' | 'Winter';
 
 export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow';
 
@@ -390,7 +390,38 @@ export type ItemId =
   | 'old_explorer_compass'
   | 'relic_iron_axe'
   | 'ancient_mason_belt'
-  | 'aged_stamina_elixir';
+  | 'aged_stamina_elixir'
+  // Alam Arwah (Spirit Realm) Ritual, Materials, Flora & Crafted Gear
+  | 'ancient_stone'
+  | 'jasmine_flower'
+  | 'incense'
+  | 'spirit_mustika'
+  | 'spirit_dust'
+  | 'ectoplasm'
+  | 'dark_fur'
+  | 'ancient_claw'
+  | 'spirit_flame'
+  | 'burning_core'
+  | 'phantom_hair'
+  | 'white_veil'
+  | 'spirit_fang'
+  | 'guardian_pelt'
+  | 'ancient_spirit_key'
+  | 'ghost_mushroom'
+  | 'moonflower'
+  | 'spirit_root'
+  | 'blood_lotus'
+  | 'eternal_grass'
+  | 'phantom_fish'
+  | 'spirit_seed_pack'
+  | 'soul_kris'
+  | 'banaspati_blade'
+  | 'tiger_fang_spear'
+  | 'phantom_cloak'
+  | 'spirit_amulet'
+  | 'spirit_elixir'
+  | 'water_ward_flask'
+  | 'prabu_crown';
 
 export interface ItemDef {
   id: ItemId;
@@ -575,6 +606,12 @@ export interface Monster {
   phase: number;
   aggro: boolean;
   stunTimer?: number;
+  knockbackTimer?: number;
+  knockbackDuration?: number;
+  knockbackVx?: number;
+  knockbackVy?: number;
+  knockbackDirX?: number;
+  knockbackDirY?: number;
 }
 
 export interface Animal {
@@ -624,6 +661,12 @@ export interface NpcState {
   waitTimer: number;
   animTime: number;
   dialogue: string;
+  knockbackTimer?: number;
+  knockbackDuration?: number;
+  knockbackVx?: number;
+  knockbackVy?: number;
+  knockbackDirX?: number;
+  knockbackDirY?: number;
 }
 
 export interface PlayerState {
@@ -672,6 +715,12 @@ export interface PlayerState {
   exhaustedNoticeTimer: number;
   footstepTimer: number;
   appearance: PlayerAppearance;
+  knockbackTimer?: number;
+  knockbackDuration?: number;
+  knockbackVx?: number;
+  knockbackVy?: number;
+  knockbackDirX?: number;
+  knockbackDirY?: number;
 }
 
 export type StalkerBehavior = 'stalking' | 'chasing' | 'telegraph' | 'recoiling' | 'fleeing' | 'distracted';
@@ -775,7 +824,7 @@ export interface GuardianProject {
   needsCrystal: number;
 }
 
-export type BedQuality = 'simple' | 'comfortable' | 'luxury';
+export type BedQuality = 'simple' | 'comfortable' | 'luxury' | 'abandoned';
 
 export type FurnitureKind =
   | 'bed_simple'
@@ -806,7 +855,12 @@ export interface InteriorFurniture {
   chestId?: string;
   looted?: boolean;
   locked?: boolean;
+  opened?: boolean;
   lit?: boolean;
+  bedType?: 'abandoned' | 'normal';
+  isAbandonedBed?: boolean;
+  broken?: boolean;
+  tilt?: number;
 }
 
 export type PlayerHouseType =
@@ -843,6 +897,7 @@ export interface HouseInterior {
   settlementId?: string;
   isPrisonCell?: boolean;
   isAbandoned?: boolean;
+  interiorType?: 'abandoned' | 'villager' | 'player' | 'barn' | 'cultural';
   isLivestockBarn?: boolean;
 }
 
@@ -1081,6 +1136,12 @@ export interface Villager {
   lastChildDay?: number;
   fearOfPlayer?: number;
   criminalGrudge?: number;
+  knockbackTimer?: number;
+  knockbackDuration?: number;
+  knockbackVx?: number;
+  knockbackVy?: number;
+  knockbackDirX?: number;
+  knockbackDirY?: number;
 }
 
 export interface FarmerGardenCell {
@@ -1560,6 +1621,14 @@ export interface CivilizationState {
   whiteMythicCooldown?: number;
   whiteFairySpawnedDay?: number;
   whiteFairyClaimedDay?: number;
+  lastFairyDay?: number;
+  fairyClaimedDay?: number;
+  fairyRolledDay?: number;
+  fairyEligibleToday?: boolean;
+  rareMobDay?: number;
+  rareMobSpawnedCount?: number;
+  lastRareMobSpawnDay?: number;
+  lastRareMobCooldownUntil?: number;
   mountainTeleportUnlocked?: boolean;
   demonGodContractState?: DemonGodContractState;
   contractKillCount?: number;
@@ -2810,7 +2879,7 @@ export interface HudSnapshot {
   isNight: boolean;
   timeSpeed: number;
   lowFx: boolean;
-  debugColliders: boolean;
+  sakuraRainEnabled?: boolean;
   stage: GameStage;
   biome: BiomeType;
   inSafeZone: boolean;
@@ -2993,8 +3062,6 @@ export interface HudSnapshot {
   tileY: number;
   worldWidth: number;
   worldHeight: number;
-  showPerfOverlay?: boolean;
-  perf?: PerfSnapshot;
   hasDemension?: boolean;
   mountainTeleportUnlocked?: boolean;
   mountainTeleportCooldown?: number;
@@ -3047,6 +3114,41 @@ export interface HudSnapshot {
     hasMudBoots: boolean;
     hasStormCloak: boolean;
     hasMiniRaft: boolean;
+  };
+  worldId?: 'overworld' | 'spirit_realm';
+  spiritRealm?: {
+    active: boolean;
+    worldId: 'overworld' | 'spirit_realm';
+    regionId: string;
+    regionName: string;
+    spiritGateUnlocked: boolean;
+    spiritEssence: number;
+    spiritDay: number;
+    spiritMinute: number;
+    reputation: number;
+    tigerAllyUnlocked: boolean;
+    palaceUnlocked: boolean;
+    bossDefeated: boolean;
+    bossEnding: 'peace' | 'hostile' | 'ally' | null;
+    bossHp: number;
+    bossMaxHp: number;
+    bossPhase: number;
+    discoveredZones: string[];
+    quests: {
+      id: string;
+      npcId: string;
+      title: string;
+      desc: string;
+      progress: number;
+      target: number;
+      completed: boolean;
+      rewarded: boolean;
+      rewardText: string;
+    }[];
+    nearGate: boolean;
+    isNight: boolean;
+    modalMode: 'none' | 'gate_ritual' | 'npc_dialog' | 'shop' | 'boss' | 'journal';
+    activeNpcId: string | null;
   };
 }
 
@@ -3306,6 +3408,14 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   whiteMythicCooldown?: number;
   whiteFairySpawnedDay?: number;
   whiteFairyClaimedDay?: number;
+  lastFairyDay?: number;
+  fairyClaimedDay?: number;
+  fairyRolledDay?: number;
+  fairyEligibleToday?: boolean;
+  rareMobDay?: number;
+  rareMobSpawnedCount?: number;
+  lastRareMobSpawnDay?: number;
+  lastRareMobCooldownUntil?: number;
   mountainTeleportUnlocked?: boolean;
   demonGodContractState?: DemonGodContractState;
   contractKillCount?: number;
@@ -3336,6 +3446,8 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   roadSegments?: { id: string; status: 'intact' | 'damaged' | 'buried'; repairProgress: number }[];
   floodIntensity?: number;
   tornadoCooldown?: number;
+  worldId?: 'overworld' | 'spirit_realm';
+  spiritRealm?: Record<string, unknown>;
 }
 
 // ============================================================

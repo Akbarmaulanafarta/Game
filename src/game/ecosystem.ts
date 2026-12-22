@@ -54,6 +54,17 @@ export function createInitialEcosystem(
 
   const fortPos = findLandmark('goblin_fortress', cx - 108 * scale, cy + 72 * scale);
   const dragonNestPos = findLandmark('dragon_nest', cx + 118 * scale, cy - 102 * scale);
+  const gRot = rng() * Math.PI * 2;
+  const gCos = Math.cos(gRot);
+  const gSin = Math.sin(gRot);
+  const gPos = (ox: number, oy: number) => ({
+    tx: clampTile(cx + (ox * gCos - oy * gSin) * scale + (rng() - 0.5) * 18 * scale, worldWidth),
+    ty: clampTile(cy + (ox * gSin + oy * gCos) * scale + (rng() - 0.5) * 18 * scale, worldHeight),
+  });
+  const pMoss = gPos(-54, -30);
+  const pDeep = gPos(62, -54);
+  const pMire = gPos(-78, 94);
+  const pRed = gPos(86, 78);
 
   const goblinTribes: GoblinTribe[] = [
     {
@@ -72,8 +83,8 @@ export function createInitialEcosystem(
       defense: 28,
       buildings: 12,
       territoryRadius: 18,
-      mapTx: clampTile(cx - 54 * scale, worldWidth),
-      mapTy: clampTile(cy - 30 * scale, worldHeight),
+      mapTx: pMoss.tx,
+      mapTy: pMoss.ty,
       disposition: 'neutral',
       relationScore: -5,
       raidCooldownDays: 3,
@@ -120,8 +131,8 @@ export function createInitialEcosystem(
       defense: 34,
       buildings: 13,
       territoryRadius: 16,
-      mapTx: clampTile(cx + 62 * scale, worldWidth),
-      mapTy: clampTile(cy - 54 * scale, worldHeight),
+      mapTx: pDeep.tx,
+      mapTy: pDeep.ty,
       disposition: 'friendly',
       relationScore: 34,
       raidCooldownDays: 8,
@@ -144,8 +155,8 @@ export function createInitialEcosystem(
       defense: 32,
       buildings: 14,
       territoryRadius: 18,
-      mapTx: clampTile(cx - 78 * scale, worldWidth),
-      mapTy: clampTile(cy + 94 * scale, worldHeight),
+      mapTx: pMire.tx,
+      mapTy: pMire.ty,
       disposition: 'neutral',
       relationScore: 2,
       raidCooldownDays: 4,
@@ -168,8 +179,8 @@ export function createInitialEcosystem(
       defense: 44,
       buildings: 13,
       territoryRadius: 20,
-      mapTx: clampTile(cx + 86 * scale, worldWidth),
-      mapTy: clampTile(cy + 78 * scale, worldHeight),
+      mapTx: pRed.tx,
+      mapTy: pRed.ty,
       disposition: 'aggressive',
       relationScore: -62,
       raidCooldownDays: 1,
@@ -433,32 +444,26 @@ export function rollOddDayMythicEncounter(
 ): MythicThreatKind[] | null {
   if (!isOddCalendarDay(day)) return null;
 
-  // Higher village defense slightly reduces attack likelihood (never 0% so nights stay exciting)
-  const defenseMitigation = Math.min(0.28, defenseScore * 0.0022);
-  const baseChance = day === 1 ? 0.55 : day === 3 ? 0.68 : 0.72;
-  if (Math.random() > Math.max(0.32, baseChance - defenseMitigation)) {
+  // Higher village defense reduces attack likelihood; plenty of quiet days with no rare mob
+  const defenseMitigation = Math.min(0.2, defenseScore * 0.002);
+  const baseChance = day === 1 ? 0.25 : day === 3 ? 0.36 : 0.42;
+  if (Math.random() > Math.max(0.14, baseChance - defenseMitigation)) {
     return null;
   }
 
   if (day === 1) {
-    // Fair introductory encounter on Night 1
-    return Math.random() < 0.5 ? ['ghoul', 'ghoul'] : ['shadow_beast'];
+    // Rare introductory single encounter on Night 1
+    return [Math.random() < 0.5 ? 'ghoul' : 'shadow_beast'];
   }
 
-  // From Day 5+, small chance of rare Ancient Demon boss event
-  if (day >= 5 && Math.random() < 0.2) {
-    return Math.random() < 0.5 ? ['ancient_demon', 'ghoul'] : ['ancient_demon', 'banshee'];
+  // From Day 5+, very rare chance of a lone Ancient Demon boss event (never bundled with other rare mobs)
+  if (day >= 5 && Math.random() < 0.12) {
+    return ['ancient_demon'];
   }
 
-  const patterns: MythicThreatKind[][] = [
-    ['wendigo', 'ghoul'],
-    ['shadow_beast', 'shadow_beast'],
-    ['banshee', 'ghoul'],
-    ['wendigo', 'banshee'],
-    ['ghoul', 'shadow_beast', 'ghoul'],
-  ];
-  const pick = patterns[Math.floor(Math.random() * patterns.length)];
-  return [...pick];
+  const singlePool: MythicThreatKind[] = ['wendigo', 'ghoul', 'shadow_beast', 'banshee'];
+  const pick = singlePool[Math.floor(Math.random() * singlePool.length)];
+  return [pick];
 }
 
 export function advanceEcosystemDay(

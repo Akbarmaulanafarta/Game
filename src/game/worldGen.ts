@@ -172,64 +172,68 @@ export function generateWorld(seed: number): WorldData {
   const biomes = new Uint8Array(w * h);
   const objectGrid = new Int32Array(w * h).fill(-1);
 
-  const cx = Math.floor(w / 2);
-  const cy = Math.floor(h / 2);
+  // Seeded center shift so even spawn position varies noticeably per New Game while staying safely inland
+  const mapCx = Math.floor(w / 2);
+  const mapCy = Math.floor(h / 2);
+  const cx = mapCx + Math.round((rng() - 0.5) * 28);
+  const cy = mapCy + Math.round((rng() - 0.5) * 28);
 
-  const riverFreq = 0.062;
+  // Seeded macro rotation & jitter helper so every new game reshuffles biome & landmark layout cleanly
+  const macroAngle = rng() * Math.PI * 2;
+  const cosA = Math.cos(macroAngle);
+  const sinA = Math.sin(macroAngle);
+  const clampCoord = (v: number, max: number, margin = 20) =>
+    Math.max(margin, Math.min(max - margin, Math.round(v)));
+  const placeFromCenter = (ox: number, oy: number, jitter = 10, margin = 24): [number, number] => {
+    const rx = ox * cosA - oy * sinA + (rng() - 0.5) * jitter * 2;
+    const ry = ox * sinA + oy * cosA + (rng() - 0.5) * jitter * 2;
+    return [clampCoord(mapCx + rx, w, margin), clampCoord(mapCy + ry, h, margin)];
+  };
+
+  const riverFreq = 0.048 + rng() * 0.028;
   const riverPhase = rng() * Math.PI * 2;
-  const riverBaseX = cx + 15;
+  const riverSide = rng() < 0.5 ? 1 : -1;
+  const riverBaseX = cx + riverSide * (13 + Math.round(rng() * 8));
 
-  // Four broad serene lakes across the expanded valley
-  const lakes = [
-    { x: cx - 34, y: cy + 28, rx: 12, ry: 8.5 },
-    { x: cx + 40, y: cy + 28, rx: 10.5, ry: 8 },
-    { x: cx - 42, y: cy - 8, rx: 8.5, ry: 6.5 },
-    { x: cx + 10, y: cy + 44, rx: 10, ry: 6 },
+  // Four broad serene lakes rotated & jittered around the valley
+  const lakeDefs = [
+    { ox: -34, oy: 28, rx: 10.5 + rng() * 3.5, ry: 7.5 + rng() * 2.5 },
+    { ox: 40, oy: 28, rx: 9.5 + rng() * 3.0, ry: 7.0 + rng() * 2.5 },
+    { ox: -42, oy: -8, rx: 7.5 + rng() * 2.5, ry: 5.8 + rng() * 2.0 },
+    { ox: 10, oy: 44, rx: 9.0 + rng() * 3.0, ry: 5.5 + rng() * 2.0 },
   ];
+  const lakes = lakeDefs.map((ld) => {
+    const [lx, ly] = placeFromCenter(ld.ox, ld.oy, 10, 26);
+    // Keep starter camp clearing dry
+    if (Math.hypot(lx - cx, ly - cy) < ld.rx + 14) {
+      return { x: clampCoord(lx + (lx >= cx ? 16 : -16), w, 26), y: clampCoord(ly + (ly >= cy ? 14 : -14), h, 26), rx: ld.rx, ry: ld.ry };
+    }
+    return { x: lx, y: ly, rx: ld.rx, ry: ld.ry };
+  });
 
-  // Major landmarks spread across the massive 384×384 world for true long-range exploration
-  const ruinsX = cx - 42;
-  const ruinsY = cy - 38;
-  const mtnX = cx + 44;
-  const mtnY = cy - 38;
-  const caveX = cx + 68;
-  const caveY = cy - 68;
-  const secret1X = cx - 52;
-  const secret1Y = cy + 44;
-  const secret2X = cx + 52;
-  const secret2Y = cy + 10;
+  // Major landmarks spread across the 384×384 world, rotated & jittered per seed
+  const [ruinsX, ruinsY] = placeFromCenter(-42, -38, 10, 28);
+  const [mtnX, mtnY] = placeFromCenter(44, -38, 10, 32);
+  const [caveX, caveY] = placeFromCenter(68, -68, 10, 28);
+  const [secret1X, secret1Y] = placeFromCenter(-52, 44, 10, 28);
+  const [secret2X, secret2Y] = placeFromCenter(52, 10, 10, 28);
 
   // Outer expansion biomes & legendary landmarks
-  const ancientForestX = cx - 122;
-  const ancientForestY = cy - 94;
-  const frozenTundraX = cx - 118;
-  const frozenTundraY = cy - 134;
-  const snowMtnX = cx + 88;
-  const snowMtnY = cy - 124;
-  const dragonNestX = cx + 124;
-  const dragonNestY = cy - 104;
-  const dragonTerritoryX = cx + 128;
-  const dragonTerritoryY = cy + 120;
-  const desertX = cx + 104;
-  const desertY = cy + 78;
-  const swampX = cx - 86;
-  const swampY = cy + 108;
-  const darkForestX = cx - 134;
-  const darkForestY = cy + 118;
-  const crystalForestX = cx + 118;
-  const crystalForestY = cy - 8;
-  const goblinFortX = cx - 108;
-  const goblinFortY = cy + 72;
-  const abandonedCastleX = cx + 8;
-  const abandonedCastleY = cy - 130;
-  const forgottenVillageX = cx - 124;
-  const forgottenVillageY = cy + 10;
-  const dungeonX = cx + 22;
-  const dungeonY = cy + 126;
-  const battlefieldX = cx + 96;
-  const battlefieldY = cy - 58;
-  const mysteriousTowerX = cx - 72;
-  const mysteriousTowerY = cy - 38;
+  const [ancientForestX, ancientForestY] = placeFromCenter(-122, -94, 12, 34);
+  const [frozenTundraX, frozenTundraY] = placeFromCenter(-118, -134, 12, 36);
+  const [snowMtnX, snowMtnY] = placeFromCenter(88, -124, 12, 36);
+  const [dragonNestX, dragonNestY] = placeFromCenter(124, -104, 10, 36);
+  const [dragonTerritoryX, dragonTerritoryY] = placeFromCenter(128, 120, 10, 36);
+  const [desertX, desertY] = placeFromCenter(104, 78, 12, 36);
+  const [swampX, swampY] = placeFromCenter(-86, 108, 12, 36);
+  const [darkForestX, darkForestY] = placeFromCenter(-134, 118, 10, 36);
+  const [crystalForestX, crystalForestY] = placeFromCenter(118, -8, 12, 34);
+  const [goblinFortX, goblinFortY] = placeFromCenter(-108, 72, 10, 30);
+  const [abandonedCastleX, abandonedCastleY] = placeFromCenter(8, -130, 12, 30);
+  const [forgottenVillageX, forgottenVillageY] = placeFromCenter(-124, 10, 12, 30);
+  const [dungeonX, dungeonY] = placeFromCenter(22, 126, 12, 30);
+  const [battlefieldX, battlefieldY] = placeFromCenter(96, -58, 12, 30);
+  const [mysteriousTowerX, mysteriousTowerY] = placeFromCenter(-72, -38, 10, 28);
 
   const bIdx = (b: BiomeType) => BIOME_LIST.indexOf(b);
 
@@ -393,34 +397,43 @@ export function generateWorld(seed: number): WorldData {
     }
   }
 
-  // North & south dirt roads + two wooden river bridges
+  // Starter river bridges connecting camp across the seeded river position
+  const bridgeEndX = riverSide > 0 ? riverBaseX + 18 : riverBaseX - 18;
+  const bridgeStep = riverSide > 0 ? 1 : -1;
   for (const bridgeY of [cy, cy - 22]) {
-    const startX = cx + 2;
-    const endX = cx + 34;
-    for (let x = startX; x <= endX; x++) {
+    for (let x = cx + 2 * bridgeStep; riverSide > 0 ? x <= bridgeEndX : x >= bridgeEndX; x += bridgeStep) {
+      if (x < 6 || x >= w - 6) continue;
       for (let dy = -1; dy <= 0; dy++) {
         const ty = bridgeY + dy;
         if (ty < 4 || ty >= h - 4) continue;
         const idx = ty * w + x;
         if (isWaterTile(tiles[idx])) tiles[idx] = TileType.BRIDGE;
-        else if (bridgeY === cy && x < cx + 28) tiles[idx] = TileType.DIRT;
+        else if (bridgeY === cy && Math.abs(x - cx) < Math.abs(riverBaseX - cx) + 12) tiles[idx] = TileType.DIRT;
       }
     }
   }
 
-  // Trails toward Ancient Ruins & Hidden Sanctuary
-  for (let i = 0; i < 38; i++) {
-    const tx = cx - i;
-    const ty = cy - Math.floor(i * 0.85);
-    const idx = ty * w + tx;
-    if (!isWaterTile(tiles[idx])) tiles[idx] = TileType.DIRT;
-  }
-  for (let i = 0; i < 28; i++) {
-    const tx = cx - Math.floor(i * 0.9);
-    const ty = cy + Math.floor(i * 0.8);
-    const idx = ty * w + tx;
-    if (!isWaterTile(tiles[idx])) tiles[idx] = TileType.DIRT;
-  }
+  // Organic starter dirt trails toward shifted Ancient Ruins & Hidden Sanctuary
+  const carveTrailTo = (targetX: number, targetY: number, maxLen: number) => {
+    const dx = targetX - cx;
+    const dy = targetY - cy;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const len = Math.min(maxLen, Math.floor(dist));
+    const phase = rng() * Math.PI * 2;
+    for (let i = 0; i < len; i++) {
+      const f = i / Math.max(1, len);
+      const sway = Math.sin(f * Math.PI * 2 + phase) * 1.4;
+      const nx = -dy / dist;
+      const ny = dx / dist;
+      const tx = Math.round(cx + (dx / dist) * i + nx * sway);
+      const ty = Math.round(cy + (dy / dist) * i + ny * sway);
+      if (tx < 6 || ty < 6 || tx >= w - 6 || ty >= h - 6) continue;
+      const idx = ty * w + tx;
+      if (!isWaterTile(tiles[idx])) tiles[idx] = TileType.DIRT;
+    }
+  };
+  carveTrailTo(ruinsX, ruinsY, 44);
+  carveTrailTo(secret1X, secret1Y, 34);
 
   const world: WorldData = {
     seed,
@@ -436,7 +449,7 @@ export function generateWorld(seed: number): WorldData {
     nextObjectId: 1,
     landmarks: [
       { id: 'camp', tx: cx, ty: cy, label: 'Camp', color: '#ffae2b', biome: 'meadow', discovered: true, description: 'Starter campfire and Elaria crossroads.' },
-      { id: 'bridge', tx: cx + 15, ty: cy, label: 'River Bridge', color: '#c48f58', biome: 'river', discovered: true, description: 'Eastward crossing to Elaria Village.' },
+      { id: 'bridge', tx: riverBaseX, ty: cy, label: 'River Bridge', color: '#c48f58', biome: 'river', discovered: true, description: 'River crossing leading deeper into Elaria.' },
       { id: 'ancient_ruins', kind: 'ancient_ruins', tx: ruinsX, ty: ruinsY, label: 'Ancient Ruins', color: '#5ef0ed', biome: 'ruins', discovered: false, description: 'Crumbling pillars guarded by spirits and the Ruin Guardian.' },
       { id: 'cave', kind: 'cave', tx: caveX, ty: caveY, label: 'Deepgloam Caverns', color: '#9ea8b0', biome: 'cave', discovered: false, description: 'Underground cavern rich in iron, coal, and cave goblins.' },
       { id: 'secret_sanctuary', kind: 'secret_sanctuary', tx: secret1X, ty: secret1Y, label: 'Hidden Sanctuary', color: '#a8e667', biome: 'secret', discovered: false, description: 'Quiet grove with ancient shrines and treasures.' },
@@ -500,16 +513,18 @@ export function generateWorld(seed: number): WorldData {
   placeWorldObject(world, 'treasure_chest', cx - 22, cy + 16, 0);
   placeWorldObject(world, 'treasure_chest', cx + 28, cy + 18, 0);
 
-  // Place enterable Abandoned Houses (primarily inside Rawa Becek & outer borders)
+  // Place enterable Abandoned Houses (primarily inside Rawa Becek & seeded outer spots)
+  const extraAbandoned1 = placeFromCenter(-30, 52, 16, 20);
+  const extraAbandoned2 = placeFromCenter(68, 56, 16, 20);
   const abandonedSpots: [number, number][] = [
-    [swampX - 10, swampY - 6],
-    [swampX + 12, swampY + 8],
-    [swampX - 3, swampY + 18],
-    [swampX + 6, swampY - 14],
-    [forgottenVillageX + 8, forgottenVillageY + 12],
-    [darkForestX + 14, darkForestY - 18],
-    [cx - 30, cy + 52],
-    [cx + 68, cy + 56],
+    [swampX - 10 + Math.round((rng() - 0.5) * 8), swampY - 6 + Math.round((rng() - 0.5) * 8)],
+    [swampX + 12 + Math.round((rng() - 0.5) * 8), swampY + 8 + Math.round((rng() - 0.5) * 8)],
+    [swampX - 3 + Math.round((rng() - 0.5) * 8), swampY + 18 + Math.round((rng() - 0.5) * 8)],
+    [swampX + 6 + Math.round((rng() - 0.5) * 8), swampY - 14 + Math.round((rng() - 0.5) * 8)],
+    [forgottenVillageX + 8 + Math.round((rng() - 0.5) * 8), forgottenVillageY + 12 + Math.round((rng() - 0.5) * 8)],
+    [darkForestX + 14 + Math.round((rng() - 0.5) * 8), darkForestY - 18 + Math.round((rng() - 0.5) * 8)],
+    extraAbandoned1,
+    extraAbandoned2,
   ];
   for (const [ax, ay] of abandonedSpots) {
     if (ax > 10 && ay > 10 && ax < w - 10 && ay < h - 10) {

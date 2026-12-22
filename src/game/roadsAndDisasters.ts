@@ -1,5 +1,11 @@
 import { TILE_SIZE } from './constants';
 import {
+  getImperialGateAnchors,
+  getImperialWallObstacleZones,
+  type ImperialGateAnchor,
+  type ImperialWallObstacleZone,
+} from './empire';
+import {
   TileType,
   type EmpireState,
   type SettlementState,
@@ -70,6 +76,7 @@ export interface RoadNetworkState {
   workerSpawnCooldown: number;
   lastBuildSignature: string;
   tilesStampedSignature: string;
+  roadAnchors: { tx: number; ty: number; dirX: number; dirY: number; kind: string }[];
 }
 
 export interface TornadoParticle {
@@ -130,6 +137,7 @@ export function createRoadNetworkState(): RoadNetworkState {
     workerSpawnCooldown: 4,
     lastBuildSignature: '',
     tilesStampedSignature: '',
+    roadAnchors: [],
   };
 }
 
@@ -173,15 +181,182 @@ export function createFloodState(): FloodState {
   };
 }
 
+interface AnchorPoint {
+  tx: number;
+  ty: number;
+  gateTx: number;
+  gateTy: number;
+  dirX: number;
+  dirY: number;
+}
+
 /**
- * Builds a clean spanning-tree road network connecting Imperial Capital to Home Village,
- * non-goblin settlements, and regional Imperial cities. Preserves existing segment status on rebuild.
+ * Lightweight bounded weighted A* on a 2-tile coarse grid so highways route cleanly
+ * around solid Imperial fort/city walls (like Pos Rawa Mirewatch) straight to open gates!
  */
+function routeRoadWaypoints(
+  startTx: number,
+  startTy: number,
+  endTx: number,
+  endTy: number,
+  obstacles: ImperialWallObstacleZone[],
+  gateCorridorKeys: Set<string>,
+  world?: WorldData
+): { tx: number; ty: number }[] {
+  const step = 2;
+  const gx0 = Math.round(startTx / step);
+  const gy0 = Math.round(startTy / step);
+  const gx1 = Math.round(endTx / step);
+  const gy1 = Math.round(endTy / step);
+
+  // Bounds clamp around start/end with generous detour margin so A* can walk around any fort
+  const margin = 16;
+  const minGx = Math.max(1, Math.min(gx0, gx1) - margin);
+  const maxGx = Math.min(world ? Math.floor((world.width - 2) / step) : 260, Math.max(gx0, gx1) + margin);
+  const minGy = Math.max(1, Math.min(gy0, gy1) - margin);
+  const maxGy = Math.min(world ? Math.floor((world.height - 2) / step) : 260, Math.max(gy0, gy1) + margin);
+
+  const cellCost = (tx: number, ty: number): number => {
+    const ck = `${Math.round(tx / 2)},${Math.round(ty / 2)}`;
+    if (gateCorridorKeys.has(ck)) return 0.45;
+    for (let i = 0; i < obstacles.length; i++) {
+      const z = obstacles[i];
+      if (tx >= z.minTx && tx <= z.maxTx && ty >= z.minTy && ty <= z.maxTy) {
+        return 600;
+      }
+    }
+    if (world && tx >= 0 && ty >= 0 && tx < world.width && ty < world.height) {
+      const t = world.tiles[ty * world.width + tx];
+      if (t === TileType.DEEP_WATER || t === TileType.WATER) return 3.2;
+      if (t === TileType.MOUNTAIN || t === TileType.LAVA) return 24;
+    }
+    return 1;
+  };
+
+  // Fast path: if straight line doesn't touch ANY wall zone, skip A* completely (zero overhead!)
+  const directSteps = Math.max(1, Math.ceil(Math.hypot(endTx - startTx, endTy - startTy) / 2));
+  let hitsObstacle = false;
+  if (obstacles.length > 0) {
+    for (let s = 1; s < directSteps; s++) {
+      const f = s / directSteps;
+      const sx = Math.round(startTx + (endTx - startTx) * f);
+      const sy = Math.round(startTy + (endTy - startTy) * f);
+      if (cellCost(sx, sy) >= 500) {
+        hitsObstacle = true;
+        break;
+      }
+    }
+  }
+  if (!hitsObstacle) {
+    return [
+      { tx: startTx, ty: startTy },
+      { tx: endTx, ty: endTy },
+    ];
+  }
+
+  const keyOf = (gx: number, gy: number) => (gy << 12) ^ gx;
+  const gScore = new Map<number, number>();
+  const cameFrom = new Map<number, number>();
+  const open: { gx: number; gy: number; k: number; f: number }[] = [];
+  const closed = new Set<number>();
+
+  const sk = keyOf(gx0, gy0);
+  const ek = keyOf(gx1, gy1);
+  gScore.set(sk, 0);
+  open.push({ gx: gx0, gy: gy0, k: sk, f: Math.hypot(gx1 - gx0, gy1 - gy0) });
+
+  const dirs: [number, number, number][] = [
+    [1, 0, 1],
+    [-1, 0, 1],
+    [0, 1, 1],
+    [0, -1, 1],
+    [1, 1, 1.414],
+    [-1, 1, 1.414],
+    [1, -1, 1.414],
+    [-1, -1, 1.414],
+  ];
+
+  let foundKey = -1;
+  let expanded = 0;
+  const maxExpand = 3200;
+
+  while (open.length > 0 && expanded++ < maxExpand) {
+    // Pick lowest f (small open list -> linear scan is fast & allocation-free)
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].f < open[bestIdx].f) bestIdx = i;
+    }
+    const cur = open.splice(bestIdx, 1)[0];
+    if (cur.k === ek) {
+      foundKey = cur.k;
+      break;
+    }
+    if (closed.has(cur.k)) continue;
+    closed.add(cur.k);
+
+    const curG = gScore.get(cur.k) ?? Infinity;
+    for (let d = 0; d < dirs.length; d++) {
+      const ngx = cur.gx + dirs[d][0];
+      const ngy = cur.gy + dirs[d][1];
+      if (ngx < minGx || ngx > maxGx || ngy < minGy || ngy > maxGy) continue;
+      const nk = keyOf(ngx, ngy);
+      if (closed.has(nk)) continue;
+      const ntx = ngx * step;
+      const nty = ngy * step;
+      const c = cellCost(ntx, nty);
+      const tentG = curG + dirs[d][2] * c;
+      if (tentG < (gScore.get(nk) ?? Infinity)) {
+        cameFrom.set(nk, cur.k);
+        gScore.set(nk, tentG);
+        open.push({ gx: ngx, gy: ngy, k: nk, f: tentG + Math.hypot(gx1 - ngx, gy1 - ngy) });
+      }
+    }
+  }
+
+  if (foundKey === -1) {
+    // Clean L-shaped detour fallback outside the wall bounds so roads never cross straight through a fort center
+    const midTx = Math.abs(endTx - startTx) >= Math.abs(endTy - startTy) ? endTx : startTx;
+    const midTy = Math.abs(endTx - startTx) >= Math.abs(endTy - startTy) ? startTy : endTy;
+    return [
+      { tx: startTx, ty: startTy },
+      { tx: midTx, ty: midTy },
+      { tx: endTx, ty: endTy },
+    ];
+  }
+
+  const raw: { tx: number; ty: number }[] = [];
+  let trace = foundKey;
+  while (trace !== sk) {
+    const gy = trace >> 12;
+    const gx = trace ^ (gy << 12);
+    raw.push({ tx: gx * step, ty: gy * step });
+    const prev = cameFrom.get(trace);
+    if (prev === undefined) break;
+    trace = prev;
+  }
+  raw.push({ tx: startTx, ty: startTy });
+  raw.reverse();
+  raw[raw.length - 1] = { tx: endTx, ty: endTy };
+
+  // Simplify collinear points into smooth road waypoints (~6–10 tiles apart)
+  const simplified: { tx: number; ty: number }[] = [raw[0]];
+  for (let i = 1; i < raw.length - 1; i++) {
+    const prev = simplified[simplified.length - 1];
+    const p = raw[i];
+    if (Math.hypot(p.tx - prev.tx, p.ty - prev.ty) >= SEGMENT_LENGTH_TILES * 0.9) {
+      simplified.push(p);
+    }
+  }
+  if (raw.length > 1) simplified.push(raw[raw.length - 1]);
+  return simplified;
+}
+
 export function ensureRoadNetwork(
   net: RoadNetworkState,
   empire: EmpireState | undefined,
   village: VillageState,
-  settlements: SettlementState[]
+  settlements: SettlementState[],
+  world?: WorldData
 ): void {
   const capital = empire?.locations.find((l) => l.kind === 'capital') ?? empire?.locations[0];
   const capTx = capital ? capital.mapTx : village.centerTx + 24;
@@ -218,8 +393,72 @@ export function ensureRoadNetwork(
     }
   }
 
-  const sig = nodes.map((n) => `${n.id}:${n.tx},${n.ty}`).join('|');
+  const sig = `v2_gates:${world?.seed ?? 0}|` + nodes.map((n) => `${n.id}:${n.tx},${n.ty}`).join('|');
   if (sig === net.lastBuildSignature && net.segments.length > 0) return;
+
+  // Build mandatory walkable gate roadAnchors for every city, fortress, outpost, and village
+  const nodeAnchors = new Map<string, AnchorPoint[]>();
+  const flatAnchors: { tx: number; ty: number; dirX: number; dirY: number; kind: string }[] = [];
+  const gateCorridorKeys = new Set<string>();
+  const markCorridor = (tx: number, ty: number) => {
+    gateCorridorKeys.add(`${Math.round(tx / 2)},${Math.round(ty / 2)}`);
+  };
+
+  if (empire) {
+    for (let i = 0; i < empire.locations.length; i++) {
+      const loc = empire.locations[i];
+      const nodeId = loc.kind === 'capital' ? 'emp_capital' : `emp_${loc.id}`;
+      const gAnchors: ImperialGateAnchor[] = getImperialGateAnchors(loc);
+      const pts: AnchorPoint[] = gAnchors.map((a) => {
+        markCorridor(a.insideTx, a.insideTy);
+        markCorridor(a.gateTx, a.gateTy);
+        markCorridor(a.approachTx, a.approachTy);
+        flatAnchors.push({ tx: a.gateTx, ty: a.gateTy, dirX: a.dirX, dirY: a.dirY, kind: loc.kind });
+        flatAnchors.push({ tx: a.approachTx, ty: a.approachTy, dirX: a.dirX, dirY: a.dirY, kind: `${loc.kind}_approach` });
+        return {
+          tx: a.approachTx,
+          ty: a.approachTy,
+          gateTx: a.gateTx,
+          gateTy: a.gateTy,
+          dirX: a.dirX,
+          dirY: a.dirY,
+        };
+      });
+      nodeAnchors.set(nodeId, pts);
+    }
+  }
+
+  // Home village anchor (south plaza entrance) + settlement front entrances
+  nodeAnchors.set('home_village', [
+    { tx: village.centerTx, ty: village.centerTy + 3, gateTx: village.centerTx, gateTy: village.centerTy, dirX: 0, dirY: 1 },
+  ]);
+  flatAnchors.push({ tx: village.centerTx, ty: village.centerTy + 3, dirX: 0, dirY: 1, kind: 'home_village' });
+  for (let i = 0; i < nonGoblin.length; i++) {
+    const s = nonGoblin[i];
+    nodeAnchors.set(`set_${s.id}`, [
+      { tx: s.mapTx, ty: s.mapTy + 3, gateTx: s.mapTx, gateTy: s.mapTy, dirX: 0, dirY: 1 },
+    ]);
+    flatAnchors.push({ tx: s.mapTx, ty: s.mapTy + 3, dirX: 0, dirY: 1, kind: 'settlement' });
+  }
+
+  const obstacles = getImperialWallObstacleZones(empire);
+
+  const pickBestAnchor = (node: RoadNode, targetTx: number, targetTy: number): AnchorPoint => {
+    const list = nodeAnchors.get(node.id);
+    if (!list || list.length === 0) {
+      return { tx: node.tx, ty: node.ty, gateTx: node.tx, gateTy: node.ty, dirX: 0, dirY: 1 };
+    }
+    let best = list[0];
+    let bestD = Math.hypot(targetTx - best.tx, targetTy - best.ty);
+    for (let i = 1; i < list.length; i++) {
+      const d = Math.hypot(targetTx - list[i].tx, targetTy - list[i].ty);
+      if (d < bestD) {
+        bestD = d;
+        best = list[i];
+      }
+    }
+    return best;
+  };
 
   // Preserve previous statuses by segment id
   const prevStatus = new Map<string, { status: RoadSegmentStatus; repairProgress: number }>();
@@ -232,39 +471,71 @@ export function ensureRoadNetwork(
   const segments: RoadSegment[] = [];
   const segmentById = new Map<string, RoadSegment>();
 
+  const pushSeg = (edgeId: string, idx: number, tx1: number, ty1: number, tx2: number, ty2: number, segIds: string[]) => {
+    const segId = `${edgeId}_s${idx}`;
+    const old = prevStatus.get(segId);
+    const tmpSeg: RoadSegment = {
+      id: segId,
+      edgeId,
+      tx1,
+      ty1,
+      tx2,
+      ty2,
+      midTx: (tx1 + tx2) * 0.5,
+      midTy: (ty1 + ty2) * 0.5,
+      status: old ? old.status : 'intact',
+      repairProgress: old ? old.repairProgress : 1,
+      damageCooldown: 0,
+    };
+    const midPt = sampleRoadSegmentPoint(tmpSeg, 0.5);
+    tmpSeg.midTx = midPt.x;
+    tmpSeg.midTy = midPt.y;
+    segments.push(tmpSeg);
+    segmentById.set(segId, tmpSeg);
+    segIds.push(segId);
+  };
+
   const addEdge = (a: RoadNode, b: RoadNode) => {
     const edgeId = `${a.id}__${b.id}`;
-    const dist = Math.hypot(b.tx - a.tx, b.ty - a.ty);
-    const count = Math.max(1, Math.min(18, Math.round(dist / SEGMENT_LENGTH_TILES)));
+    const ancA = pickBestAnchor(a, b.tx, b.ty);
+    const ancB = pickBestAnchor(b, a.tx, a.ty);
+    const waypoints = routeRoadWaypoints(ancA.tx, ancA.ty, ancB.tx, ancB.ty, obstacles, gateCorridorKeys, world);
+    // Prepend/append straight gate-to-approach stubs so road visually locks into every doorway
+    const fullPts: { tx: number; ty: number }[] = [];
+    if (ancA.gateTx !== ancA.tx || ancA.gateTy !== ancA.ty) {
+      fullPts.push({ tx: ancA.gateTx, ty: ancA.gateTy });
+    }
+    for (let i = 0; i < waypoints.length; i++) fullPts.push(waypoints[i]);
+    if (ancB.gateTx !== ancB.tx || ancB.gateTy !== ancB.ty) {
+      fullPts.push({ tx: ancB.gateTx, ty: ancB.gateTy });
+    }
+
     const segIds: string[] = [];
-    for (let i = 0; i < count; i++) {
-      const t0 = i / count;
-      const t1 = (i + 1) / count;
-      const tx1 = Math.round(a.tx + (b.tx - a.tx) * t0);
-      const ty1 = Math.round(a.ty + (b.ty - a.ty) * t0);
-      const tx2 = Math.round(a.tx + (b.tx - a.tx) * t1);
-      const ty2 = Math.round(a.ty + (b.ty - a.ty) * t1);
-      const segId = `${edgeId}_s${i}`;
-      const old = prevStatus.get(segId);
-      const seg: RoadSegment = {
-        id: segId,
-        edgeId,
-        tx1,
-        ty1,
-        tx2,
-        ty2,
-        midTx: (tx1 + tx2) * 0.5,
-        midTy: (ty1 + ty2) * 0.5,
-        status: old ? old.status : 'intact',
-        repairProgress: old ? old.repairProgress : 1,
-        damageCooldown: 0,
-      };
-      segments.push(seg);
-      segmentById.set(segId, seg);
-      segIds.push(segId);
+    let sIdx = 0;
+    for (let w = 0; w < fullPts.length - 1; w++) {
+      const p0 = fullPts[w];
+      const p1 = fullPts[w + 1];
+      const d = Math.hypot(p1.tx - p0.tx, p1.ty - p0.ty);
+      if (d < 0.5) continue;
+      const sub = Math.max(1, Math.min(8, Math.round(d / SEGMENT_LENGTH_TILES)));
+      for (let i = 0; i < sub; i++) {
+        const t0 = i / sub;
+        const t1 = (i + 1) / sub;
+        pushSeg(
+          edgeId,
+          sIdx++,
+          Math.round(p0.tx + (p1.tx - p0.tx) * t0),
+          Math.round(p0.ty + (p1.ty - p0.ty) * t0),
+          Math.round(p0.tx + (p1.tx - p0.tx) * t1),
+          Math.round(p0.ty + (p1.ty - p0.ty) * t1),
+          segIds
+        );
+      }
     }
     edges.push({ id: edgeId, fromNodeId: a.id, toNodeId: b.id, segmentIds: segIds });
   };
+
+  net.roadAnchors = flatAnchors;
 
   // Prim's MST from capital for realistic low-clutter road graph
   const connected = new Set<string>(['emp_capital']);
@@ -806,6 +1077,37 @@ const PROTECTED_ROAD_STRUCTURES = new Set<string>([
  * so players, NPCs, and caravans can travel smoothly without obstacles.
  * Guarded by tilesStampedSignature so it runs ONCE per world/network layout (cached in offscreen chunks!).
  */
+/**
+ * Deterministic gentle curve offset for a road segment.
+ * Offset equals strictly 0 at both endpoints (f=0 and f=1) so segments always lock together seamlessly.
+ */
+export function sampleRoadSegmentPoint(
+  seg: Pick<RoadSegment, 'id' | 'tx1' | 'ty1' | 'tx2' | 'ty2'>,
+  f: number
+): { x: number; y: number } {
+  const dx = seg.tx2 - seg.tx1;
+  const dy = seg.ty2 - seg.ty1;
+  const len = Math.hypot(dx, dy);
+  if (len < 3) {
+    return { x: seg.tx1 + dx * f, y: seg.ty1 + dy * f };
+  }
+  let h = 2166136261;
+  for (let i = 0; i < seg.id.length; i++) {
+    h ^= seg.id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const sign = (h & 1) === 0 ? 1 : -1;
+  const mag = (((h >>> 1) & 0xff) / 255) * 0.8 + 0.55; // 0.55..1.35 tiles gentle meander
+  const amp = Math.min(len * 0.14, mag * 1.45) * sign;
+  const offset = Math.sin(f * Math.PI) * amp;
+  const nx = -dy / len;
+  const ny = dx / len;
+  return {
+    x: seg.tx1 + dx * f + nx * offset,
+    y: seg.ty1 + dy * f + ny * offset,
+  };
+}
+
 export function buildRoadMask(net: RoadNetworkState, worldWidth: number, worldHeight: number): Uint8Array {
   const mask = new Uint8Array(worldWidth * worldHeight);
   const mark = (tx: number, ty: number) => {
@@ -814,8 +1116,9 @@ export function buildRoadMask(net: RoadNetworkState, worldWidth: number, worldHe
   };
   for (let i = 0; i < net.segments.length; i++) {
     const seg = net.segments[i];
-    const steps = Math.max(Math.abs(seg.tx2 - seg.tx1), Math.abs(seg.ty2 - seg.ty1));
-    if (steps === 0) {
+    const dist = Math.hypot(seg.tx2 - seg.tx1, seg.ty2 - seg.ty1);
+    const steps = Math.max(1, Math.ceil(dist * 1.35));
+    if (steps === 1 && dist === 0) {
       mark(seg.tx1, seg.ty1);
       continue;
     }
@@ -824,15 +1127,16 @@ export function buildRoadMask(net: RoadNetworkState, worldWidth: number, worldHe
     let prevTy = seg.ty1;
     for (let s = 0; s <= steps; s++) {
       const f = s / steps;
-      const tx = Math.round(seg.tx1 + (seg.tx2 - seg.tx1) * f);
-      const ty = Math.round(seg.ty1 + (seg.ty2 - seg.ty1) * f);
+      const pt = sampleRoadSegmentPoint(seg, f);
+      const tx = Math.round(pt.x);
+      const ty = Math.round(pt.y);
       mark(tx, ty);
       if (isMostlyHorizontal) {
         mark(tx, ty + 1);
       } else {
         mark(tx + 1, ty);
       }
-      // Fill diagonal elbow so roads never break into thin diagonal gaps
+      // Fill orthogonal bridge steps if curve jumped diagonally so roads never pinch into thin corners
       if (tx !== prevTx && ty !== prevTy) {
         mark(tx, prevTy);
         mark(prevTx, ty);
@@ -913,8 +1217,9 @@ export function stampImperialRoadTiles(
 
   for (let i = 0; i < net.segments.length; i++) {
     const seg = net.segments[i];
-    const steps = Math.max(Math.abs(seg.tx2 - seg.tx1), Math.abs(seg.ty2 - seg.ty1));
-    if (steps === 0) {
+    const dist = Math.hypot(seg.tx2 - seg.tx1, seg.ty2 - seg.ty1);
+    const steps = Math.max(1, Math.ceil(dist * 1.35));
+    if (steps === 1 && dist === 0) {
       clearAndStamp(seg.tx1, seg.ty1, true);
       continue;
     }
@@ -923,9 +1228,10 @@ export function stampImperialRoadTiles(
     let prevTy = seg.ty1;
     for (let s = 0; s <= steps; s++) {
       const f = s / steps;
-      const tx = Math.round(seg.tx1 + (seg.tx2 - seg.tx1) * f);
-      const ty = Math.round(seg.ty1 + (seg.ty2 - seg.ty1) * f);
-      // Solid 2-tile-wide road on centerline (+ diagonal elbow fill so no gaps ever appear!)
+      const pt = sampleRoadSegmentPoint(seg, f);
+      const tx = Math.round(pt.x);
+      const ty = Math.round(pt.y);
+      // Solid 2-tile-wide curved road on centerline (+ diagonal elbow fill so no gaps ever appear!)
       clearAndStamp(tx, ty, true);
       if (isMostlyHorizontal) {
         clearAndStamp(tx, ty + 1, true);
@@ -938,12 +1244,27 @@ export function stampImperialRoadTiles(
       }
       prevTx = tx;
       prevTy = ty;
-      // 1-tile clearance margin on every side so trees/rocks/bushes never block road travel
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
+      // 2-tile clearance margin on every side so trees/rocks/bushes never block road travel
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
           if (dx === 0 && dy === 0) continue;
+          if (Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
           clearAndStamp(tx + dx, ty + dy, false);
         }
+      }
+    }
+  }
+
+  // Guarantee 3-tile prop-free apron in front of every registered city/fort/village gate anchor
+  for (let i = 0; i < net.roadAnchors.length; i++) {
+    const a = net.roadAnchors[i];
+    for (let step = 0; step <= 3; step++) {
+      const cx = a.tx + a.dirX * step;
+      const cy = a.ty + a.dirY * step;
+      for (let perp = -1; perp <= 1; perp++) {
+        const tx = cx + (a.dirY !== 0 ? perp : 0);
+        const ty = cy + (a.dirX !== 0 ? perp : 0);
+        clearAndStamp(tx, ty, step === 0);
       }
     }
   }
@@ -980,8 +1301,8 @@ export function renderRoadNetwork(
   for (let i = 0; i < net.segments.length; i++) {
     const seg = net.segments[i];
     if (seg.status === 'intact') continue;
-    const mx = (seg.tx1 + seg.tx2 + 1) * 0.5 * TILE_SIZE;
-    const my = (seg.ty1 + seg.ty2 + 1) * 0.5 * TILE_SIZE;
+    const mx = (seg.midTx + 0.5) * TILE_SIZE;
+    const my = (seg.midTy + 0.5) * TILE_SIZE;
     if (mx < minX || mx > maxX || my < minY || my > maxY) continue;
 
     if (seg.status === 'buried') {

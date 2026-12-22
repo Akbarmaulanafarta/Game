@@ -53,11 +53,35 @@ const NPC_CRIMINAL_POOL = [
 export function createInitialEmpireState(
   worldWidth: number,
   worldHeight: number,
-  _seed: number
+  seed: number
 ): EmpireState {
   const cx = Math.floor(worldWidth / 2);
   const cy = Math.floor(worldHeight / 2);
   const scale = Math.min(worldWidth, worldHeight) / 384;
+  // Deterministic per-seed rotation + jitter so capital & cities vary every New Game
+  let h = (Math.floor(seed) + 7307) | 0;
+  const rand = () => {
+    h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) | 0;
+    return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+  };
+  const rot = rand() * Math.PI * 2;
+  const cosR = Math.cos(rot);
+  const sinR = Math.sin(rot);
+  const place = (ox: number, oy: number) => {
+    const rx = (ox * cosR - oy * sinR) * scale + (rand() - 0.5) * 18 * scale;
+    const ry = (ox * sinR + oy * cosR) * scale + (rand() - 0.5) * 18 * scale;
+    return {
+      x: clampTile(cx + rx, worldWidth),
+      y: clampTile(cy + ry, worldHeight),
+    };
+  };
+  const pCap = place(124, -18);
+  const pTrade = place(62, 34);
+  const pFort = place(-118, -18);
+  const pPort = place(22, 132);
+  const pDesert = place(104, 108);
+  const pMtn = place(-52, -122);
+  const pSwamp = place(-102, 114);
 
   // Spread-out Imperial Capital, Trade Cities, Border Fortresses & Regional Towns
   const locations: ImperialLocation[] = [
@@ -66,8 +90,8 @@ export function createInitialEmpireState(
       name: 'Aurelia Grandis (Ibu Kota)',
       kind: 'capital',
       region: 'forest_meadow',
-      mapTx: clampTile(cx + 124 * scale, worldWidth),
-      mapTy: clampTile(cy - 18 * scale, worldHeight),
+      mapTx: pCap.x,
+      mapTy: pCap.y,
       population: 680,
       garrison: 180,
       prosperity: 88,
@@ -80,8 +104,8 @@ export function createInitialEmpireState(
       name: 'Kota Dagang Verdan',
       kind: 'trade_city',
       region: 'forest_meadow',
-      mapTx: clampTile(cx + 62 * scale, worldWidth),
-      mapTy: clampTile(cy + 34 * scale, worldHeight),
+      mapTx: pTrade.x,
+      mapTy: pTrade.y,
       population: 220,
       garrison: 45,
       prosperity: 74,
@@ -94,8 +118,8 @@ export function createInitialEmpireState(
       name: 'Benteng Perbatasan Ironwall',
       kind: 'border_fortress',
       region: 'mountain',
-      mapTx: clampTile(cx - 118 * scale, worldWidth),
-      mapTy: clampTile(cy - 18 * scale, worldHeight),
+      mapTx: pFort.x,
+      mapTy: pFort.y,
       population: 140,
       garrison: 120,
       prosperity: 50,
@@ -108,8 +132,8 @@ export function createInitialEmpireState(
       name: 'Pelabuhan Valen',
       kind: 'coastal_port',
       region: 'coastal',
-      mapTx: clampTile(cx + 22 * scale, worldWidth),
-      mapTy: clampTile(cy + 132 * scale, worldHeight),
+      mapTx: pPort.x,
+      mapTy: pPort.y,
       population: 260,
       garrison: 52,
       prosperity: 79,
@@ -122,8 +146,8 @@ export function createInitialEmpireState(
       name: 'Kota Gurun Solara',
       kind: 'desert_city',
       region: 'desert',
-      mapTx: clampTile(cx + 104 * scale, worldWidth),
-      mapTy: clampTile(cy + 108 * scale, worldHeight),
+      mapTx: pDesert.x,
+      mapTy: pDesert.y,
       population: 195,
       garrison: 48,
       prosperity: 66,
@@ -136,8 +160,8 @@ export function createInitialEmpireState(
       name: 'Kota Tambang Ironpeak',
       kind: 'mountain_city',
       region: 'mountain',
-      mapTx: clampTile(cx - 52 * scale, worldWidth),
-      mapTy: clampTile(cy - 122 * scale, worldHeight),
+      mapTx: pMtn.x,
+      mapTy: pMtn.y,
       population: 180,
       garrison: 60,
       prosperity: 71,
@@ -150,8 +174,8 @@ export function createInitialEmpireState(
       name: 'Pos Rawa Mirewatch',
       kind: 'swamp_outpost',
       region: 'swamp',
-      mapTx: clampTile(cx - 102 * scale, worldWidth),
-      mapTy: clampTile(cy + 114 * scale, worldHeight),
+      mapTx: pSwamp.x,
+      mapTy: pSwamp.y,
       population: 92,
       garrison: 26,
       prosperity: 44,
@@ -1673,6 +1697,39 @@ export function clearImperialSettlementTerrain(
         }
       }
     }
+
+    // Also clear a 3-tile walkable apron in front of every gate (incl. capital east/west side gates)
+    const gateAnchors = getImperialGateAnchors(loc);
+    for (let gi = 0; gi < gateAnchors.length; gi++) {
+      const ga = gateAnchors[gi];
+      for (let step = 0; step <= 3; step++) {
+        const cx = ga.gateTx + ga.dirX * step;
+        const cy = ga.gateTy + ga.dirY * step;
+        for (let perp = -1; perp <= 1; perp++) {
+          const ax = cx + (ga.dirY !== 0 ? perp : 0);
+          const ay = cy + (ga.dirX !== 0 ? perp : 0);
+          if (ax < 1 || ay < 1 || ax >= w - 1 || ay >= h - 1) continue;
+          const aidx = ay * w + ax;
+          const curT = world.tiles[aidx];
+          if (
+            curT === TileType.DEEP_WATER ||
+            curT === TileType.WATER ||
+            curT === TileType.LAVA ||
+            curT === TileType.MOUNTAIN
+          ) {
+            world.tiles[aidx] = curT === TileType.WATER || curT === TileType.DEEP_WATER ? TileType.BRIDGE : roadTile;
+          } else if (perp === 0 || (layout.isCapital && perp === 1 && ga.dirX !== 0)) {
+            world.tiles[aidx] = roadTile;
+          }
+          const oid = world.objectGrid[aidx];
+          if (oid !== -1) {
+            removeIds.add(oid);
+            world.objectGrid[aidx] = -1;
+            removedAny = true;
+          }
+        }
+      }
+    }
   }
 
   // Remove ANY object whose (tx, ty) lies inside Imperial protected zones, even if objectGrid missed a duplicate
@@ -1696,6 +1753,124 @@ export function clearImperialSettlementTerrain(
 /**
  * Checks whether an entity bounding box collides with any solid Imperial structure.
  */
+export interface ImperialGateAnchor {
+  locId: string;
+  side: 'south' | 'west' | 'east';
+  /** Walkable tile right inside the gate opening */
+  insideTx: number;
+  insideTy: number;
+  /** Exact doorway/archway tile aligned with the visual gate */
+  gateTx: number;
+  gateTy: number;
+  /** Open road connection waypoint 2–3 tiles outside the gate */
+  approachTx: number;
+  approachTy: number;
+  /** Outward unit direction from the gate */
+  dirX: number;
+  dirY: number;
+}
+
+export interface ImperialWallObstacleZone {
+  locId: string;
+  minTx: number;
+  maxTx: number;
+  minTy: number;
+  maxTy: number;
+}
+
+/**
+ * Returns mandatory walkable gate anchors aligned strictly with each settlement's
+ * visual gate_south / gate_side archways so highways connect cleanly without hitting walls.
+ */
+export function getImperialGateAnchors(loc: ImperialLocation): ImperialGateAnchor[] {
+  const layout = getCachedImperialLayout(loc);
+  const anchors: ImperialGateAnchor[] = [];
+  if (layout.isCapital) {
+    // Grand South Gate (3-tile opening at dx in [-1, 1], dy = +9.5)
+    anchors.push({
+      locId: loc.id,
+      side: 'south',
+      insideTx: loc.mapTx,
+      insideTy: loc.mapTy + 8,
+      gateTx: loc.mapTx,
+      gateTy: loc.mapTy + 10,
+      approachTx: loc.mapTx,
+      approachTy: loc.mapTy + 13,
+      dirX: 0,
+      dirY: 1,
+    });
+    // West Side Gate (2-tile opening at dy in [0, 1], dx = -9.5)
+    anchors.push({
+      locId: loc.id,
+      side: 'west',
+      insideTx: loc.mapTx - 8,
+      insideTy: loc.mapTy,
+      gateTx: loc.mapTx - 10,
+      gateTy: loc.mapTy,
+      approachTx: loc.mapTx - 13,
+      approachTy: loc.mapTy,
+      dirX: -1,
+      dirY: 0,
+    });
+    // East Side Gate (2-tile opening at dy in [0, 1], dx = +9.5)
+    anchors.push({
+      locId: loc.id,
+      side: 'east',
+      insideTx: loc.mapTx + 8,
+      insideTy: loc.mapTy,
+      gateTx: loc.mapTx + 10,
+      gateTy: loc.mapTy,
+      approachTx: loc.mapTx + 13,
+      approachTy: loc.mapTy,
+      dirX: 1,
+      dirY: 0,
+    });
+  } else {
+    // Regional forts/cities/outposts (incl. Pos Rawa Mirewatch):
+    // Open South Gate archway at dx = 0, dy = +4.5 (3-tile opening at tx in [-1, 1])
+    anchors.push({
+      locId: loc.id,
+      side: 'south',
+      insideTx: loc.mapTx,
+      insideTy: loc.mapTy + 3,
+      gateTx: loc.mapTx,
+      gateTy: loc.mapTy + 5,
+      approachTx: loc.mapTx,
+      approachTy: loc.mapTy + 8,
+      dirX: 0,
+      dirY: 1,
+    });
+  }
+  return anchors;
+}
+
+export function getAllImperialRoadAnchors(empire: EmpireState | undefined): ImperialGateAnchor[] {
+  if (!empire) return [];
+  const out: ImperialGateAnchor[] = [];
+  for (let i = 0; i < empire.locations.length; i++) {
+    const arr = getImperialGateAnchors(empire.locations[i]);
+    for (let j = 0; j < arr.length; j++) out.push(arr[j]);
+  }
+  return out;
+}
+
+export function getImperialWallObstacleZones(empire: EmpireState | undefined): ImperialWallObstacleZone[] {
+  if (!empire) return [];
+  const zones: ImperialWallObstacleZone[] = [];
+  for (let i = 0; i < empire.locations.length; i++) {
+    const loc = empire.locations[i];
+    const layout = getCachedImperialLayout(loc);
+    zones.push({
+      locId: loc.id,
+      minTx: loc.mapTx - layout.halfW,
+      maxTx: loc.mapTx + layout.halfW,
+      minTy: loc.mapTy - layout.halfH,
+      maxTy: loc.mapTy + layout.halfH,
+    });
+  }
+  return zones;
+}
+
 export function isImperialStructureBlocked(
   empire: EmpireState | undefined,
   left: number,

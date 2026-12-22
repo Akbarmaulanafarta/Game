@@ -532,7 +532,7 @@ export function drawLivestockBarnExterior(
   baseX: number,
   baseY: number,
   animTime: number,
-  season?: 'Spring' | 'Summer' | 'Autumn' | 'Winter'
+  season?: 'Spring' | 'Sakura' | 'Summer' | 'Autumn' | 'Winter'
 ): void {
   const x = Math.round(baseX - 20);
   const y = Math.round(baseY - 40);

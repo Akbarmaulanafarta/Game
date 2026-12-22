@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Search, Shield, Skull, Wrench, X } from 'lucide-react';
 import {
   ACHIEVEMENTS,
@@ -12,8 +12,17 @@ import {
 } from '../game/constants';
 import { ILLEGAL_GOODS_CATALOG } from '../game/blackMarket';
 import { BLACK_MARKET_EXCLUSIVE_ITEMS } from '../game/livingWorld';
-import type { SpriteAtlas } from '../game/sprites';
-import type { BiomeType, ItemCategory, ItemDef, ItemId, MonsterDef, VillagerProfession } from '../game/types';
+import { drawSpiritMobPreview, SPIRIT_MONSTER_DEFS, SPIRIT_SHOP_ITEMS } from '../game/spiritRealm';
+import { drawMonsterSprite, type SpriteAtlas } from '../game/sprites';
+import type {
+  BiomeType,
+  ItemCategory,
+  ItemDef,
+  ItemId,
+  MonsterDef,
+  MonsterKind,
+  VillagerProfession,
+} from '../game/types';
 import { ItemIcon } from './PixelSprite';
 
 interface CatalogModalProps {
@@ -24,8 +33,101 @@ interface CatalogModalProps {
 type CatalogTab = 'items' | 'mobs';
 type ItemFilter = 'all' | 'tool' | 'weapon' | 'armor' | 'consumable' | 'seeds' | 'material' | 'misc';
 type MobFilter = 'all' | 'common' | 'night' | 'boss' | 'special';
+type WorldOrigin = 'overworld' | 'spirit_realm' | 'both';
+type WorldFilter = 'all' | WorldOrigin;
 
 const PAGE_SIZE = 30;
+
+const ORIGIN_META: Record<WorldOrigin, { label: string; bg: string; text: string }> = {
+  overworld: { label: 'Overworld', bg: '#3f6212', text: '#f7fee7' },
+  spirit_realm: { label: 'Spirit Realm', bg: '#0f766e', text: '#ccfbf1' },
+  both: { label: 'Keduanya', bg: '#6d28d9', text: '#f3e8ff' },
+};
+
+const SPIRIT_EXCLUSIVE_ITEMS = new Set<ItemId>([
+  'spirit_dust',
+  'ectoplasm',
+  'dark_fur',
+  'ancient_claw',
+  'spirit_flame',
+  'burning_core',
+  'phantom_hair',
+  'white_veil',
+  'spirit_fang',
+  'guardian_pelt',
+  'spirit_crystal',
+  'blood_lotus',
+  'moonflower',
+  'ghost_mushroom',
+  'spirit_root',
+  'eternal_grass',
+  'spirit_seed_pack',
+  'spirit_mustika',
+  'spirit_elixir',
+  'spirit_amulet',
+  'ancient_spirit_key',
+  'prabu_crown',
+]);
+
+function MobSpritePreview({
+  id,
+  kind,
+}: {
+  id: string;
+  kind?: MonsterKind;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [rendered, setRendered] = useState(true);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setRendered(false);
+      return;
+    }
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+
+    if (drawSpiritMobPreview(ctx, id, w, h)) {
+      setRendered(true);
+      return;
+    }
+    if (kind && kind in MONSTER_DEFS) {
+      try {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        drawMonsterSprite(ctx, kind, w * 0.5, h * 0.84, 0, false, true, 'Spring');
+        ctx.restore();
+        setRendered(true);
+        return;
+      } catch {
+        setRendered(false);
+        return;
+      }
+    }
+    setRendered(false);
+  }, [id, kind]);
+
+  return (
+    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#4a311f]/25 bg-[#231d2b]/12">
+      {rendered ? (
+        <canvas
+          ref={canvasRef}
+          width={44}
+          height={44}
+          className="pixel-canvas block h-10 w-10"
+        />
+      ) : (
+        <Shield className="h-5 w-5 text-[#6e4c30]" />
+      )}
+    </div>
+  );
+}
 
 const CATEGORY_LABELS: Record<ItemCategory, string> = {
   tool: 'Alat',
@@ -112,6 +214,8 @@ interface SpecialMobEntry {
   behavior: string;
   dropsOrInteract: string;
   filter: Exclude<MobFilter, 'all'>;
+  origin: WorldOrigin;
+  monsterKind?: MonsterKind;
 }
 
 const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
@@ -125,6 +229,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Entitas putih bercahaya ramah; memudar lembut setelah memberi hadiah.',
     dropsOrInteract: 'USE / [E] Terima: Traveler Compass (1×/hari) + berkat pertemuan pertama (Lentera Jiwa Putih, Jimat Restu Dimensi, Bilah Embun Mitos, Biji Pohon Mitos ×2, Demension).',
     filter: 'special',
+    origin: 'overworld',
   },
   {
     id: 'luminous_stag',
@@ -136,6 +241,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Pemandu malam bercahaya yang memulihkan HP, Mana & Stamina.',
     dropsOrInteract: 'USE / [E]: Berkat pemulihan, peluang Relic Kuno atau Kristal.',
     filter: 'special',
+    origin: 'overworld',
   },
   {
     id: 'mountain_sage',
@@ -147,6 +253,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Penjaga Gerbang Iblis misterius.',
     dropsOrInteract: 'USE / [E]: Membuka Teleportasi Bebas permanen.',
     filter: 'special',
+    origin: 'overworld',
   },
   {
     id: 'the_stalker',
@@ -158,6 +265,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Pemburu bayangan agresif yang mengintai player di kegelapan.',
     dropsOrInteract: 'Drop: Shadow Relic, Crystal.',
     filter: 'boss',
+    origin: 'overworld',
   },
   {
     id: 'ghost_demon',
@@ -169,6 +277,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Bayangan terkutuk cepat; lemah terhadap Bilah Embun Mitos.',
     dropsOrInteract: 'Interaksi/Pertarungan; dapat dimusnahkan dengan senjata.',
     filter: 'boss',
+    origin: 'overworld',
   },
   {
     id: 'dragon_elaria',
@@ -180,6 +289,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Penguasa langit raksasa dengan semburan api.',
     dropsOrInteract: 'Drop: Dragon Scale, Dragon Claw, bahan langka.',
     filter: 'boss',
+    origin: 'overworld',
   },
   {
     id: 'wild_livestock',
@@ -191,6 +301,7 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Hewan liar jinak yang bisa ditangkap untuk mengisi kandang ternak.',
     dropsOrInteract: 'Gunakan Jerat Ternak untuk menangkap masuk ke kandang.',
     filter: 'special',
+    origin: 'overworld',
   },
   {
     id: 'goblin_raider',
@@ -202,33 +313,149 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
     behavior: 'Menyerbu desa secara berkelompok atau menjaga markas faksi.',
     dropsOrInteract: 'Drop rampasan, koin, dan perlengkapan dasar.',
     filter: 'common',
+    origin: 'overworld',
   },
   {
     id: 'ogre_unit',
-    name: 'Ogre Desa',
+    name: 'Ogre Desa & Raja Ogre',
     badge: 'Faksi · Kuat',
     badgeColor: '#c2410c',
     zone: 'Desa Ogre',
     seasonNote: 'Semua musim',
-    behavior: 'Bisa diajak koalisi, ditaklukkan, atau dilawan saat bermusuhan.',
+    behavior: 'Prajurit Ogre berlapis pelindung besi dan Raja Ogre bermahkota; bisa koalisi, ditaklukkan, atau dilawan.',
     dropsOrInteract: 'Interaksi takhta/koalisi atau rampasan perang.',
     filter: 'common',
+    origin: 'overworld',
+  },
+  {
+    id: 'wandering_spirit',
+    name: 'Wandering Spirit',
+    badge: 'Arwah · Pasif',
+    badgeColor: '#0d9488',
+    zone: 'Alam Arwah — Spirit Forest & Forgotten Village',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Roh penasaran lembut yang melayang mengikuti pemain dari kejauhan.',
+    dropsOrInteract: 'Drop: Spirit Dust, Ectoplasm, Spirit Essence.',
+    filter: 'special',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'genderuwo',
+    name: 'Genderuwo',
+    badge: 'Arwah · Brutal',
+    badgeColor: '#6d28d9',
+    zone: 'Alam Arwah — Spirit Forest & Bone Valley',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Raksasa berbulu gelap yang melempar batu & bisa mencuri makanan dari inventory.',
+    dropsOrInteract: 'Drop: Dark Fur, Ancient Claw, Spirit Essence.',
+    filter: 'common',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'banaspati',
+    name: 'Banaspati',
+    badge: 'Arwah · Api Biru',
+    badgeColor: '#ea580c',
+    zone: 'Alam Arwah — Bone Valley',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Roh bola api biru-oranye jarak jauh; lemah 2.2× terhadap Water Ward Flask / Penyiram Air.',
+    dropsOrInteract: 'Drop: Spirit Flame, Burning Core, Spirit Essence.',
+    filter: 'common',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'kuntilanak',
+    name: 'Kuntilanak',
+    badge: 'Arwah · Teleport',
+    badgeColor: '#64748b',
+    zone: 'Alam Arwah — Regret Swamp & Spirit Forest',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Bayangan putih berambut panjang yang menghilang lalu muncul kembali di dekat pemain disertai lonceng lirih.',
+    dropsOrInteract: 'Drop: Phantom Hair, White Veil, Spirit Essence.',
+    filter: 'special',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'siluman_harimau',
+    name: 'Siluman Harimau',
+    badge: 'Arwah · Sekutu',
+    badgeColor: '#d97706',
+    zone: 'Alam Arwah — Mirror Lake & Spirit Forest',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Harimau roh tangguh; setelah dikalahkan atau menyelesaikan quest Anak Roh, berubah menjadi sekutu setia!',
+    dropsOrInteract: 'Drop: Spirit Fang, Spirit Essence (atau rekrut sebagai sekutu).',
+    filter: 'special',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'bayangan_rawa',
+    name: 'Bayangan Rawa',
+    badge: 'Arwah · Telegraph',
+    badgeColor: '#4d7c0f',
+    zone: 'Alam Arwah — Regret Swamp',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Roh rawa berkerudung yang melayang pelan; menampilkan lingkaran aba-aba merah sebelum melancarkan serangan cakar jarak dekat.',
+    dropsOrInteract: 'Drop: Ectoplasm, Swamp Moss, Spirit Dust, Spirit Essence.',
+    filter: 'special',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'penjaga_lentera',
+    name: 'Penjaga Lentera',
+    badge: 'Arwah · Burst Orb',
+    badgeColor: '#0284c7',
+    zone: 'Alam Arwah — Gerbang Hutan & Reruntuhan',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Penjaga kuno berlentera yang berpatroli pendek lalu menembakkan semburan 3 orb energi yang bisa dihindari.',
+    dropsOrInteract: 'Drop: Spirit Crystal, Spirit Flame, Spirit Mustika (langka), Spirit Essence.',
+    filter: 'special',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'spirit_guardian',
+    name: 'Spirit Guardian',
+    badge: 'Arwah · Elite',
+    badgeColor: '#0f766e',
+    zone: 'Alam Arwah — Depan Silent Palace',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Ksatria penjaga 2 fase yang menembakkan orb roh berputar di fase 2.',
+    dropsOrInteract: 'Drop: Ancient Spirit Key, Guardian Pelt, Spirit Crystal.',
+    filter: 'boss',
+    origin: 'spirit_realm',
+  },
+  {
+    id: 'sang_prabu_tanpa_nama',
+    name: 'Sang Prabu Tanpa Nama',
+    badge: 'Boss · 3 Ending',
+    badgeColor: '#be123c',
+    zone: 'Alam Arwah — Silent Palace',
+    seasonNote: 'Waktu Alam Arwah (3×)',
+    behavior: 'Boss 3 fase dengan diplomasi reputasi & 3 Ending: Berdamai, Bermusuhan, atau Bersekutu.',
+    dropsOrInteract: 'Hadiah: Mahkota Prabu (+26 DEF), Spirit Essence besar.',
+    filter: 'boss',
+    origin: 'spirit_realm',
   },
 ];
 
 interface ItemSourceIndex {
   sourcesByItem: Map<ItemId, string[]>;
+  originByItem: Map<ItemId, WorldOrigin>;
 }
 
 function buildItemSourceIndex(): ItemSourceIndex {
   const map = new Map<ItemId, Set<string>>();
-  const add = (id: ItemId, label: string) => {
+  const hasOverworld = new Set<ItemId>();
+  const hasSpirit = new Set<ItemId>(SPIRIT_EXCLUSIVE_ITEMS);
+
+  const add = (id: ItemId, label: string, world: 'overworld' | 'spirit_realm' = 'overworld') => {
     let set = map.get(id);
     if (!set) {
       set = new Set<string>();
       map.set(id, set);
     }
     set.add(label);
+    if (world === 'spirit_realm') hasSpirit.add(id);
+    else hasOverworld.add(id);
   };
 
   for (const r of RECIPES) {
@@ -259,6 +486,20 @@ function buildItemSourceIndex(): ItemSourceIndex {
     }
   }
 
+  for (const entry of SPIRIT_SHOP_ITEMS) {
+    add(
+      entry.item,
+      entry.buyEssence !== undefined ? `Pedagang Arwah (${entry.buyEssence} Essence)` : 'Jual di Pedagang Arwah',
+      'spirit_realm'
+    );
+  }
+
+  for (const smob of Object.values(SPIRIT_MONSTER_DEFS)) {
+    for (const d of smob.dropTable) {
+      add(d.item, `Drop: ${smob.name}`, 'spirit_realm');
+    }
+  }
+
   for (const q of QUESTS) {
     for (const r of q.rewardItems) {
       add(r.item, 'Hadiah Quest');
@@ -279,7 +520,14 @@ function buildItemSourceIndex(): ItemSourceIndex {
   for (const [k, v] of map.entries()) {
     out.set(k, Array.from(v));
   }
-  return { sourcesByItem: out };
+
+  const originByItem = new Map<ItemId, WorldOrigin>();
+  for (const id of Object.keys(ITEMS) as ItemId[]) {
+    const ow = hasOverworld.has(id);
+    const sp = hasSpirit.has(id);
+    originByItem.set(id, ow && sp ? 'both' : sp ? 'spirit_realm' : 'overworld');
+  }
+  return { sourcesByItem: out, originByItem };
 }
 
 function getFallbackSource(def: ItemDef): string {
@@ -343,11 +591,15 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
   const [query, setQuery] = useState('');
   const [itemFilter, setItemFilter] = useState<ItemFilter>('all');
   const [mobFilter, setMobFilter] = useState<MobFilter>('all');
+  const [worldFilter, setWorldFilter] = useState<WorldFilter>('all');
   const [itemLimit, setItemLimit] = useState(PAGE_SIZE);
   const [mobLimit, setMobLimit] = useState(PAGE_SIZE);
 
   // Lazy data indexing: only build the active tab's dataset when opened
-  const allItems = useMemo(() => (activeTab === 'items' ? Object.values(ITEMS) : []), [activeTab]);
+  const allItems = useMemo(
+    () => (activeTab === 'items' ? Object.values(ITEMS) : []),
+    [activeTab]
+  );
   const itemSourceIndex = useMemo(() => (activeTab === 'items' ? buildItemSourceIndex() : null), [activeTab]);
   const totalItemCount = useMemo(() => Object.keys(ITEMS).length, []);
   const totalMobCount = useMemo(() => Object.keys(MONSTER_DEFS).length + SPECIAL_WORLD_ENTITIES.length, []);
@@ -356,39 +608,44 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
 
   const filteredItems = useMemo(() => {
     if (activeTab !== 'items' || !itemSourceIndex) return [];
-    const list: { def: ItemDef; sources: string[] }[] = [];
+    const list: { def: ItemDef; sources: string[]; origin: WorldOrigin }[] = [];
     for (let i = 0; i < allItems.length; i++) {
       const def = allItems[i];
+      if (!def) continue;
       if (!matchesItemFilter(def, itemFilter)) continue;
+      const origin = itemSourceIndex.originByItem.get(def.id) ?? 'overworld';
+      if (worldFilter !== 'all' && origin !== worldFilter) continue;
       const rawSources = itemSourceIndex.sourcesByItem.get(def.id);
       const sources = rawSources && rawSources.length > 0 ? rawSources : [getFallbackSource(def)];
       if (normalizedQuery) {
-        const hay = `${def.name} ${def.id} ${def.category} ${def.usage ?? ''} ${def.description ?? ''} ${sources.join(' ')}`.toLowerCase();
+        const hay = `${def.name ?? def.id} ${def.id} ${def.category ?? ''} ${def.usage ?? ''} ${def.description ?? ''} ${sources.join(' ')} ${ORIGIN_META[origin].label}`.toLowerCase();
         if (!hay.includes(normalizedQuery)) continue;
       }
-      list.push({ def, sources });
+      list.push({ def, sources, origin });
     }
     return list;
-  }, [activeTab, allItems, itemFilter, itemSourceIndex, normalizedQuery]);
+  }, [activeTab, allItems, itemFilter, worldFilter, itemSourceIndex, normalizedQuery]);
 
   const filteredMobs = useMemo(() => {
     if (activeTab !== 'mobs') return [];
     const entries: SpecialMobEntry[] = [];
 
     for (const mob of Object.values(MONSTER_DEFS)) {
+      if (!mob) continue;
       const filterTag: Exclude<MobFilter, 'all'> = mob.isBoss ? 'boss' : mob.nightOnly ? 'night' : 'common';
       if (mobFilter !== 'all' && filterTag !== mobFilter) continue;
+      if (worldFilter !== 'all' && worldFilter !== 'overworld') continue;
       const zone = formatMonsterBiomes(mob);
       const seasonNote = mob.nightOnly ? 'Malam · Semua musim' : 'Siang & Malam · Semua musim';
       const behavior = formatMonsterBehavior(mob);
       const dropsOrInteract = `Drop: ${formatMonsterDrops(mob)}`;
       if (normalizedQuery) {
-        const hay = `${mob.name} ${mob.kind} ${zone} ${behavior} ${dropsOrInteract}`.toLowerCase();
+        const hay = `${mob.name ?? mob.kind} ${mob.kind} ${zone} ${behavior} ${dropsOrInteract} overworld`.toLowerCase();
         if (!hay.includes(normalizedQuery)) continue;
       }
       entries.push({
         id: mob.kind,
-        name: mob.name,
+        name: mob.name ?? mob.kind,
         badge: mob.isBoss ? 'Boss' : mob.nightOnly ? 'Malam' : 'Biasa',
         badgeColor: mob.isBoss ? '#991b1b' : mob.nightOnly ? '#4338ca' : '#3f6212',
         zone,
@@ -396,20 +653,23 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
         behavior,
         dropsOrInteract,
         filter: filterTag,
+        origin: 'overworld',
+        monsterKind: mob.kind,
       });
     }
 
     for (const sp of SPECIAL_WORLD_ENTITIES) {
       if (mobFilter !== 'all' && sp.filter !== mobFilter) continue;
+      if (worldFilter !== 'all' && sp.origin !== worldFilter) continue;
       if (normalizedQuery) {
-        const hay = `${sp.name} ${sp.badge} ${sp.zone} ${sp.behavior} ${sp.dropsOrInteract}`.toLowerCase();
+        const hay = `${sp.name} ${sp.badge} ${sp.zone} ${sp.behavior} ${sp.dropsOrInteract} ${ORIGIN_META[sp.origin].label}`.toLowerCase();
         if (!hay.includes(normalizedQuery)) continue;
       }
       entries.push(sp);
     }
 
     return entries;
-  }, [activeTab, mobFilter, normalizedQuery]);
+  }, [activeTab, mobFilter, worldFilter, normalizedQuery]);
 
   const visibleItems = filteredItems.slice(0, itemLimit);
   const visibleMobs = filteredMobs.slice(0, mobLimit);
@@ -567,6 +827,34 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
               ))}
             </div>
           )}
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-0.5 text-[10px] font-bold text-[#6e4c30]">Dunia:</span>
+            {(
+              [
+                ['all', 'Semua'],
+                ['overworld', 'Overworld'],
+                ['spirit_realm', 'Spirit Realm'],
+                ...(activeTab === 'items' ? ([['both', 'Keduanya']] as [WorldFilter, string][]) : []),
+              ] as [WorldFilter, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setWorldFilter(id);
+                  setItemLimit(PAGE_SIZE);
+                  setMobLimit(PAGE_SIZE);
+                }}
+                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                  worldFilter === id
+                    ? 'bg-[#0f766e] text-[#ccfbf1]'
+                    : 'border border-[#4a311f]/20 bg-[#efe0bf] text-[#4a311f]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Lazy Scrollable Content */}
@@ -583,7 +871,7 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
                     Menampilkan {visibleItems.length} dari {filteredItems.length} item
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {visibleItems.map(({ def, sources }) => (
+                    {visibleItems.map(({ def, sources, origin }) => (
                       <div
                         key={def.id}
                         className="flex items-start gap-2.5 rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5"
@@ -592,16 +880,22 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
                           <ItemIcon atlas={atlas} item={def.id} size={26} />
                         </div>
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-bold leading-snug text-[#2f1d11]">{def.name}</span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-xs font-bold leading-snug text-[#2f1d11]">{def.name ?? def.id}</span>
                             <span className="rounded bg-[#6b4829] px-1.5 py-0.5 text-[9px] font-bold text-[#fff4d6]">
                               {CATEGORY_LABELS[def.category] ?? def.category}
+                            </span>
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                              style={{ backgroundColor: ORIGIN_META[origin].bg, color: ORIGIN_META[origin].text }}
+                            >
+                              {ORIGIN_META[origin].label}
                             </span>
                             <span
                               className="text-[9px] font-bold capitalize"
                               style={{ color: getRarityColor(def.rarity) }}
                             >
-                              {def.rarity}
+                              {def.rarity ?? 'common'}
                             </span>
                           </div>
                           <div className="text-[10.5px] leading-snug text-[#4e3420]">
@@ -644,28 +938,34 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
                     {visibleMobs.map((mob) => (
                       <div
                         key={mob.id}
-                        className="flex flex-col gap-1 rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5"
+                        className="flex items-start gap-2.5 rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <Shield className="h-3.5 w-3.5 shrink-0 text-[#6e4c30]" />
-                            <span className="truncate text-xs font-bold text-[#2f1d11]">{mob.name}</span>
+                        <MobSpritePreview id={mob.id} kind={mob.monsterKind} />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="truncate text-xs font-bold text-[#2f1d11]">{mob.name || mob.id}</span>
+                            <span
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-white"
+                              style={{ backgroundColor: mob.badgeColor }}
+                            >
+                              {mob.badge}
+                            </span>
+                            <span
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                              style={{ backgroundColor: ORIGIN_META[mob.origin].bg, color: ORIGIN_META[mob.origin].text }}
+                            >
+                              {ORIGIN_META[mob.origin].label}
+                            </span>
                           </div>
-                          <span
-                            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-white"
-                            style={{ backgroundColor: mob.badgeColor }}
-                          >
-                            {mob.badge}
-                          </span>
-                        </div>
-                        <div className="text-[10.5px] leading-snug text-[#4e3420]">
-                          <span className="font-bold">Zona/Musim:</span> {mob.zone} ({mob.seasonNote})
-                        </div>
-                        <div className="text-[10.5px] leading-snug text-[#5e4129]">
-                          <span className="font-bold">Perilaku:</span> {mob.behavior}
-                        </div>
-                        <div className="text-[10px] leading-snug text-[#2f5d2a]">
-                          <span className="font-bold">Drop/Interaksi:</span> {mob.dropsOrInteract}
+                          <div className="text-[10.5px] leading-snug text-[#4e3420]">
+                            <span className="font-bold">Zona/Musim:</span> {mob.zone || '—'} ({mob.seasonNote || 'Semua musim'})
+                          </div>
+                          <div className="text-[10px] leading-snug text-[#5e4129]">
+                            <span className="font-bold">Perilaku:</span> {mob.behavior || '—'}
+                          </div>
+                          <div className="text-[10px] leading-snug text-[#2f5d2a]">
+                            <span className="font-bold">Drop/Interaksi:</span> {mob.dropsOrInteract || '—'}
+                          </div>
                         </div>
                       </div>
                     ))}

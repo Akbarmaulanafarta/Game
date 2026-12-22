@@ -58,6 +58,7 @@ import { HudSettingsModal } from './components/HudSettingsModal';
 import { LivestockBarnModal } from './components/LivestockBarnModal';
 import { MagicModal } from './components/MagicModal';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
+import { SpiritRealmModal } from './components/SpiritRealmModal';
 import { TradeConfirmModal } from './components/TradeConfirmModal';
 import { WorldNpcModal } from './components/WorldNpcModal';
 import { createInitialMagicState } from './game/magic';
@@ -81,7 +82,7 @@ const INITIAL_HUD: HudSnapshot = {
   isNight: false,
   timeSpeed: 1,
   lowFx: false,
-  debugColliders: false,
+  sakuraRainEnabled: true,
   stage: 'early',
   biome: 'meadow',
   inSafeZone: false,
@@ -445,6 +446,7 @@ export default function App() {
     showHudSettings ||
     showCatalog ||
     barnModalOpen ||
+    Boolean(hud.spiritRealm && hud.spiritRealm.modalMode !== 'none') ||
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.pendingTrade);
 
@@ -466,11 +468,19 @@ export default function App() {
     setBarnMinimapExpanded(false);
   }, [hud.activeBarn?.interiorId]);
 
+  const lastMinimapDrawRef = useRef<{ time: number; key: string }>({ time: 0, key: '' });
+
   useEffect(() => {
     if (hud.mode !== 'PLAYING' || anyOverlayOpen || !showMinimapNow) return;
     const mm = minimapRef.current;
     const engine = engineRef.current;
-    if (mm && engine) engine.renderMinimap(mm);
+    if (!mm || !engine) return;
+    const staticKey = `${hud.mode}|${hud.seed}|${hud.day}|${hudSettings.preset}|${hud.markers.length}|${showMinimapNow}`;
+    const now = performance.now();
+    const prev = lastMinimapDrawRef.current;
+    if (prev.key === staticKey && now - prev.time < 220) return;
+    lastMinimapDrawRef.current = { time: now, key: staticKey };
+    engine.renderMinimap(mm);
   }, [
     hud.mode,
     anyOverlayOpen,
@@ -835,7 +845,7 @@ export default function App() {
                     Relik {hud.invisibleShield!.cooldown}d
                   </span>
                 )}
-                {hud.villageSummary.raidActive && (
+                {hud.villageSummary.raidActive && !hud.spiritRealm?.active && (!hud.spiritRealm || hud.spiritRealm.modalMode === 'none') && (
                   <span className="animate-pulse rounded border border-[#ff4a6b]/80 bg-[#4a1019]/90 px-1.5 py-0.5 text-[#ffb8c5]">
                     Raid!
                   </span>
@@ -864,26 +874,6 @@ export default function App() {
                 {hud.lookoutActive && (
                   <span className="wood-panel rounded px-1.5 py-0.5 text-[#a6e3ff]">Lookout</span>
                 )}
-              </div>
-            )}
-
-            {hud.showPerfOverlay && hud.perf && (
-              <div className="pointer-events-none rounded-md border border-[#6bd68a]/40 bg-black/75 px-2 py-1 font-mono text-[9px] leading-snug text-[#e9ffe9] tabular-nums">
-                <div className="flex items-center gap-2 font-bold">
-                  <span className={hud.perf.fps >= 50 ? 'text-[#7dff9b]' : hud.perf.fps >= 30 ? 'text-[#ffd966]' : 'text-[#ff7878]'}>
-                    {hud.perf.fps} FPS
-                  </span>
-                  <span className="text-[#c7d6c7]">{hud.perf.frameMs}ms</span>
-                </div>
-                <div className="text-[#bfe8c6]">
-                  Chunks {hud.perf.visibleChunks}/{hud.perf.loadedChunks} · Obj {hud.perf.visibleObjects}
-                </div>
-                <div className="text-[#ffe8a3]">
-                  NPC {hud.perf.villagersActive + (hud.perf.worldNpcsActive ?? 0)}/{hud.perf.villagersTotal + (hud.perf.worldNpcsTotal ?? 0)} · Replan {hud.perf.pathReplansPerTick ?? 0}/t
-                </div>
-                <div className="text-[#a6e3ff]">
-                  FX {hud.perf.effectsActive ?? hud.perf.particlesActive} (P:{hud.perf.particlesActive}/{hud.perf.particlePoolSize} T:{hud.perf.floatingTextsActive ?? 0})
-                </div>
               </div>
             )}
           </div>
@@ -1002,8 +992,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Stalker Proximity Vignette & Alert */}
-          {hud.stalkerDistance !== null && hud.stalkerDistance < 320 && (
+          {/* Stalker Proximity Vignette & Alert (suppressed inside Spirit Realm / open Spirit modal) */}
+          {!hud.spiritRealm?.active && (!hud.spiritRealm || hud.spiritRealm.modalMode === 'none') && hud.stalkerDistance !== null && hud.stalkerDistance < 320 && (
             <>
               <div
                 className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300"
@@ -1023,8 +1013,8 @@ export default function App() {
             </>
           )}
 
-          {/* Mythic / Village Panic Mode & Recovery Alert Banner */}
-          {hud.activePanicAlert && (hud.activePanicAlert.phase === 'alert' || hud.activePanicAlert.phase === 'recovering') && (
+          {/* Mythic / Village Panic Mode & Recovery Alert Banner (suppressed inside Spirit Realm / open Spirit modal) */}
+          {!hud.spiritRealm?.active && (!hud.spiritRealm || hud.spiritRealm.modalMode === 'none') && hud.activePanicAlert && (hud.activePanicAlert.phase === 'alert' || hud.activePanicAlert.phase === 'recovering') && (
             <div
               className={`hud-safe-top pointer-events-none fixed left-1/2 z-30 flex w-72 max-w-[68vw] -translate-x-1/2 flex-col gap-0.5 rounded-lg border px-2.5 py-1.5 shadow-xl sm:w-88 ${
                 hud.activePanicAlert.phase === 'alert'
@@ -1049,8 +1039,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Dragon Boss / World Disaster Alert Bar */}
-          {hud.activeDragonAlert && !hud.activePanicAlert && (
+          {/* Dragon Boss / World Disaster Alert Bar (suppressed inside Spirit Realm / open Spirit modal) */}
+          {!hud.spiritRealm?.active && (!hud.spiritRealm || hud.spiritRealm.modalMode === 'none') && hud.activeDragonAlert && !hud.activePanicAlert && (
             <div
               className={`hud-safe-top pointer-events-none fixed left-1/2 z-20 flex w-56 max-w-[60vw] -translate-x-1/2 flex-col gap-0.5 rounded-lg border px-2.5 py-1.5 shadow-lg sm:w-72 ${
                 hud.activeDragonAlert.attackActive
@@ -1079,8 +1069,12 @@ export default function App() {
             </div>
           )}
 
-          {/* Reward / Level-Up / Achievement Banner (compact & non-blocking) */}
-          {hud.banner && (
+          {/* Reward / Level-Up / Achievement Banner (compact & non-blocking; hide raid/stalker in Spirit Realm modal) */}
+          {hud.banner &&
+            !(
+              (hud.spiritRealm?.active || (hud.spiritRealm && hud.spiritRealm.modalMode !== 'none')) &&
+              (hud.banner.kind === 'raid' || hud.banner.kind === 'stalker')
+            ) && (
             <div
               key={hud.banner.id}
               className={`pointer-events-none fixed top-16 left-1/2 z-30 flex max-w-[78vw] -translate-x-1/2 flex-col items-center rounded-lg border px-4 py-1.5 text-center shadow-xl ${
@@ -1603,34 +1597,6 @@ export default function App() {
                   {hud.lowFx ? 'ON' : 'OFF'}
                 </button>
               </div>
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-[#4a311f]">Collision Debug</span>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.setDebugColliders(!hud.debugColliders)}
-                  className={`rounded border px-2.5 py-1 font-pixel text-[10px] ${
-                    hud.debugColliders
-                      ? 'border-[#2f1c10] bg-[#c97a2e] text-white'
-                      : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
-                  }`}
-                >
-                  {hud.debugColliders ? 'ON' : 'OFF'}
-                </button>
-              </div>
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-[#4a311f]">Perf Monitor (F3)</span>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.setShowPerfOverlay(!hud.showPerfOverlay)}
-                  className={`rounded border px-2.5 py-1 font-pixel text-[10px] ${
-                    hud.showPerfOverlay
-                      ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
-                      : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
-                  }`}
-                >
-                  {hud.showPerfOverlay ? 'ON' : 'OFF'}
-                </button>
-              </div>
               <div className="mt-2.5">
                 <div className="mb-1 flex justify-between text-[11px] font-bold text-[#4a311f]">
                   <span>Player Aging Speed</span>
@@ -1959,6 +1925,26 @@ export default function App() {
           hud={hud}
           engine={engineRef.current}
           onClose={() => setShowMagicModal(false)}
+        />
+      )}
+
+      {/* Alam Arwah (Spirit Realm) Compact Journal Trigger (ONLY visible inside Spirit Realm) */}
+      {hud.mode === 'PLAYING' && hud.spiritRealm?.active && hud.spiritRealm.modalMode === 'none' && (
+        <button
+          type="button"
+          onClick={() => engineRef.current?.openSpiritJournal()}
+          className="pointer-events-auto fixed left-1/2 top-14 z-[45] -translate-x-1/2 cursor-pointer rounded-full border border-teal-400/70 bg-[#0b1f28]/90 px-3 py-1 font-pixel text-[9px] text-teal-200 shadow-lg hover:bg-teal-900/90"
+        >
+          JURNAL ARWAH • {hud.spiritRealm.spiritEssence} ESS
+        </button>
+      )}
+
+      {/* Alam Arwah (Spirit Realm) Modal */}
+      {hud.spiritRealm && hud.spiritRealm.modalMode !== 'none' && hud.mode !== 'TITLE' && (
+        <SpiritRealmModal
+          hud={hud}
+          engine={engineRef.current}
+          onClose={(fromBackdrop) => engineRef.current?.closeSpiritModal(fromBackdrop)}
         />
       )}
 
@@ -2531,6 +2517,8 @@ export default function App() {
           onToggleMute={() => engineRef.current?.toggleMute()}
           lowFx={hud.lowFx}
           onToggleLowFx={() => engineRef.current?.setLowFx(!hud.lowFx)}
+          sakuraRainEnabled={hud.sakuraRainEnabled ?? true}
+          onToggleSakuraRain={() => engineRef.current?.setSakuraRainEnabled(!(hud.sakuraRainEnabled ?? true))}
           timeSpeed={hud.timeSpeed}
           onSetTimeSpeed={(sp) => engineRef.current?.setTimeSpeed(sp)}
           onOpenPanel={(tab) => setModal(tab)}

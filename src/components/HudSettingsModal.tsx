@@ -36,6 +36,8 @@ interface HudSettingsModalProps {
   onToggleMute: () => void;
   lowFx: boolean;
   onToggleLowFx: () => void;
+  sakuraRainEnabled?: boolean;
+  onToggleSakuraRain?: () => void;
   timeSpeed: number;
   onSetTimeSpeed: (speed: number) => void;
   onOpenPanel: (tab: Exclude<ModalTab, 'none'>) => void;
@@ -69,6 +71,8 @@ export function HudSettingsModal({
   onToggleMute,
   lowFx,
   onToggleLowFx,
+  sakuraRainEnabled = true,
+  onToggleSakuraRain,
   timeSpeed,
   onSetTimeSpeed,
   onOpenPanel,
@@ -319,6 +323,22 @@ export function HudSettingsModal({
                 {lowFx ? 'ON' : 'OFF'}
               </button>
             </div>
+            {onToggleSakuraRain && (
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs font-semibold text-[#4a311f]">Hujan Kelopak Sakura</span>
+                <button
+                  type="button"
+                  onClick={onToggleSakuraRain}
+                  className={`rounded-md border px-3 py-1 text-[10px] font-bold ${
+                    sakuraRainEnabled
+                      ? 'border-[#9d174d] bg-[#db2777] text-white'
+                      : 'border-[#4a311f]/25 bg-[#faf0d8] text-[#3a2415]'
+                  }`}
+                >
+                  {sakuraRainEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Custom UI Scale */}
@@ -405,6 +425,7 @@ export function HudSettingsModal({
               ))}
             </div>
           </section>
+
         </div>
       </div>
     </div>

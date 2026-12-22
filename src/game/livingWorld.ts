@@ -1031,6 +1031,16 @@ export function getSeasonalModifiers(season: Season): {
         staminaDrainMult: 0.95,
         ambientLabel: 'Bunga bermekaran, kupu-kupu beterbangan, tanah subur.',
       };
+    case 'Sakura':
+      return {
+        cropYieldMult: 1.15,
+        cropWiltRisk: false,
+        waterFrozen: false,
+        npcWinterGear: false,
+        wildlifeHibernateChance: 0,
+        staminaDrainMult: 0.92,
+        ambientLabel: 'Hujan kelopak sakura menyelimuti desa, hutan, dan Alam Arwah.',
+      };
     case 'Summer':
       return {
         cropYieldMult: 1.25,

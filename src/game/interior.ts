@@ -73,6 +73,9 @@ export function getBedRecovery(quality: BedQuality): {
   if (quality === 'comfortable') {
     return { label: 'Comfortable Bed', hpPct: 90, staminaPct: 90, hungerBonus: 8 };
   }
+  if (quality === 'abandoned') {
+    return { label: 'Kasur Tua', hpPct: 55, staminaPct: 80, hungerBonus: 0 };
+  }
   return { label: 'Simple Bed', hpPct: 75, staminaPct: 75, hungerBonus: 0 };
 }
 
@@ -404,16 +407,24 @@ export function createAbandonedHouseInterior(
   const roomH = 8;
   const chestId = `abchest_${outdoorTx}_${outdoorTy}`;
   const furniture: InteriorFurniture[] = [
-    { id: `${id}_rug`, kind: 'rug', tx: 5, ty: 4, ownedByVillage: true },
-    { id: `${id}_bed`, kind: 'bed_simple', tx: 2, ty: 2, ownedByVillage: true },
+    { id: `${id}_rug`, kind: 'rug', tx: 5, ty: 4, ownedByVillage: false, broken: true, tilt: -0.04 },
+    {
+      id: `${id}_bed`,
+      kind: 'bed_simple',
+      tx: 2,
+      ty: 2,
+      ownedByVillage: false,
+      bedType: 'abandoned',
+      isAbandonedBed: true,
+    },
     { id: `${id}_chest_locked`, kind: 'chest', tx: roomW - 2, ty: 2, ownedByVillage: true, chestId, locked: true },
-    { id: `${id}_tbl`, kind: 'table', tx: 5, ty: 4, ownedByVillage: true },
-    { id: `${id}_ch1`, kind: 'chair', tx: 4, ty: 4, ownedByVillage: true },
-    { id: `${id}_bs`, kind: 'bookshelf', tx: 1, ty: 1, ownedByVillage: true },
+    { id: `${id}_tbl`, kind: 'table', tx: 5, ty: 4, ownedByVillage: false, broken: true, tilt: -0.09 },
+    { id: `${id}_ch1`, kind: 'chair', tx: 4, ty: 4, ownedByVillage: false, broken: true, tilt: 0.24 },
+    { id: `${id}_bs`, kind: 'bookshelf', tx: 1, ty: 1, ownedByVillage: false, broken: true, tilt: 0.04 },
     { id: `${id}_rack`, kind: 'tool_rack', tx: 3, ty: 2, ownedByVillage: true, looted: false },
-    { id: `${id}_fp`, kind: 'fireplace', tx: 5, ty: 1, ownedByVillage: true, lit: false },
-    { id: `${id}_lamp`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: false },
-    { id: `${id}_dec`, kind: 'decoration', tx: roomW - 3, ty: 5, ownedByVillage: true },
+    { id: `${id}_fp`, kind: 'fireplace', tx: 5, ty: 1, ownedByVillage: false, lit: false },
+    { id: `${id}_lamp`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: false, lit: false },
+    { id: `${id}_dec`, kind: 'decoration', tx: roomW - 3, ty: 5, ownedByVillage: false, broken: true, tilt: -0.18 },
   ];
 
   return {
@@ -422,14 +433,15 @@ export function createAbandonedHouseInterior(
     ownerType: 'npc',
     ownerId: null,
     houseType: 'abandoned_house',
+    interiorType: 'abandoned',
     outdoorTx,
     outdoorTy,
     roomW,
     roomH,
     level: 1,
     furniture,
-    floorTint: '#574e42',
-    wallTint: '#3b372e',
+    floorTint: '#4a4136',
+    wallTint: '#312c24',
     culture: 'abandoned',
     socialTier: 'common',
     lampLit: false,
@@ -508,43 +520,72 @@ function drawFurniturePiece(
   const x = f.tx * TILE_SIZE;
   const y = f.ty * TILE_SIZE;
   const pal = CULTURE_PALETTES[culture];
+  const isOldBed = Boolean(f.isAbandonedBed || f.bedType === 'abandoned' || (culture === 'abandoned' && isBedKind(f.kind)));
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (f.tilt) {
+    const cx = x + TILE_SIZE * 0.5;
+    const cy = y + TILE_SIZE * 0.5;
+    ctx.translate(cx, cy);
+    ctx.rotate(f.tilt);
+    ctx.translate(-cx, -cy);
+  }
 
   switch (f.kind) {
     case 'rug': {
-      ctx.fillStyle = f.ownedByVillage ? pal.rugA : '#3d6f8a';
+      ctx.fillStyle = culture === 'abandoned' ? '#4a3d33' : f.ownedByVillage ? pal.rugA : '#3d6f8a';
       ctx.fillRect(x - 16, y - 10, TILE_SIZE * 2, TILE_SIZE * 1.65);
-      ctx.strokeStyle = pal.trim;
+      ctx.strokeStyle = culture === 'abandoned' ? '#635346' : pal.trim;
       ctx.lineWidth = 2;
       ctx.strokeRect(x - 12, y - 6, TILE_SIZE * 2 - 8, TILE_SIZE * 1.65 - 8);
-      ctx.fillStyle = f.ownedByVillage ? pal.rugB : '#5390ad';
+      ctx.fillStyle = culture === 'abandoned' ? '#3a3029' : f.ownedByVillage ? pal.rugB : '#5390ad';
       ctx.fillRect(x - 4, y + 2, TILE_SIZE * 2 - 24, TILE_SIZE * 1.65 - 24);
+      if (f.broken) {
+        ctx.fillStyle = 'rgba(20,16,12,0.55)';
+        ctx.fillRect(x + 28, y + 18, 16, 12);
+        ctx.fillRect(x - 14, y - 8, 9, 7);
+      }
       break;
     }
     case 'bed_simple':
     case 'bed_comfortable':
     case 'bed_luxury': {
-      const quilt =
-        f.kind === 'bed_luxury' ? '#8c2d5e' : f.kind === 'bed_comfortable' ? '#3d6fa8' : '#8a5d42';
-      const trim =
-        f.kind === 'bed_luxury' ? '#f5cf6e' : f.kind === 'bed_comfortable' ? '#9fd0ff' : '#c99b6a';
+      const quilt = isOldBed
+        ? '#5b5646'
+        : f.kind === 'bed_luxury'
+          ? '#8c2d5e'
+          : f.kind === 'bed_comfortable'
+            ? '#3d6fa8'
+            : '#8a5d42';
+      const trim = isOldBed
+        ? '#877f6a'
+        : f.kind === 'bed_luxury'
+          ? '#f5cf6e'
+          : f.kind === 'bed_comfortable'
+            ? '#9fd0ff'
+            : '#c99b6a';
       // Frame
-      ctx.fillStyle = '#4a2f1d';
+      ctx.fillStyle = isOldBed ? '#362417' : '#4a2f1d';
       ctx.fillRect(x + 2, y + 2, 28, 30);
-      ctx.fillStyle = f.kind === 'bed_luxury' ? '#e8bf5a' : '#7a5032';
+      ctx.fillStyle = isOldBed ? '#523b28' : f.kind === 'bed_luxury' ? '#e8bf5a' : '#7a5032';
       ctx.fillRect(x + 3, y + 1, 26, 6);
       // Pillow
-      ctx.fillStyle = '#f5eee0';
+      ctx.fillStyle = isOldBed ? '#c7beaa' : '#f5eee0';
       ctx.fillRect(x + 5, y + 6, 22, 8);
-      ctx.fillStyle = '#ded4be';
+      ctx.fillStyle = isOldBed ? '#9e947f' : '#ded4be';
       ctx.fillRect(x + 5, y + 12, 22, 2);
       // Blanket
       ctx.fillStyle = quilt;
       ctx.fillRect(x + 4, y + 14, 24, 15);
       ctx.fillStyle = trim;
       ctx.fillRect(x + 4, y + 14, 24, 3);
-      if (f.kind === 'bed_luxury') {
+      if (isOldBed) {
+        // Stitched patch so player recognizes it as an old emergency bed
+        ctx.fillStyle = '#6f5c43';
+        ctx.fillRect(x + 8, y + 20, 7, 6);
+        ctx.fillStyle = '#40362a';
+        ctx.fillRect(x + 20, y + 23, 5, 4);
+      } else if (f.kind === 'bed_luxury') {
         ctx.fillStyle = '#ffe58a';
         ctx.fillRect(x + 14, y + 20, 4, 4);
       }
@@ -553,25 +594,31 @@ function drawFurniturePiece(
     case 'table': {
       ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.fillRect(x + 2, y + 22, 28, 6);
-      ctx.fillStyle = '#5c3b24';
+      ctx.fillStyle = f.broken ? '#40291a' : '#5c3b24';
       ctx.fillRect(x + 4, y + 16, 4, 12);
-      ctx.fillRect(x + 24, y + 16, 4, 12);
-      ctx.fillStyle = '#9c6b42';
+      ctx.fillRect(x + 24, y + 16, 4, f.broken ? 9 : 12);
+      ctx.fillStyle = f.broken ? '#6b4d32' : '#9c6b42';
       ctx.fillRect(x + 1, y + 6, 30, 14);
-      ctx.fillStyle = '#b88354';
+      ctx.fillStyle = f.broken ? '#7e5c3d' : '#b88354';
       ctx.fillRect(x + 3, y + 8, 26, 9);
+      if (f.broken) {
+        ctx.fillStyle = '#241810';
+        ctx.fillRect(x + 12, y + 7, 2, 12);
+        ctx.fillRect(x + 14, y + 13, 6, 2);
+      }
       break;
     }
     case 'chair': {
-      ctx.fillStyle = '#4f321e';
+      ctx.fillStyle = f.broken ? '#382417' : '#4f321e';
       ctx.fillRect(x + 9, y + 6, 14, 10);
-      ctx.fillStyle = '#8f5e39';
+      ctx.fillStyle = f.broken ? '#5e4129' : '#8f5e39';
       ctx.fillRect(x + 10, y + 7, 12, 7);
-      ctx.fillStyle = '#734828';
+      ctx.fillStyle = f.broken ? '#4f3520' : '#734828';
       ctx.fillRect(x + 8, y + 16, 16, 7);
-      ctx.fillStyle = '#4f321e';
+      ctx.fillStyle = '#382417';
       ctx.fillRect(x + 9, y + 23, 3, 5);
-      ctx.fillRect(x + 20, y + 23, 3, 5);
+      if (!f.broken) ctx.fillRect(x + 20, y + 23, 3, 5);
+      else ctx.fillRect(x + 20, y + 23, 3, 2);
       break;
     }
     case 'chest': {
@@ -581,7 +628,17 @@ function drawFurniturePiece(
       ctx.fillRect(x + 4, y + 10, 24, 16);
       ctx.fillStyle = f.ownedByVillage ? '#916044' : '#a8703b';
       ctx.fillRect(x + 5, y + 11, 22, 6);
-      if (f.locked) {
+      if (f.opened) {
+        // Open chest lid (already looted once)
+        ctx.fillStyle = '#4f321e';
+        ctx.fillRect(x + 4, y + 6, 24, 6);
+        ctx.fillStyle = '#734a26';
+        ctx.fillRect(x + 5, y + 7, 22, 4);
+        ctx.fillStyle = '#241812';
+        ctx.fillRect(x + 6, y + 12, 20, 5);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x + 14, y + 16, 4, 3);
+      } else if (f.locked) {
         // Heavy iron padlock indicator for locked abandoned-house chests
         ctx.fillStyle = '#475569';
         ctx.fillRect(x + 4, y + 16, 24, 2);
@@ -631,17 +688,31 @@ function drawFurniturePiece(
       break;
     }
     case 'decoration': {
-      ctx.fillStyle = '#6d472c';
-      ctx.fillRect(x + 10, y + 14, 12, 12);
-      ctx.fillStyle = '#9c6844';
-      ctx.fillRect(x + 9, y + 12, 14, 3);
-      ctx.fillStyle = '#4f9c4e';
-      ctx.fillRect(x + 13, y + 6, 2, 7);
-      ctx.fillRect(x + 17, y + 5, 2, 8);
-      ctx.fillStyle = '#f26a7f';
-      ctx.fillRect(x + 11, y + 3, 5, 5);
-      ctx.fillStyle = '#ffd859';
-      ctx.fillRect(x + 16, y + 2, 5, 5);
+      if (f.broken) {
+        // Broken terracotta pot & small debris pile
+        ctx.fillStyle = '#4a3222';
+        ctx.fillRect(x + 8, y + 18, 9, 6);
+        ctx.fillRect(x + 18, y + 20, 6, 5);
+        ctx.fillStyle = '#6b4730';
+        ctx.fillRect(x + 10, y + 16, 5, 3);
+        ctx.fillStyle = '#3b4a2f';
+        ctx.fillRect(x + 14, y + 15, 3, 6);
+        ctx.fillStyle = '#6b6457';
+        ctx.fillRect(x + 6, y + 22, 4, 3);
+        ctx.fillRect(x + 21, y + 23, 3, 2);
+      } else {
+        ctx.fillStyle = '#6d472c';
+        ctx.fillRect(x + 10, y + 14, 12, 12);
+        ctx.fillStyle = '#9c6844';
+        ctx.fillRect(x + 9, y + 12, 14, 3);
+        ctx.fillStyle = '#4f9c4e';
+        ctx.fillRect(x + 13, y + 6, 2, 7);
+        ctx.fillRect(x + 17, y + 5, 2, 8);
+        ctx.fillStyle = '#f26a7f';
+        ctx.fillRect(x + 11, y + 3, 5, 5);
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(x + 16, y + 2, 5, 5);
+      }
       break;
     }
     case 'workbench': {
@@ -746,6 +817,169 @@ function drawFurniturePiece(
   ctx.restore();
 }
 
+const abandonedRoomCache = new Map<string, HTMLCanvasElement>();
+
+function drawCobweb(ctx: CanvasRenderingContext2D, x: number, y: number, flipX: number, size: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(flipX, 1);
+  ctx.strokeStyle = 'rgba(218, 222, 228, 0.36)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(size, 0);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, size);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(size * 0.72, size * 0.72);
+  ctx.moveTo(size * 0.4, 0);
+  ctx.quadraticCurveTo(size * 0.35, size * 0.35, 0, size * 0.4);
+  ctx.moveTo(size * 0.78, 0);
+  ctx.quadraticCurveTo(size * 0.62, size * 0.62, 0, size * 0.78);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function getAbandonedRoomStaticCanvas(roomW: number, roomH: number, isNight: boolean, pal: (typeof CULTURE_PALETTES)[InteriorCulture]): HTMLCanvasElement {
+  const key = `${roomW}x${roomH}_${isNight ? 'n' : 'd'}`;
+  const cached = abandonedRoomCache.get(key);
+  if (cached) return cached;
+  const w = roomW * TILE_SIZE;
+  const h = roomH * TILE_SIZE;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d');
+  if (!g) return c;
+
+  // Dull worn wooden floor with broken/missing plank holes
+  const midDoor = Math.floor(roomW / 2);
+  for (let ty = 1; ty < roomH; ty++) {
+    for (let tx = 0; tx < roomW; tx++) {
+      const px = tx * TILE_SIZE;
+      const py = ty * TILE_SIZE;
+      const isEdge = tx === 0 || tx === roomW - 1 || ty === roomH - 1;
+      if (isEdge && !(ty === roomH - 1 && tx === midDoor)) {
+        g.fillStyle = '#312c24';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = 'rgba(0,0,0,0.32)';
+        g.fillRect(px, py + TILE_SIZE - 4, TILE_SIZE, 4);
+        // Subtle moss patches along damp edge walls
+        if ((tx + ty * 3) % 4 === 0) {
+          g.fillStyle = 'rgba(66, 86, 52, 0.38)';
+          g.fillRect(px + 6, py + 8, 9, 5);
+          g.fillRect(px + 10, py + 13, 6, 4);
+        }
+      } else {
+        const hash = Math.abs(Math.imul(tx + 7, 374761393) ^ Math.imul(ty + 13, 668265263)) % 100;
+        g.fillStyle = hash < 35 ? '#453c31' : hash < 70 ? '#4d4337' : '#3f372d';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        // Plank seams & vertical stagger
+        g.fillStyle = 'rgba(18,14,10,0.45)';
+        g.fillRect(px, py + 10, TILE_SIZE, 1);
+        g.fillRect(px, py + 21, TILE_SIZE, 1);
+        g.fillRect(px, py + 31, TILE_SIZE, 1);
+        g.fillRect(px + ((tx * 11 + ty * 7) % 24) + 3, py, 1, 10);
+        g.fillRect(px + ((tx * 17 + ty * 5) % 24) + 2, py + 11, 1, 10);
+        // Damp stain on select tiles
+        if (hash > 82) {
+          g.fillStyle = 'rgba(28, 34, 24, 0.28)';
+          g.fillRect(px + 4, py + 6, 16, 12);
+          g.fillRect(px + 12, py + 16, 10, 6);
+        }
+        // Broken / missing plank gap exposing dark subfloor
+        if ((tx === 7 && ty === 3) || (tx === 2 && ty === 5) || (tx === 8 && ty === 6) || (tx === 4 && ty === 6)) {
+          g.fillStyle = '#1c1612';
+          g.fillRect(px + 5, py + 11, 18, 9);
+          g.fillStyle = '#2d251d';
+          g.fillRect(px + 11, py + 11, 2, 9);
+          g.fillStyle = '#5e5242';
+          g.fillRect(px + 4, py + 10, 6, 1);
+          g.fillRect(px + 18, py + 20, 6, 1);
+        }
+      }
+    }
+  }
+
+  // Cracked & mossy north wall
+  g.fillStyle = '#2f2b23';
+  g.fillRect(0, 0, w, TILE_SIZE + 4);
+  g.fillStyle = 'rgba(0,0,0,0.38)';
+  g.fillRect(0, TILE_SIZE, w, 5);
+  g.fillStyle = 'rgba(255,255,255,0.05)';
+  g.fillRect(0, 0, w, 3);
+  // Damp vertical streaks & moss
+  for (let x = 22; x < w - 20; x += 48) {
+    g.fillStyle = 'rgba(24, 30, 20, 0.34)';
+    g.fillRect(x, 6, 8, 22);
+    g.fillStyle = 'rgba(62, 82, 48, 0.36)';
+    g.fillRect(x - 2, TILE_SIZE - 9, 12, 8);
+  }
+  // Wall cracks
+  g.fillStyle = 'rgba(12, 10, 8, 0.58)';
+  g.fillRect(1.5 * TILE_SIZE, 8, 2, 14);
+  g.fillRect(1.5 * TILE_SIZE + 2, 18, 5, 2);
+  g.fillRect(4.3 * TILE_SIZE, 5, 2, 11);
+  g.fillRect(4.3 * TILE_SIZE - 4, 14, 5, 2);
+  g.fillRect(7.1 * TILE_SIZE, 10, 2, 16);
+  g.fillRect(7.1 * TILE_SIZE + 2, 20, 4, 2);
+
+  // Broken north windows
+  const winXs = [2.5 * TILE_SIZE, (roomW - 3.5) * TILE_SIZE];
+  for (let wi = 0; wi < winXs.length; wi++) {
+    const wx = winXs[wi];
+    g.fillStyle = '#261b12';
+    g.fillRect(wx, 6, 30, 22);
+    g.fillStyle = isNight ? pal.winNight : pal.winDay;
+    g.fillRect(wx + 3, 9, 24, 16);
+    // Jagged broken glass shards
+    g.fillStyle = isNight ? '#0a0e16' : '#1b2024';
+    g.beginPath();
+    g.moveTo(wx + 3, 9);
+    g.lineTo(wx + 15, 9);
+    g.lineTo(wx + 10, 17);
+    g.lineTo(wx + 3, 21);
+    g.closePath();
+    g.fill();
+    // Crooked mullion
+    g.fillStyle = '#261b12';
+    g.fillRect(wx + 14, 9, 2, 16);
+    g.fillRect(wx + 3, 16, 24, 2);
+    g.fillStyle = 'rgba(220,225,230,0.45)';
+    g.fillRect(wx + 17, 11, 2, 2);
+    g.fillRect(wx + 22, 21, 3, 2);
+    drawCobweb(g, wx + 29, 7, -1, 12);
+  }
+
+  // Cobwebs in corners & above old tool rack (tx=3)
+  drawCobweb(g, 0, TILE_SIZE + 2, 1, 22);
+  drawCobweb(g, w, TILE_SIZE + 2, -1, 22);
+  drawCobweb(g, 0, h - TILE_SIZE, 1, 18);
+  drawCobweb(g, w, h - TILE_SIZE, -1, 18);
+  drawCobweb(g, 3 * TILE_SIZE + 2, TILE_SIZE + 2, 1, 16);
+  drawCobweb(g, 4 * TILE_SIZE - 2, TILE_SIZE + 2, -1, 14);
+
+  // Small dust & rubble piles
+  const rubbleSpots: [number, number][] = [
+    [1.2 * TILE_SIZE, 6.2 * TILE_SIZE],
+    [8.8 * TILE_SIZE, 2.4 * TILE_SIZE],
+    [6.6 * TILE_SIZE, 5.7 * TILE_SIZE],
+    [9.1 * TILE_SIZE, 6.1 * TILE_SIZE],
+  ];
+  for (const [rx, ry] of rubbleSpots) {
+    g.fillStyle = 'rgba(130, 118, 98, 0.25)';
+    g.fillRect(rx - 4, ry, 18, 8);
+    g.fillStyle = '#5c554b';
+    g.fillRect(rx, ry + 1, 5, 4);
+    g.fillRect(rx + 6, ry + 3, 4, 3);
+    g.fillStyle = '#403a32';
+    g.fillRect(rx + 2, ry + 4, 3, 2);
+  }
+
+  abandonedRoomCache.set(key, c);
+  return c;
+}
+
 export function renderHouseInterior(
   ctx: CanvasRenderingContext2D,
   canvasW: number,
@@ -770,7 +1004,9 @@ export function renderHouseInterior(
   ctx.fillStyle = '#181312';
   ctx.fillRect(0, 0, canvasW, canvasH);
 
-  const culture: InteriorCulture = interior.culture ?? 'villager';
+  const isAbandonedRoom =
+    interior.interiorType === 'abandoned' || Boolean(interior.isAbandoned) || interior.culture === 'abandoned';
+  const culture: InteriorCulture = isAbandonedRoom ? 'abandoned' : (interior.culture ?? 'villager');
   const pal = CULTURE_PALETTES[culture];
   const lampLit = interior.lampLit ?? true;
 
@@ -786,51 +1022,56 @@ export function renderHouseInterior(
   ctx.fillStyle = '#0d0908';
   ctx.fillRect(-10, -10, roomWpx + 20, roomHpx + 20);
 
-  // Floor tiles
-  for (let ty = 1; ty < interior.roomH; ty++) {
-    for (let tx = 0; tx < interior.roomW; tx++) {
-      const px = tx * TILE_SIZE;
-      const py = ty * TILE_SIZE;
-      const isEdge = tx === 0 || tx === interior.roomW - 1 || ty === interior.roomH - 1;
-      if (isEdge && !(ty === interior.roomH - 1 && tx === Math.floor(interior.roomW / 2))) {
-        ctx.fillStyle = interior.wallTint;
-        ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-        ctx.fillStyle = 'rgba(0,0,0,0.22)';
-        ctx.fillRect(px, py + TILE_SIZE - 4, TILE_SIZE, 4);
-      } else {
-        const alt = (tx + ty) % 2 === 0;
-        ctx.fillStyle = interior.floorTint;
-        ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-        ctx.fillStyle = alt ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
-        ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-        ctx.fillStyle = 'rgba(0,0,0,0.12)';
-        ctx.fillRect(px, py + 15, TILE_SIZE, 1);
-        ctx.fillRect(px, py + 31, TILE_SIZE, 1);
+  if (isAbandonedRoom) {
+    // Ultra-lightweight single drawImage blit from cached offscreen abandoned room base
+    ctx.drawImage(getAbandonedRoomStaticCanvas(interior.roomW, interior.roomH, isNight, pal), 0, 0);
+  } else {
+    // Floor tiles
+    for (let ty = 1; ty < interior.roomH; ty++) {
+      for (let tx = 0; tx < interior.roomW; tx++) {
+        const px = tx * TILE_SIZE;
+        const py = ty * TILE_SIZE;
+        const isEdge = tx === 0 || tx === interior.roomW - 1 || ty === interior.roomH - 1;
+        if (isEdge && !(ty === interior.roomH - 1 && tx === Math.floor(interior.roomW / 2))) {
+          ctx.fillStyle = interior.wallTint;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.fillRect(px, py + TILE_SIZE - 4, TILE_SIZE, 4);
+        } else {
+          const alt = (tx + ty) % 2 === 0;
+          ctx.fillStyle = interior.floorTint;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = alt ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = 'rgba(0,0,0,0.12)';
+          ctx.fillRect(px, py + 15, TILE_SIZE, 1);
+          ctx.fillRect(px, py + 31, TILE_SIZE, 1);
+        }
       }
     }
-  }
 
-  // North Wall + Windows
-  ctx.fillStyle = interior.wallTint;
-  ctx.fillRect(0, 0, roomWpx, TILE_SIZE + 4);
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fillRect(0, TILE_SIZE, roomWpx, 5);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(0, 0, roomWpx, 4);
+    // North Wall + Windows
+    ctx.fillStyle = interior.wallTint;
+    ctx.fillRect(0, 0, roomWpx, TILE_SIZE + 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(0, TILE_SIZE, roomWpx, 5);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(0, 0, roomWpx, 4);
 
-  // Two cultural windows on north wall
-  const winXs = [2.5 * TILE_SIZE, (interior.roomW - 3.5) * TILE_SIZE];
-  for (const wx of winXs) {
-    ctx.fillStyle = culture === 'imperial' ? '#d4b04c' : culture === 'high_elf' ? '#e8ede8' : '#3d281a';
-    ctx.fillRect(wx, 6, 30, 22);
-    ctx.fillStyle = isNight ? pal.winNight : pal.winDay;
-    ctx.fillRect(wx + 3, 9, 24, 16);
-    ctx.fillStyle = culture === 'goblin' ? '#2e2218' : '#3d281a';
-    ctx.fillRect(wx + 14, 9, 2, 16);
-    ctx.fillRect(wx + 3, 16, 24, 2);
-    if (isNight) {
-      ctx.fillStyle = pal.lampGlow;
-      ctx.fillRect(wx + 20, 12, 2, 2);
+    // Two cultural windows on north wall
+    const winXs = [2.5 * TILE_SIZE, (interior.roomW - 3.5) * TILE_SIZE];
+    for (const wx of winXs) {
+      ctx.fillStyle = culture === 'imperial' ? '#d4b04c' : culture === 'high_elf' ? '#e8ede8' : '#3d281a';
+      ctx.fillRect(wx, 6, 30, 22);
+      ctx.fillStyle = isNight ? pal.winNight : pal.winDay;
+      ctx.fillRect(wx + 3, 9, 24, 16);
+      ctx.fillStyle = culture === 'goblin' ? '#2e2218' : '#3d281a';
+      ctx.fillRect(wx + 14, 9, 2, 16);
+      ctx.fillRect(wx + 3, 16, 24, 2);
+      if (isNight) {
+        ctx.fillStyle = pal.lampGlow;
+        ctx.fillRect(wx + 20, 12, 2, 2);
+      }
     }
   }
 
@@ -981,14 +1222,11 @@ export function renderHouseInterior(
     ctx.fillRect(0, 0, roomWpx, roomHpx);
   }
 
-  // Lightweight cracked wood accents & floating dust motes for abandoned interiors (zero blur)
-  if (culture === 'abandoned') {
-    ctx.fillStyle = 'rgba(15, 12, 10, 0.35)';
-    ctx.fillRect(2 * TILE_SIZE + 8, 5 * TILE_SIZE + 12, 14, 1);
-    ctx.fillRect(2 * TILE_SIZE + 18, 5 * TILE_SIZE + 13, 8, 1);
-    ctx.fillRect(7 * TILE_SIZE + 4, 3 * TILE_SIZE + 19, 16, 1);
-    ctx.fillRect(6 * TILE_SIZE + 10, 6 * TILE_SIZE + 6, 11, 1);
-    ctx.fillStyle = 'rgba(226, 214, 190, 0.38)';
+  // Dim gloomy lighting & drifting dust motes for abandoned interiors (zero blur)
+  if (isAbandonedRoom) {
+    ctx.fillStyle = isNight ? 'rgba(8, 10, 18, 0.24)' : 'rgba(18, 20, 18, 0.22)';
+    ctx.fillRect(0, 0, roomWpx, roomHpx);
+    ctx.fillStyle = 'rgba(226, 214, 190, 0.36)';
     for (let i = 0; i < 6; i++) {
       const mx = ((i * 53 + animTime * (4 + (i % 3))) % (roomWpx - 40)) + 20;
       const my = ((i * 37 + Math.sin(animTime * 0.9 + i) * 14 + roomHpx) % (roomHpx - 44)) + 24;

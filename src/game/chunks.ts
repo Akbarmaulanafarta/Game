@@ -1,10 +1,13 @@
 import { TILE_SIZE } from './constants';
+import { ROAD_TILE_BLEED, RoadTileCache, resolveRoadTheme } from './roadTiles';
 import type { SpriteAtlas } from './sprites';
 import { TileType, type Season, type WorldData, type WorldObject } from './types';
 import { biomeAt } from './worldGen';
 
 export const CHUNK_TILES = 16;
 const CHUNK_PX = CHUNK_TILES * TILE_SIZE;
+const CHUNK_PAD = 2; // 2px cross-chunk bleed margin eliminates sub-pixel seam lines
+const CHUNK_CANVAS_PX = CHUNK_PX + CHUNK_PAD * 2;
 const MAX_CACHED_CANVASES = 64; // Strict VRAM cap for huge 384x384+ worlds on Android
 
 /** Lightweight deterministic hash for stable, organic, cached chunk micro-details */
@@ -31,6 +34,11 @@ function getOrganicEdgePalette(season: Season, tile: TileType): { fill: string; 
       if (tile === TileType.MEADOW_GRASS) return { fill: '#85b864', hi: '#9bcc76', shade: '#6a994d', accent: '#f5e8b2' };
       return { fill: '#77ab5c', hi: '#8ebf6e', shade: '#5e8f48', accent: '#a7d182' };
     }
+    if (season === 'Sakura') {
+      if (tile === TileType.FOREST_FLOOR) return { fill: '#5b825d', hi: '#739b73', shade: '#486a4c', accent: '#f2b8c9' };
+      if (tile === TileType.MEADOW_GRASS) return { fill: '#8cb47a', hi: '#a3c98f', shade: '#729965', accent: '#f9d4df' };
+      return { fill: '#7ea971', hi: '#96bf87', shade: '#67905d', accent: '#f5c2d1' };
+    }
     // Spring (sage / fresh soft green)
     if (tile === TileType.FOREST_FLOOR) return { fill: '#587f5a', hi: '#6d966c', shade: '#456849', accent: '#88b580' };
     if (tile === TileType.MEADOW_GRASS) return { fill: '#85b074', hi: '#9ac284', shade: '#6d9460', accent: '#f5ebc2' };
@@ -40,6 +48,7 @@ function getOrganicEdgePalette(season: Season, tile: TileType): { fill: string; 
     if (season === 'Winter') return { fill: '#a6b7c6', hi: '#bccbd8', shade: '#899db0', accent: '#d2dee8' };
     if (season === 'Autumn') return { fill: '#a87f58', hi: '#bc936b', shade: '#8a6544', accent: '#c99b6a' };
     if (season === 'Summer') return { fill: '#cfb080', hi: '#dcc094', shade: '#b29264', accent: '#e3cba0' };
+    if (season === 'Sakura') return { fill: '#c89b79', hi: '#d9b193', shade: '#a77c5c', accent: '#f4cdd9' };
     return { fill: '#c79b65', hi: '#d6ae7b', shade: '#a67c4c', accent: '#d9b88a' };
   }
   if (tile === TileType.SAND || tile === TileType.DESERT_SAND) {
@@ -131,6 +140,7 @@ export class ChunkManager {
   private atlas: SpriteAtlas;
   private season: Season = 'Spring';
   private roadMask: Uint8Array | null = null;
+  private roadTileCache = new RoadTileCache();
 
   constructor(world: WorldData, atlas: SpriteAtlas) {
     this.world = world;
@@ -228,13 +238,17 @@ export class ChunkManager {
     const cy = Math.max(0, Math.min(this.chunksY - 1, Math.floor(ty / CHUNK_TILES)));
     const c = this.chunks[cy * this.chunksX + cx];
     if (c) c.dirty = true;
-    // Propagate dirty flag across chunk seams so organic blended edges stay seamless
+    // Propagate dirty flag across chunk seams (including diagonals) so pad & blended edges stay seamless
     const lx = tx - cx * CHUNK_TILES;
     const ly = ty - cy * CHUNK_TILES;
     if (lx === 0) this.markChunkDirty(cx - 1, cy);
     if (lx === CHUNK_TILES - 1) this.markChunkDirty(cx + 1, cy);
     if (ly === 0) this.markChunkDirty(cx, cy - 1);
     if (ly === CHUNK_TILES - 1) this.markChunkDirty(cx, cy + 1);
+    if (lx === 0 && ly === 0) this.markChunkDirty(cx - 1, cy - 1);
+    if (lx === CHUNK_TILES - 1 && ly === 0) this.markChunkDirty(cx + 1, cy - 1);
+    if (lx === 0 && ly === CHUNK_TILES - 1) this.markChunkDirty(cx - 1, cy + 1);
+    if (lx === CHUNK_TILES - 1 && ly === CHUNK_TILES - 1) this.markChunkDirty(cx + 1, cy + 1);
   }
 
   public markChunkDirty(cx: number, cy: number): void {
@@ -246,6 +260,7 @@ export class ChunkManager {
   public setSeason(season: Season): void {
     if (this.season === season) return;
     this.season = season;
+    this.roadTileCache.clear();
     for (let i = 0; i < this.chunks.length; i++) {
       this.chunks[i].dirty = true;
     }
@@ -327,9 +342,10 @@ export class ChunkManager {
       }
     }
     const canvas = document.createElement('canvas');
-    canvas.width = CHUNK_PX;
-    canvas.height = CHUNK_PX;
+    canvas.width = CHUNK_CANVAS_PX;
+    canvas.height = CHUNK_CANVAS_PX;
     const ctx = canvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
     c.canvas = canvas;
     c.ctx = ctx;
     this.cachedKeys.push(c.key);
@@ -338,49 +354,56 @@ export class ChunkManager {
 
   private bakeChunk(c: TerrainChunk): void {
     const ctx = this.ensureChunkCanvas(c);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'low';
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
     const startTx = c.cx * CHUNK_TILES;
     const startTy = c.cy * CHUNK_TILES;
+    const ww = this.world.width;
+    const wh = this.world.height;
     const waterCoords = c.waterCoords;
     const deepWaterCoords = c.deepWaterCoords;
     waterCoords.length = 0;
     deepWaterCoords.length = 0;
 
-    for (let ly = 0; ly < CHUNK_TILES; ly++) {
-      const ty = startTy + ly;
-      if (ty >= this.world.height) break;
-      const row = ty * this.world.width;
-      const pxY = ly * TILE_SIZE;
+    ctx.save();
+    ctx.translate(CHUNK_PAD, CHUNK_PAD);
+
+    // Pass 1: Base tiles + 1-tile border ring (automatically clipped to 2px cross-chunk pad)
+    for (let ly = -1; ly <= CHUNK_TILES; ly++) {
+      const rawTy = startTy + ly;
+      const ty = Math.max(0, Math.min(wh - 1, rawTy));
+      const row = ty * ww;
+      const pxY = Math.floor(ly * TILE_SIZE);
       const packedRow = ly << 8;
-      for (let lx = 0; lx < CHUNK_TILES; lx++) {
-        const tx = startTx + lx;
-        if (tx >= this.world.width) break;
+      const inRow = ly >= 0 && ly < CHUNK_TILES && rawTy >= 0 && rawTy < wh;
+      for (let lx = -1; lx <= CHUNK_TILES; lx++) {
+        const rawTx = startTx + lx;
+        const tx = Math.max(0, Math.min(ww - 1, rawTx));
+        const inInterior = inRow && lx >= 0 && lx < CHUNK_TILES && rawTx >= 0 && rawTx < ww;
         const idx = row + tx;
         const tile = this.world.tiles[idx];
-        const pxX = lx * TILE_SIZE;
+        const pxX = Math.floor(lx * TILE_SIZE);
         if (tile === TileType.WATER) {
           if (this.season === 'Winter') {
-            ctx.drawImage(this.atlas.iceTile, pxX, pxY);
+            ctx.drawImage(this.atlas.iceTile, pxX, pxY, TILE_SIZE, TILE_SIZE);
           } else {
-            waterCoords.push(packedRow | lx);
-            ctx.drawImage(this.atlas.waterFrames[0], pxX, pxY);
+            if (inInterior) waterCoords.push(packedRow | lx);
+            ctx.drawImage(this.atlas.waterFrames[0], pxX, pxY, TILE_SIZE, TILE_SIZE);
           }
         } else if (tile === TileType.DEEP_WATER) {
-          deepWaterCoords.push(packedRow | lx);
-          ctx.drawImage(this.atlas.deepWaterFrames[0], pxX, pxY);
+          if (inInterior) deepWaterCoords.push(packedRow | lx);
+          ctx.drawImage(this.atlas.deepWaterFrames[0], pxX, pxY, TILE_SIZE, TILE_SIZE);
         } else {
           const variant = Math.abs(Math.floor(this.world.tileVariants[idx] || 0));
           const seasonalSet = this.atlas.seasonalTiles[this.season];
           const variants = seasonalSet?.[tile] ?? this.atlas.tiles[tile] ?? this.atlas.tiles[TileType.GRASS];
-          ctx.drawImage(variants[variant % variants.length], pxX, pxY);
+          ctx.drawImage(variants[variant % variants.length], pxX, pxY, TILE_SIZE, TILE_SIZE);
         }
       }
     }
 
     // Pass 2: Seamless organic anti-grid edge transitions + cached seasonal micro-details
-    const ww = this.world.width;
-    const wh = this.world.height;
     const tiles = this.world.tiles;
     const season = this.season;
     const dirs: [number, number, number][] = [
@@ -566,126 +589,78 @@ export class ChunkManager {
       }
     }
 
-    // Pass 3: Dedicated solid biome-matched road layer baked cleanly above base ground & never covered by grass!
+    // Pass 3: Cached Stardew Valley-style natural dirt/gravel road autotiles (anti-ladder, anti-box, never covered by grass!)
     if (this.roadMask && this.roadMask.length === ww * wh) {
       const roadMask = this.roadMask;
       const isRoad = (tx: number, ty: number) =>
         tx >= 0 && ty >= 0 && tx < ww && ty < wh && roadMask[ty * ww + tx] === 1;
-      for (let ly = 0; ly < CHUNK_TILES; ly++) {
+      const isWaterOrBridge = (tx: number, ty: number) => {
+        if (tx < 0 || ty < 0 || tx >= ww || ty >= wh) return false;
+        const nt = tiles[ty * ww + tx];
+        return nt === TileType.WATER || nt === TileType.DEEP_WATER || nt === TileType.BRIDGE;
+      };
+      for (let ly = -1; ly <= CHUNK_TILES; ly++) {
         const ty = startTy + ly;
-        if (ty >= wh) break;
+        if (ty < 0 || ty >= wh) continue;
         const row = ty * ww;
-        const pxY = ly * TILE_SIZE;
-        for (let lx = 0; lx < CHUNK_TILES; lx++) {
+        const pxY = Math.floor(ly * TILE_SIZE);
+        for (let lx = -1; lx <= CHUNK_TILES; lx++) {
           const tx = startTx + lx;
-          if (tx >= ww) break;
+          if (tx < 0 || tx >= ww) continue;
           const idx = row + tx;
           if (roadMask[idx] !== 1) continue;
           const tile = tiles[idx];
-          if (tile === TileType.WATER || tile === TileType.DEEP_WATER || tile === TileType.BRIDGE) continue;
+          if (
+            tile === TileType.WATER ||
+            tile === TileType.DEEP_WATER ||
+            tile === TileType.BRIDGE ||
+            tile === TileType.TILLED_SOIL ||
+            tile === TileType.WATERED_SOIL ||
+            tile === TileType.STONE_FLOOR
+          ) continue;
           const pxX = lx * TILE_SIZE;
 
-          // Determine biome-adapted solid road material
-          const bio = biomeAt(this.world, tx, ty);
-          let base = '#c29763';
-          let hi = '#d4ad7d';
-          let rim = '#936b3d';
-          let accent = '#a67f52';
-          let isPlank = false;
-          let isSnowEdge = false;
-          if (
-            season === 'Winter' ||
-            bio === 'frozen_tundra' ||
-            bio === 'snow_mountains' ||
-            tile === TileType.SNOW
-          ) {
-            base = '#96a5b2';
-            hi = '#b0beca';
-            rim = '#758594';
-            accent = '#d8e3ec';
-            isSnowEdge = true;
-          } else if (
-            bio === 'forest' ||
-            bio === 'dense_forest' ||
-            bio === 'ancient_forest' ||
-            bio === 'dark_forest' ||
-            bio === 'crystal_forest' ||
-            (bio === 'meadow' && tile === TileType.FOREST_FLOOR)
-          ) {
-            base = '#7f6344';
-            hi = '#957756';
-            rim = '#526843';
-            accent = '#614830';
-            isPlank = tileHash(tx, ty, 411) > 0.62;
-          } else if (bio === 'desert' || tile === TileType.DESERT_SAND || tile === TileType.SAND) {
-            base = '#d7b479';
-            hi = '#e4c792';
-            rim = '#b38a4f';
-            accent = '#c59d60';
-          } else if (bio === 'swamp' || tile === TileType.SWAMP_MUD) {
-            base = '#6b533d';
-            hi = '#826950';
-            rim = '#453528';
-            accent = '#4d3a2a';
-            isPlank = true;
-          } else if (season === 'Autumn') {
-            base = '#b68958';
-            hi = '#c99c6b';
-            rim = '#876037';
-            accent = '#9e7246';
-          }
-
           const nN = isRoad(tx, ty - 1);
+          const nE = isRoad(tx + 1, ty);
           const nS = isRoad(tx, ty + 1);
           const nW = isRoad(tx - 1, ty);
-          const nE = isRoad(tx + 1, ty);
+          const mask4 = (nN ? 1 : 0) | (nE ? 2 : 0) | (nS ? 4 : 0) | (nW ? 8 : 0);
 
-          // Soft outer rim curb only on edges bordering non-road terrain
-          ctx.fillStyle = rim;
-          ctx.fillRect(pxX, pxY, TILE_SIZE, TILE_SIZE);
-          if (isSnowEdge) {
-            ctx.fillStyle = 'rgba(218, 230, 240, 0.72)';
-            if (!nN) ctx.fillRect(pxX, pxY, TILE_SIZE, 3);
-            if (!nS) ctx.fillRect(pxX, pxY + TILE_SIZE - 3, TILE_SIZE, 3);
-            if (!nW) ctx.fillRect(pxX, pxY, 3, TILE_SIZE);
-            if (!nE) ctx.fillRect(pxX + TILE_SIZE - 3, pxY, 3, TILE_SIZE);
-          }
+          const diag4 =
+            (nN && nW && isRoad(tx - 1, ty - 1) ? 1 : 0) |
+            (nN && nE && isRoad(tx + 1, ty - 1) ? 2 : 0) |
+            (nS && nE && isRoad(tx + 1, ty + 1) ? 4 : 0) |
+            (nS && nW && isRoad(tx - 1, ty + 1) ? 8 : 0);
 
-          // Continuous solid road body extending flush across neighboring road edges
-          const padN = nN ? 0 : 2;
-          const padS = nS ? 0 : 2;
-          const padW = nW ? 0 : 2;
-          const padE = nE ? 0 : 2;
-          ctx.fillStyle = base;
-          ctx.fillRect(pxX + padW, pxY + padN, TILE_SIZE - padW - padE, TILE_SIZE - padN - padS);
+          const bio = biomeAt(this.world, tx, ty);
+          const theme = resolveRoadTheme(season, bio, tile);
+          const variant = Math.floor(tileHash(tx, ty, 521) * 4) & 3;
+          const roadCanvas = this.roadTileCache.get(theme, mask4, diag4, variant);
 
-          // Subtle center crown highlight for depth
-          ctx.fillStyle = hi;
-          ctx.globalAlpha = 0.34;
-          ctx.fillRect(pxX + padW + 3, pxY + padN + 3, Math.max(4, TILE_SIZE - padW - padE - 6), Math.max(4, TILE_SIZE - padN - padS - 6));
-          ctx.globalAlpha = 1;
-
-          // Cached surface details (timber planks in forest/swamp, pebbles/stones elsewhere)
-          const rh = tileHash(tx, ty, 521);
-          if (isPlank) {
-            ctx.fillStyle = accent;
-            ctx.globalAlpha = 0.52;
-            ctx.fillRect(pxX + padW + 1, pxY + 8, TILE_SIZE - padW - padE - 2, 1.5);
-            ctx.fillRect(pxX + padW + 1, pxY + 19, TILE_SIZE - padW - padE - 2, 1.5);
-            ctx.globalAlpha = 1;
-          } else {
-            ctx.fillStyle = accent;
-            ctx.globalAlpha = 0.58;
+          // Prevent soft dirt bleed from overlapping adjacent river/lake/bridge tiles
+          const wN = !nN && isWaterOrBridge(tx, ty - 1);
+          const wE = !nE && isWaterOrBridge(tx + 1, ty);
+          const wS = !nS && isWaterOrBridge(tx, ty + 1);
+          const wW = !nW && isWaterOrBridge(tx - 1, ty);
+          if (wN || wE || wS || wW) {
+            const clipX = pxX - (wW ? 0 : ROAD_TILE_BLEED);
+            const clipY = pxY - (wN ? 0 : ROAD_TILE_BLEED);
+            const clipW = TILE_SIZE + (wW ? 0 : ROAD_TILE_BLEED) + (wE ? 0 : ROAD_TILE_BLEED);
+            const clipH = TILE_SIZE + (wN ? 0 : ROAD_TILE_BLEED) + (wS ? 0 : ROAD_TILE_BLEED);
+            ctx.save();
             ctx.beginPath();
-            ctx.ellipse(pxX + 8 + rh * 14, pxY + 9 + tileHash(tx, ty, 533) * 14, 2.2, 1.4, rh * 2.1, 0, Math.PI * 2);
-            ctx.ellipse(pxX + 18 - rh * 10, pxY + 21 - tileHash(tx, ty, 541) * 10, 1.6, 1.1, rh * 1.3, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.globalAlpha = 1;
+            ctx.rect(clipX, clipY, clipW, clipH);
+            ctx.clip();
+            ctx.drawImage(roadCanvas, pxX - ROAD_TILE_BLEED, pxY - ROAD_TILE_BLEED);
+            ctx.restore();
+          } else {
+            ctx.drawImage(roadCanvas, pxX - ROAD_TILE_BLEED, pxY - ROAD_TILE_BLEED);
           }
         }
       }
     }
 
+    ctx.restore();
     c.hasWater = waterCoords.length > 0 || deepWaterCoords.length > 0;
     c.dirty = false;
   }
@@ -748,6 +723,7 @@ export class ChunkManager {
     const minVisTy = Math.floor(camY / TILE_SIZE) - 1;
     const maxVisTy = Math.ceil((camY + viewHWorld) / TILE_SIZE) + 1;
 
+    ctx.imageSmoothingEnabled = false;
     for (let cy = minCy; cy <= maxCy; cy++) {
       const rowOffset = cy * this.chunksX;
       for (let cx = minCx; cx <= maxCx; cx++) {
@@ -756,7 +732,21 @@ export class ChunkManager {
         c.lastUsed = this.useTick;
         if (c.dirty || !c.canvas) this.bakeChunk(c);
         if (c.canvas) {
-          ctx.drawImage(c.canvas, cx * CHUNK_PX, cy * CHUNK_PX);
+          const destX = Math.floor(cx * CHUNK_PX);
+          const destY = Math.floor(cy * CHUNK_PX);
+          const destW = Math.floor(cx < this.chunksX - 1 ? CHUNK_PX + 1 : CHUNK_PX);
+          const destH = Math.floor(cy < this.chunksY - 1 ? CHUNK_PX + 1 : CHUNK_PX);
+          ctx.drawImage(
+            c.canvas,
+            CHUNK_PAD,
+            CHUNK_PAD,
+            destW,
+            destH,
+            destX,
+            destY,
+            destW,
+            destH
+          );
         }
 
         // Fast pre-indexed water animation — iterates ONLY water tiles inside visible chunk!
@@ -770,7 +760,7 @@ export class ChunkManager {
             const tx = baseTx + (p & 0xff);
             const ty = baseTy + (p >> 8);
             if (tx >= minVisTx && tx <= maxVisTx && ty >= minVisTy && ty <= maxVisTy) {
-              ctx.drawImage(wf, tx * TILE_SIZE, ty * TILE_SIZE);
+              ctx.drawImage(wf, Math.floor(tx * TILE_SIZE), Math.floor(ty * TILE_SIZE), TILE_SIZE, TILE_SIZE);
             }
           }
           const dwf = this.atlas.deepWaterFrames[waterFrame];
@@ -780,7 +770,7 @@ export class ChunkManager {
             const tx = baseTx + (p & 0xff);
             const ty = baseTy + (p >> 8);
             if (tx >= minVisTx && tx <= maxVisTx && ty >= minVisTy && ty <= maxVisTy) {
-              ctx.drawImage(dwf, tx * TILE_SIZE, ty * TILE_SIZE);
+              ctx.drawImage(dwf, Math.floor(tx * TILE_SIZE), Math.floor(ty * TILE_SIZE), TILE_SIZE, TILE_SIZE);
             }
           }
         }

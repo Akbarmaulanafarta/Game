@@ -1,6 +1,37 @@
+type WeatherAudioMode = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow';
+
+interface WeatherAudioNodes {
+  master: GainNode;
+  rainPinkSrc: AudioBufferSourceNode;
+  rainPinkFilter: BiquadFilterNode;
+  rainPinkGain: GainNode;
+  rainBrownSrc: AudioBufferSourceNode;
+  rainBrownFilter: BiquadFilterNode;
+  rainBrownGain: GainNode;
+  windSrc: AudioBufferSourceNode;
+  windFilter: BiquadFilterNode;
+  windGain: GainNode;
+  windLfo: OscillatorNode;
+  windLfoGain: GainNode;
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
+
+  // Persistent weather ambience graph (reused across frames, never recreated per frame)
+  private weatherNodes: WeatherAudioNodes | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private brownNoiseBuffer: AudioBuffer | null = null;
+  private weatherMode: WeatherAudioMode = 'clear';
+  private weatherIndoor = false;
+  private weatherPaused = false;
+  private weatherLowFx = false;
+  private weatherTornadoActive = false;
+  private weatherDropletTimer = 0.45;
+  private weatherTargetKey = '';
+  private lastThunderTimeSec = -99;
+  private activeThunderVoices = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -18,12 +49,285 @@ class SoundEngine {
     return this.ctx;
   }
 
+  private ensureNoiseBuffers(ctx: AudioContext): void {
+    const sampleRate = ctx.sampleRate || 44100;
+    const durationSec = 3.5;
+    const len = Math.floor(sampleRate * durationSec);
+    const fadeLen = Math.min(Math.floor(sampleRate * 0.08), Math.floor(len * 0.1));
+
+    if (!this.pinkNoiseBuffer) {
+      const buf = ctx.createBuffer(1, len, sampleRate);
+      const data = buf.getChannelData(0);
+      // Paul Kellet pink noise filter for warm, velvety rain hiss
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      let b3 = 0;
+      let b4 = 0;
+      let b5 = 0;
+      let b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.969 * b2 + white * 0.153852;
+        b3 = 0.8665 * b3 + white * 0.3104856;
+        b4 = 0.55 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.016898;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.045;
+        b6 = white * 0.115926;
+      }
+      // Crossfade loop seam so looping never clicks
+      for (let i = 0; i < fadeLen; i++) {
+        const t = i / fadeLen;
+        data[len - fadeLen + i] = data[len - fadeLen + i] * (1 - t) + data[i] * t;
+      }
+      this.pinkNoiseBuffer = buf;
+    }
+
+    if (!this.brownNoiseBuffer) {
+      const buf = ctx.createBuffer(1, len, sampleRate);
+      const data = buf.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.024 * white) / 1.024;
+        data[i] = Math.max(-0.95, Math.min(0.95, lastOut * 2.8));
+      }
+      for (let i = 0; i < fadeLen; i++) {
+        const t = i / fadeLen;
+        data[len - fadeLen + i] = data[len - fadeLen + i] * (1 - t) + data[i] * t;
+      }
+      this.brownNoiseBuffer = buf;
+    }
+  }
+
+  private ensureWeatherNodes(ctx: AudioContext): WeatherAudioNodes {
+    if (this.weatherNodes) return this.weatherNodes;
+    this.ensureNoiseBuffers(ctx);
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0, ctx.currentTime);
+    master.connect(ctx.destination);
+
+    // Gentle rain body (pink noise -> soft low-pass)
+    const rainPinkSrc = ctx.createBufferSource();
+    rainPinkSrc.buffer = this.pinkNoiseBuffer;
+    rainPinkSrc.loop = true;
+    const rainPinkFilter = ctx.createBiquadFilter();
+    rainPinkFilter.type = 'lowpass';
+    rainPinkFilter.frequency.setValueAtTime(1500, ctx.currentTime);
+    rainPinkFilter.Q.setValueAtTime(0.55, ctx.currentTime);
+    const rainPinkGain = ctx.createGain();
+    rainPinkGain.gain.setValueAtTime(0, ctx.currentTime);
+    rainPinkSrc.connect(rainPinkFilter).connect(rainPinkGain).connect(master);
+
+    // Warm ASMR rain bed (brown noise -> deep low-pass)
+    const rainBrownSrc = ctx.createBufferSource();
+    rainBrownSrc.buffer = this.brownNoiseBuffer;
+    rainBrownSrc.loop = true;
+    const rainBrownFilter = ctx.createBiquadFilter();
+    rainBrownFilter.type = 'lowpass';
+    rainBrownFilter.frequency.setValueAtTime(640, ctx.currentTime);
+    rainBrownFilter.Q.setValueAtTime(0.5, ctx.currentTime);
+    const rainBrownGain = ctx.createGain();
+    rainBrownGain.gain.setValueAtTime(0, ctx.currentTime);
+    rainBrownSrc.connect(rainBrownFilter).connect(rainBrownGain).connect(master);
+
+    // Storm wind layer (pink noise -> sweeping band-pass)
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.pinkNoiseBuffer;
+    windSrc.loop = true;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.setValueAtTime(380, ctx.currentTime);
+    windFilter.Q.setValueAtTime(2.0, ctx.currentTime);
+    const windGain = ctx.createGain();
+    windGain.gain.setValueAtTime(0, ctx.currentTime);
+    const windLfo = ctx.createOscillator();
+    windLfo.type = 'sine';
+    windLfo.frequency.setValueAtTime(0.15, ctx.currentTime);
+    const windLfoGain = ctx.createGain();
+    windLfoGain.gain.setValueAtTime(160, ctx.currentTime);
+    windLfo.connect(windLfoGain).connect(windFilter.frequency);
+    windSrc.connect(windFilter).connect(windGain).connect(master);
+
+    rainPinkSrc.start();
+    rainBrownSrc.start();
+    windSrc.start();
+    windLfo.start();
+
+    this.weatherNodes = {
+      master,
+      rainPinkSrc,
+      rainPinkFilter,
+      rainPinkGain,
+      rainBrownSrc,
+      rainBrownFilter,
+      rainBrownGain,
+      windSrc,
+      windFilter,
+      windGain,
+      windLfo,
+      windLfoGain,
+    };
+    return this.weatherNodes;
+  }
+
+  private applyWeatherTargets(force = false): void {
+    if (!this.ctx || !this.weatherNodes) return;
+    const shouldSilence = this.muted || this.weatherPaused || this.weatherLowFx;
+    const isRain = this.weatherMode === 'rain';
+    const isStorm = this.weatherMode === 'storm';
+    const indoor = this.weatherIndoor;
+    const tornado = this.weatherTornadoActive && !indoor;
+    const key = `${shouldSilence ? 1 : 0}|${this.weatherMode}|${indoor ? 1 : 0}|${tornado ? 1 : 0}`;
+    if (!force && key === this.weatherTargetKey) return;
+    this.weatherTargetKey = key;
+
+    const now = this.ctx.currentTime;
+    const n = this.weatherNodes;
+    // Smooth exponential crossfade (~1.4s to reach ~95% target) avoids clicks
+    const tc = shouldSilence ? 0.22 : 0.46;
+
+    const masterTarget = shouldSilence ? 0 : isRain || isStorm || tornado ? 1 : 0;
+    let rainPinkTarget = 0;
+    let rainPinkFreq = indoor ? 680 : 1550;
+    let rainBrownTarget = 0;
+    let rainBrownFreq = indoor ? 320 : 620;
+    let windTarget = 0;
+    let windFreq = indoor ? 190 : 390;
+    let windLfoAmp = indoor ? 70 : 190;
+    let windLfoRate = 0.16;
+
+    if (isRain) {
+      // Calm ASMR rain: soft velvety noise bed, zero thunder, zero harsh wind whistle
+      rainPinkTarget = indoor ? 0.085 : 0.145;
+      rainPinkFreq = indoor ? 640 : 1480;
+      rainBrownTarget = indoor ? 0.075 : 0.105;
+      rainBrownFreq = indoor ? 310 : 580;
+      windTarget = 0;
+    } else if (isStorm || tornado) {
+      // Dramatic storm rain + sweeping wind gusts
+      rainPinkTarget = indoor ? 0.15 : 0.27;
+      rainPinkFreq = indoor ? 860 : 2450;
+      rainBrownTarget = indoor ? 0.11 : 0.175;
+      rainBrownFreq = indoor ? 420 : 840;
+      windTarget = tornado ? 0.3 : indoor ? 0.07 : 0.17;
+      windFreq = tornado ? 460 : indoor ? 200 : 390;
+      windLfoAmp = tornado ? 240 : indoor ? 85 : 195;
+      windLfoRate = tornado ? 0.28 : 0.18;
+    }
+
+    n.master.gain.cancelScheduledValues(now);
+    n.master.gain.setTargetAtTime(masterTarget, now, tc);
+    n.rainPinkGain.gain.cancelScheduledValues(now);
+    n.rainPinkGain.gain.setTargetAtTime(rainPinkTarget, now, tc);
+    n.rainPinkFilter.frequency.cancelScheduledValues(now);
+    n.rainPinkFilter.frequency.setTargetAtTime(rainPinkFreq, now, tc * 0.8);
+    n.rainBrownGain.gain.cancelScheduledValues(now);
+    n.rainBrownGain.gain.setTargetAtTime(rainBrownTarget, now, tc);
+    n.rainBrownFilter.frequency.cancelScheduledValues(now);
+    n.rainBrownFilter.frequency.setTargetAtTime(rainBrownFreq, now, tc * 0.8);
+    n.windGain.gain.cancelScheduledValues(now);
+    n.windGain.gain.setTargetAtTime(windTarget, now, tc * 1.1);
+    n.windFilter.frequency.cancelScheduledValues(now);
+    n.windFilter.frequency.setTargetAtTime(windFreq, now, tc);
+    n.windLfoGain.gain.cancelScheduledValues(now);
+    n.windLfoGain.gain.setTargetAtTime(windLfoAmp, now, tc);
+    n.windLfo.frequency.cancelScheduledValues(now);
+    n.windLfo.frequency.setTargetAtTime(windLfoRate, now, tc);
+  }
+
+  public syncWeatherAmbience(opts: {
+    weather: WeatherAudioMode;
+    isIndoor: boolean;
+    paused: boolean;
+    lowFx: boolean;
+    tornadoActive?: boolean;
+  }): void {
+    this.weatherMode = opts.weather;
+    this.weatherIndoor = opts.isIndoor;
+    this.weatherPaused = opts.paused;
+    this.weatherLowFx = opts.lowFx;
+    this.weatherTornadoActive = Boolean(opts.tornadoActive);
+
+    const needsAudio =
+      !this.muted &&
+      !this.weatherPaused &&
+      !this.weatherLowFx &&
+      (this.weatherMode === 'rain' || this.weatherMode === 'storm' || this.weatherTornadoActive);
+
+    // Do not lazily create an AudioContext until weather audio is actually needed & allowed
+    if (!this.ctx) {
+      if (!needsAudio) return;
+      // Wait for user unlock gesture if suspended/blocked; still safe to stay silent until unlocked
+      return;
+    }
+
+    if (this.ctx.state === 'running' && !this.weatherNodes && needsAudio) {
+      this.ensureWeatherNodes(this.ctx);
+      this.applyWeatherTargets(true);
+      return;
+    }
+    this.applyWeatherTargets(false);
+  }
+
+  public stepWeatherAmbience(dt: number): void {
+    if (this.muted || this.weatherPaused || this.weatherLowFx) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.weatherNodes) return;
+    if (this.weatherMode !== 'rain' && this.weatherMode !== 'storm') return;
+
+    // Gentle low-gain droplet variation (keeps ASMR rain organic without thunder or harshness)
+    this.weatherDropletTimer -= dt;
+    if (this.weatherDropletTimer > 0) return;
+    const isStorm = this.weatherMode === 'storm';
+    this.weatherDropletTimer = isStorm ? 0.22 + Math.random() * 0.42 : 0.36 + Math.random() * 0.72;
+
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const baseFreq = this.weatherIndoor ? 560 + Math.random() * 520 : 880 + Math.random() * 980;
+    const peakGain = this.weatherIndoor
+      ? isStorm ? 0.008 : 0.005
+      : isStorm ? 0.011 : 0.0075;
+    osc.frequency.setValueAtTime(baseFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.56, t + 0.048);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(peakGain, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+    osc.connect(gain).connect(this.weatherNodes.master);
+    osc.start(t);
+    osc.stop(t + 0.062);
+  }
+
+  public setAppHidden(hidden: boolean): void {
+    if (!this.ctx || !this.weatherNodes) return;
+    const now = this.ctx.currentTime;
+    if (hidden) {
+      this.weatherNodes.master.gain.cancelScheduledValues(now);
+      this.weatherNodes.master.gain.setTargetAtTime(0, now, 0.12);
+      this.weatherTargetKey = '';
+    } else {
+      this.applyWeatherTargets(true);
+    }
+  }
+
   public unlock(): void {
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'running' && !this.weatherNodes && !this.weatherLowFx) {
+      if (this.weatherMode === 'rain' || this.weatherMode === 'storm' || this.weatherTornadoActive) {
+        this.ensureWeatherNodes(ctx);
+        this.applyWeatherTargets(true);
+      }
+    }
   }
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
+    this.applyWeatherTargets(true);
     return this.muted;
   }
 
@@ -363,21 +667,58 @@ class SoundEngine {
     osc.stop(t + 0.23);
   }
 
-  public playThunder(): void {
+  public playStormThunder(force = false): void {
+    if (this.muted || this.weatherPaused || this.weatherLowFx) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(78, t);
-    osc.frequency.exponentialRampToValueAtTime(34, t + 0.85);
-    gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(0.085, t + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.92);
+    // Cooldown & voice limit to avoid clipping or thunder spam
+    if (!force && (t - this.lastThunderTimeSec < 5.5 || this.activeThunderVoices >= 2)) return;
+    if (this.activeThunderVoices >= 2) return;
+    this.lastThunderTimeSec = t;
+    this.activeThunderVoices++;
+    this.ensureNoiseBuffers(ctx);
+
+    const indoor = this.weatherIndoor;
+    const duration = 1.65 + Math.random() * 0.9;
+    const outGain = ctx.createGain();
+    const peak = indoor ? 0.14 : 0.24;
+    outGain.gain.setValueAtTime(0.0001, t);
+    outGain.gain.linearRampToValueAtTime(peak, t + 0.08 + Math.random() * 0.12);
+    outGain.gain.exponentialRampToValueAtTime(peak * 0.42, t + duration * 0.48);
+    outGain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(indoor ? 160 : 320, t);
+    lpf.frequency.exponentialRampToValueAtTime(indoor ? 65 : 95, t + duration);
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = this.brownNoiseBuffer;
+    noiseSrc.loop = true;
+    noiseSrc.connect(lpf).connect(outGain).connect(ctx.destination);
+    noiseSrc.start(t, Math.random() * 1.5);
+    noiseSrc.stop(t + duration + 0.08);
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(64, t);
+    sub.frequency.exponentialRampToValueAtTime(28, t + 1.05);
+    subGain.gain.setValueAtTime(0.0001, t);
+    subGain.gain.linearRampToValueAtTime(indoor ? 0.045 : 0.075, t + 0.09);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(t);
+    sub.stop(t + 1.2);
+
+    noiseSrc.onended = () => {
+      this.activeThunderVoices = Math.max(0, this.activeThunderVoices - 1);
+    };
+  }
+
+  public playThunder(): void {
+    this.playStormThunder(true);
   }
 
   public playDive(): void {
@@ -674,6 +1015,81 @@ class SoundEngine {
     osc.connect(gain).connect(ctx.destination);
     osc.start(t);
     osc.stop(t + 0.1);
+  }
+
+  public playSpiritPortal(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [262, 330, 392, 523].forEach((f, idx) => {
+      const st = t + idx * 0.07;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, st);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.18, st + 0.42);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.055, st + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.48);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.5);
+    });
+  }
+
+  public playKuntilanakChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980, t);
+    osc.frequency.exponentialRampToValueAtTime(610, t + 0.48);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.042, t + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.54);
+  }
+
+  public playSpiritBossRoar(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, t);
+    osc.frequency.exponentialRampToValueAtTime(52, t + 0.65);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, t);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.08, t + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    osc.connect(lp).connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.72);
+  }
+
+  public playSpiritHarvest(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [587, 784].forEach((f, idx) => {
+      const st = t + idx * 0.05;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, st);
+      gain.gain.setValueAtTime(0.04, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.16);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.18);
+    });
   }
 }
 

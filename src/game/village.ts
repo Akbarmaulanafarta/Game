@@ -20,6 +20,7 @@ import {
   type VillageState,
   type WorldData,
 } from './types';
+import { createRng } from './noise';
 import { isWaterTile } from './worldGen';
 import { getLocalScarcityMult } from './worldRealism';
 import { ensureFixedEntityId, ensureFixedEntityName } from './npcIdentity';
@@ -424,8 +425,31 @@ export function createInitialGuardianProject() {
 }
 
 export function createInitialVillage(world: WorldData): VillageState {
-  const cx = Math.floor(world.spawnX / TILE_SIZE) + 9;
-  const cy = Math.floor(world.spawnY / TILE_SIZE) + 1;
+  const rng = createRng(world.seed + 2207);
+  const spawnTx = Math.floor(world.spawnX / TILE_SIZE);
+  const spawnTy = Math.floor(world.spawnY / TILE_SIZE);
+  const baseAngle = rng() * Math.PI * 2;
+  let cx = spawnTx + 9;
+  let cy = spawnTy + 1;
+  // Pick a dry land spot 9–15 tiles from spawn across seeded directions
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const angle = baseAngle + attempt * ((Math.PI * 2) / 16);
+    const dist = 10 + Math.floor(rng() * 5);
+    const candX = Math.max(16, Math.min(world.width - 16, Math.round(spawnTx + Math.cos(angle) * dist)));
+    const candY = Math.max(16, Math.min(world.height - 16, Math.round(spawnTy + Math.sin(angle) * dist)));
+    let dryCount = 0;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const t = world.tiles[(candY + dy) * world.width + (candX + dx)];
+        if (!isWaterTile(t) && t !== TileType.LAVA && t !== TileType.MOUNTAIN) dryCount++;
+      }
+    }
+    if (dryCount >= 42) {
+      cx = candX;
+      cy = candY;
+      break;
+    }
+  }
 
   const buildings: VillageBuilding[] = [
     {
@@ -1904,6 +1928,11 @@ export function updateVillageSimulation(
     const mot = getVillagerMotion(v);
     mot.prevX = v.x;
     mot.prevY = v.y;
+    if (v.knockbackTimer && v.knockbackTimer > 0) {
+      mot.wantsMove = false;
+      mot.moving = false;
+      continue;
+    }
     mot.wantsMove = distSq > 16 && !(mot.yieldTimer > 0);
     if (mot.yieldTimer > 0) {
       mot.yieldTimer = Math.max(0, mot.yieldTimer - dt);
@@ -1935,7 +1964,7 @@ export function updateVillageSimulation(
   const vCount = village.villagers.length;
   for (let i = 0; i < vCount; i++) {
     const a = village.villagers[i];
-    if (a.isIndoors) continue;
+    if (a.isIndoors || (a.knockbackTimer && a.knockbackTimer > 0)) continue;
     if (a.marriedToPlayer && a.livesAtPlayerHome !== false) continue;
     const dxp = a.x - playerX;
     const dyp = a.y - playerY;
@@ -1943,7 +1972,7 @@ export function updateVillageSimulation(
     const ma = getVillagerMotion(a);
     for (let j = i + 1; j < vCount; j++) {
       const b = village.villagers[j];
-      if (b.isIndoors) continue;
+      if (b.isIndoors || (b.knockbackTimer && b.knockbackTimer > 0)) continue;
       if (b.marriedToPlayer && b.livesAtPlayerHome !== false) continue;
       let sx = a.x - b.x;
       let sy = a.y - b.y;
@@ -1974,7 +2003,7 @@ export function updateVillageSimulation(
   const idleAnimDt = Math.max(0.001, dt);
   for (let i = 0; i < vCount; i++) {
     const v = village.villagers[i];
-    if (v.isIndoors) continue;
+    if (v.isIndoors || (v.knockbackTimer && v.knockbackTimer > 0)) continue;
     if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue;
     const mot = getVillagerMotion(v);
     if (mot.lodTier === 3 && !village.raidActive && !panicMode) continue;

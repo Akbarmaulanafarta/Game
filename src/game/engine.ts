@@ -1,6 +1,33 @@
 import { sound } from './audio';
 import { ChunkManager } from './chunks';
 import {
+  SPIRIT_GATE_RITUAL,
+  SPIRIT_REGION_LABELS,
+  SPIRIT_SHOP_ITEMS,
+  SpiritChunkCache,
+  attackInSpiritRealm,
+  buildSpiritRealmMap,
+  createInitialSpiritRealmState,
+  createSpiritParticlePool,
+  createSpiritProjectilePool,
+  drawAncientSpiritGate,
+  findSpiritGateTileInAncientForest,
+  getSpiritRegionAt,
+  isPlayerInSpiritGateInteractZone,
+  isSpiritGateBlocked,
+  isSpiritTileBlocked,
+  normalizeSpiritRealmState,
+  renderSpiritRealmWorld,
+  resetSpiritSakuraPool,
+  stepSpiritRealm,
+  type SpiritBossEnding,
+  type SpiritMapData,
+  type SpiritNpcId,
+  type SpiritParticle,
+  type SpiritProjectile,
+  type SpiritRealmState,
+} from './spiritRealm';
+import {
   aabbOverlap,
   getObjectCollider,
   getObjectInteractRadius,
@@ -24,6 +51,7 @@ import {
   LEGACY_SAVE_KEYS,
   MONSTER_DEFS,
   NIGHT_TIME_MULTIPLIER,
+  isRareMonsterKind,
   QUESTS,
   RECIPES,
   SAVE_STORAGE_KEY,
@@ -85,6 +113,7 @@ import {
   type CivilizationState,
   type Critter,
   type DemolishPromptState,
+  type Direction,
   type DroppedItem,
   type EquipmentState,
   type FamilyState,
@@ -775,8 +804,7 @@ export class ElariaEngine {
   private minute = 420; // 7:00 AM
   private timeSpeed = 1;
   private lowFx = false;
-  private debugColliders = false;
-  private showPerfOverlay = false;
+  private sakuraRainEnabled = true;
   private cachedSelectedTileInfo: SelectedTileInfo | null = null;
   private cachedVillagersList: Villager[] = [];
   private villagersHudDirty = true;
@@ -801,6 +829,7 @@ export class ElariaEngine {
   private magicCreatureSpawnAccum = 0;
   private heroNpcAiAccum = 0;
   private prewarmMoveDirX = 0;
+  private playerAnimDirCooldown = 0;
   private prewarmMoveDirY = 0;
   private preSitPos: { x: number; y: number } | null = null;
   private sittingBenchPos: { x: number; y: number; objectId: number; tx: number; ty: number } | null = null;
@@ -830,6 +859,8 @@ export class ElariaEngine {
   private lastRenderCamY = 0;
   private prevPlayerX = 0;
   private prevPlayerY = 0;
+  private prevSpiritPlayerX = 0;
+  private prevSpiritPlayerY = 0;
   private fixedAccum = 0;
   private renderAlpha = 0;
   private readonly FIXED_DT = 1 / 60;
@@ -898,6 +929,14 @@ export class ElariaEngine {
   private whiteMythicCooldown = 0;
   private whiteFairySpawnedDay = 0;
   private whiteFairyClaimedDay = 0;
+  private lastFairyDay = 0;
+  private fairyClaimedDay = 0;
+  private fairyRolledDay = 0;
+  private fairyEligibleToday = false;
+  private rareMobDay = 0;
+  private rareMobSpawnedCount = 0;
+  private lastRareMobSpawnDay = 0;
+  private lastRareMobCooldownUntil = 0;
   private mythicRegenTimer = 0;
   private mythicRegenFxAccum = 0;
   private demonGodContractState = createInitialDemonGodContractState();
@@ -958,6 +997,13 @@ export class ElariaEngine {
   private worldNpcMoodAccum = 0;
   private outcastAtkCooldowns = new Map<string, number>();
   private demonRealmState: DemonRealmState = createInitialDemonRealmState();
+  private spiritRealm: SpiritRealmState = createInitialSpiritRealmState();
+  private spiritMap: SpiritMapData = buildSpiritRealmMap(1337);
+  private spiritChunkCache = new SpiritChunkCache();
+  private spiritProjectiles: SpiritProjectile[] = createSpiritProjectilePool(24);
+  private spiritParticles: SpiritParticle[] = createSpiritParticlePool(28);
+  private spiritModalOpenedAt = 0;
+  private spiritGateRitualAnimTimer = 0;
   private ogreVillageState: OgreVillageState = createInitialOgreVillageState(160, 160);
   private ogreUnits: OgreUnit[] = [];
   private elderDead = false;
@@ -977,6 +1023,9 @@ export class ElariaEngine {
   private stormActiveTime = 0;
   private inFloodZone = false;
   private roadNetworkInitDone = false;
+  private weatherAudioSyncTimer = 0;
+  private knockedBackVillagers = new Set<Villager>();
+  private foliageWindScratch = { dx: 0, dy: 0, tilt: 0 };
   private livestockBarns = new Map<string, BarnAnimal[]>();
   private livestockBarnMeta = new Map<string, BarnMetaState>();
   private wildCaptureCooldown = 0;
@@ -1041,6 +1090,104 @@ export class ElariaEngine {
     tone: i % 3,
   }));
   private lastSeasonalParticleTime = -1;
+  // Pre-allocated WORLD-SPACE weather pools (zero per-frame GC allocations, Redmi 9C friendly)
+  private readonly weatherRainPool: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    len: number;
+    slant: number;
+    init: boolean;
+  }[] = Array.from({ length: 44 }, (_, i) => ({
+    x: 0,
+    y: 0,
+    vx: -(36 + (i % 5) * 9),
+    vy: 235 + (i % 7) * 26,
+    len: 7 + (i % 4) * 2.4,
+    slant: 2.2 + (i % 4) * 0.75,
+    init: false,
+  }));
+  private readonly weatherRipplePool: {
+    x: number;
+    y: number;
+    phase: number;
+    speed: number;
+    maxR: number;
+    init: boolean;
+  }[] = Array.from({ length: 14 }, (_, i) => ({
+    x: 0,
+    y: 0,
+    phase: (i * 0.27) % 1,
+    speed: 1.05 + (i % 4) * 0.18,
+    maxR: 4.5 + (i % 3) * 2.0,
+    init: false,
+  }));
+  private readonly worldLeafPool: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    size: number;
+    phase: number;
+    rot: number;
+    rotSpeed: number;
+    tone: number;
+    init: boolean;
+  }[] = Array.from({ length: 14 }, (_, i) => ({
+    x: 0,
+    y: 0,
+    vx: 10 + (i % 5) * 3.5,
+    vy: 14 + (i % 4) * 4.5,
+    size: 1.8 + (i % 3) * 0.65,
+    phase: i * 1.17,
+    rot: (i * 0.73) % (Math.PI * 2),
+    rotSpeed: (i % 2 === 0 ? 1 : -1) * (0.9 + (i % 4) * 0.35),
+    tone: i % 3,
+    init: false,
+  }));
+  private readonly worldSakuraPool: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    size: number;
+    phase: number;
+    rot: number;
+    rotSpeed: number;
+    tone: number;
+    init: boolean;
+  }[] = Array.from({ length: 38 }, (_, i) => ({
+    x: 0,
+    y: 0,
+    vx: -11 - (i % 5) * 3.1,
+    vy: 16 + (i % 6) * 3.6,
+    size: 1.8 + (i % 3) * 0.55,
+    phase: i * 0.97,
+    rot: (i * 0.61) % (Math.PI * 2),
+    rotSpeed: (i % 2 === 0 ? 1 : -1) * (1.0 + (i % 4) * 0.4),
+    tone: i % 3,
+    init: false,
+  }));
+  private readonly worldSnowPool: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    size: number;
+    phase: number;
+    tone: number;
+    init: boolean;
+  }[] = Array.from({ length: 36 }, (_, i) => ({
+    x: 0,
+    y: 0,
+    vx: 6 + (i % 5) * 2.4,
+    vy: 18 + (i % 4) * 5.2,
+    size: 1.2 + (i % 3) * 0.45,
+    phase: i * 0.91,
+    tone: i % 3,
+    init: false,
+  }));
 
   private removedObjectKeys = new Set<string>();
   private addedObjectMap = new Map<
@@ -1112,10 +1259,10 @@ export class ElariaEngine {
     this.onHudUpdate = onHudUpdate;
     this.onOpenModal = onOpenModal;
 
-    const initialSeed = Math.floor(Math.random() * 899999) + 100000;
+    const initialSeed = (((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) % 899999000) + 100000;
     this.world = generateWorld(initialSeed);
     this.village = createInitialVillage(this.world);
-    this.civilization = createInitialCivilization(this.world.width, this.world.height);
+    this.civilization = createInitialCivilization(this.world.width, this.world.height, initialSeed);
     this.ecosystem = createInitialEcosystem(this.world.width, this.world.height, initialSeed, this.world.landmarks);
     this.ecosystem.livingWorld = createInitialLivingWorldState(this.world.width, this.world.height, initialSeed);
     ensureWorldPopulation(
@@ -1141,6 +1288,10 @@ export class ElariaEngine {
     this.rebuildObjectIndex();
     this.chunks = new ChunkManager(this.world, this.atlas);
     this.chunks.setSeason(this.season);
+    ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
+    this.applyRoadTerrainClearance();
+    ensureFloodProneMap(this.flood, this.world);
+    this.roadNetworkInitDone = true;
     this.critters = spawnCritters(this.world);
     this.animals = spawnAnimals(this.world);
     this.monsters = spawnInitialMonsters(this.world);
@@ -1160,7 +1311,9 @@ export class ElariaEngine {
       }
     };
     this.boundVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && this.mode !== 'TITLE') {
+      const hidden = document.visibilityState === 'hidden';
+      sound.setAppHidden(hidden);
+      if (hidden && this.mode !== 'TITLE') {
         const snap = this.buildSaveSnapshot();
         saveStore.writeSyncUnloadBackup(this.activeSaveSlot, snap);
         void this.saveGame({ reason: 'visibility' });
@@ -1298,6 +1451,11 @@ export class ElariaEngine {
         this.fixedAccum = 0;
       }
       this.renderAlpha = Math.max(0, Math.min(1, this.fixedAccum / this.FIXED_DT));
+      if (this.mode === 'PLAYING' && this.spiritRealm.worldId !== 'spirit_realm') {
+        this.currentTarget = this.findInteractTarget();
+        this.currentAttackTarget = this.activeInteriorId ? null : this.findAttackTarget();
+        this.cachedSelectedTileInfo = this.selectedTile ? this.getSelectedTileInfo() : null;
+      }
       const t1 = performance.now();
       this.render();
       const t2 = performance.now();
@@ -1350,6 +1508,7 @@ export class ElariaEngine {
     this.overheadLabelCount = 0;
     this.labelCandidatesLen = 0;
     this.labelCandidatesPool.length = 0;
+    sound.setAppHidden(true);
     clearLabelBitmapCache();
   }
 
@@ -1357,7 +1516,8 @@ export class ElariaEngine {
     const parent = this.canvas.parentElement;
     const w = parent ? parent.clientWidth : window.innerWidth;
     const h = parent ? parent.clientHeight : window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, this.lowFx ? 1.0 : 1.5);
+    const maxDpr = this.lowFx ? 1.0 : w * h > 950_000 ? 1.25 : 1.5;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.dpr = dpr;
     this.viewWidth = w;
     this.viewHeight = h;
@@ -1366,8 +1526,7 @@ export class ElariaEngine {
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ctx.imageSmoothingEnabled = true;
-    this.ctx.imageSmoothingQuality = 'low';
+    this.ctx.imageSmoothingEnabled = false;
     // Quarter-resolution light buffer for smooth low-spec Android FPS
     this.lightCanvas.width = Math.max(1, Math.floor(w / 4));
     this.lightCanvas.height = Math.max(1, Math.floor(h / 4));
@@ -1419,7 +1578,8 @@ export class ElariaEngine {
   public startNewGame(customSeed?: number): void {
     sound.unlock();
     sound.playClick();
-    const seed = customSeed ?? Math.floor(Math.random() * 899999) + 100000;
+    const seed =
+      customSeed ?? (((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) % 899999000) + 100000;
     const savedAppearance = { ...this.player.appearance };
     this.removedObjectKeys.clear();
     this.addedObjectMap.clear();
@@ -1460,6 +1620,10 @@ export class ElariaEngine {
     this.stormActiveTime = 0;
     this.inFloodZone = false;
     this.roadNetworkInitDone = false;
+    this.knockedBackVillagers.clear();
+    this.player.knockbackTimer = 0;
+    this.player.knockbackVx = 0;
+    this.player.knockbackVy = 0;
     this.ogreRivalryCooldown = 28;
     resetCauldronCutsceneParticles();
     this.villagersHudDirty = true;
@@ -1469,7 +1633,7 @@ export class ElariaEngine {
     this.minimapDirty = true;
     this.discoveredChunks.clear();
     this.village = createInitialVillage(this.world);
-    this.civilization = createInitialCivilization(this.world.width, this.world.height);
+    this.civilization = createInitialCivilization(this.world.width, this.world.height, seed);
     this.ecosystem = createInitialEcosystem(this.world.width, this.world.height, seed, this.world.landmarks);
     this.ecoSimAccum = 0;
     this.goblinSpawnAccum = 0;
@@ -1494,6 +1658,14 @@ export class ElariaEngine {
     this.whiteMythicCooldown = 0;
     this.whiteFairySpawnedDay = 0;
     this.whiteFairyClaimedDay = 0;
+    this.lastFairyDay = 0;
+    this.fairyClaimedDay = 0;
+    this.fairyRolledDay = 1;
+    this.fairyEligibleToday = false;
+    this.rareMobDay = 1;
+    this.rareMobSpawnedCount = 0;
+    this.lastRareMobSpawnDay = 0;
+    this.lastRareMobCooldownUntil = 0;
     this.mythicRegenTimer = 0;
     this.mythicRegenFxAccum = 0;
     this.demonGodContractState = createInitialDemonGodContractState();
@@ -1506,6 +1678,12 @@ export class ElariaEngine {
     this.resetDemonAbductionCutscene();
     this.resetContractDuelState();
     this.demonRealmState = createInitialDemonRealmState();
+    this.spiritRealm = createInitialSpiritRealmState(seed);
+    this.spiritMap = buildSpiritRealmMap(seed);
+    this.spiritChunkCache.reset();
+    this.spiritProjectiles = createSpiritProjectilePool(24);
+    this.spiritParticles = createSpiritParticlePool(28);
+    this.ensureSpiritGateReady();
     this.ogreVillageState = createInitialOgreVillageState(this.world.width, this.world.height);
     this.ogreUnits = spawnOgreUnits(this.ogreVillageState);
     this.elderDead = false;
@@ -1580,6 +1758,10 @@ export class ElariaEngine {
       this.ecosystem.elfCiv,
       this.ecosystem.goblinTribes
     );
+    ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
+    this.applyRoadTerrainClearance();
+    ensureFloodProneMap(this.flood, this.world);
+    this.roadNetworkInitDone = true;
     this.lastScheduleHour = -1;
     this.weather = 'clear';
     this.weatherTimer = 95;
@@ -1611,7 +1793,12 @@ export class ElariaEngine {
     this.seedStarterGear();
     this.centerCameraImmediate();
     this.mode = 'PLAYING';
-    this.showToast('Welcome to Elaria! Village lies east — prepare before night falls.');
+    const vDx = this.village.centerTx - Math.floor(this.world.spawnX / TILE_SIZE);
+    const vDy = this.village.centerTy - Math.floor(this.world.spawnY / TILE_SIZE);
+    const ns = vDy < -3 ? 'north' : vDy > 3 ? 'south' : '';
+    const ew = vDx < -3 ? 'west' : vDx > 3 ? 'east' : '';
+    const vDir = ns && ew ? `${ns}-${ew}` : ns || ew || 'nearby';
+    this.showToast(`Welcome to Elaria! Village lies ${vDir} — prepare before night falls.`);
     void this.saveGame({ manual: true, reason: 'new_game' });
     this.emitHud();
   }
@@ -1737,6 +1924,34 @@ export class ElariaEngine {
         0,
         Math.floor(Number(data.whiteFairyClaimedDay ?? data.civilization?.whiteFairyClaimedDay ?? 0) || 0)
       );
+      this.lastFairyDay = Math.max(
+        this.whiteFairySpawnedDay,
+        Math.floor(Number(data.lastFairyDay ?? data.civilization?.lastFairyDay ?? 0) || 0)
+      );
+      this.fairyClaimedDay = Math.max(
+        this.whiteFairyClaimedDay,
+        Math.floor(Number(data.fairyClaimedDay ?? data.civilization?.fairyClaimedDay ?? 0) || 0)
+      );
+      this.whiteFairySpawnedDay = this.lastFairyDay;
+      this.whiteFairyClaimedDay = this.fairyClaimedDay;
+      const savedRolledDay = Math.floor(Number(data.fairyRolledDay ?? data.civilization?.fairyRolledDay ?? 0) || 0);
+      this.fairyRolledDay = savedRolledDay > 0 ? savedRolledDay : Math.max(1, data.day ?? 1);
+      this.fairyEligibleToday =
+        savedRolledDay > 0 && Boolean(data.fairyEligibleToday ?? data.civilization?.fairyEligibleToday);
+      const savedRareDay = Math.floor(Number(data.rareMobDay ?? data.civilization?.rareMobDay ?? 0) || 0);
+      this.rareMobDay = savedRareDay > 0 ? savedRareDay : Math.max(1, data.day ?? 1);
+      this.rareMobSpawnedCount = Math.max(
+        0,
+        Math.min(1, Math.floor(Number(data.rareMobSpawnedCount ?? data.civilization?.rareMobSpawnedCount ?? 0) || 0))
+      );
+      this.lastRareMobSpawnDay = Math.max(
+        0,
+        Math.floor(Number(data.lastRareMobSpawnDay ?? data.civilization?.lastRareMobSpawnDay ?? 0) || 0)
+      );
+      this.lastRareMobCooldownUntil = Math.max(
+        0,
+        Number(data.lastRareMobCooldownUntil ?? data.civilization?.lastRareMobCooldownUntil ?? 0) || 0
+      );
       this.mythicRegenTimer = 0;
       this.mythicRegenFxAccum = 0;
       this.demonGodContractState = normalizeDemonGodContractState(
@@ -1789,6 +2004,15 @@ export class ElariaEngine {
       this.demonRealmState = normalizeDemonRealmState(
         data.demonRealmState ?? data.civilization?.demonRealmState
       );
+      this.spiritRealm = normalizeSpiritRealmState(data.spiritRealm, this.world.seed);
+      if (data.worldId === 'spirit_realm') {
+        this.spiritRealm.worldId = 'spirit_realm';
+      }
+      this.spiritMap = buildSpiritRealmMap(this.spiritRealm.seed);
+      this.spiritChunkCache.reset();
+      this.spiritProjectiles = createSpiritProjectilePool(24);
+      this.spiritParticles = createSpiritParticlePool(28);
+      this.ensureSpiritGateReady();
       this.ogreVillageState = normalizeOgreVillageState(
         data.ogreVillageState ?? data.civilization?.ogreVillageState,
         this.world.width,
@@ -1823,11 +2047,11 @@ export class ElariaEngine {
           : 55;
       this.stormActiveTime = 0;
       this.inFloodZone = false;
-      ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements);
-      hydrateRoadSegments(this.roadNetwork, data.roadSegments);
-      this.applyRoadTerrainClearance();
-      ensureFloodProneMap(this.flood, this.world);
-      this.roadNetworkInitDone = true;
+      this.roadNetworkInitDone = false;
+      this.knockedBackVillagers.clear();
+      this.player.knockbackTimer = 0;
+      this.player.knockbackVx = 0;
+      this.player.knockbackVy = 0;
       this.captureRingVfx.length = 0;
       this.ensureStarterLivestockBarn();
       this.resetDemonEndingCutscene();
@@ -1982,6 +2206,12 @@ export class ElariaEngine {
       }
       this.rebuildObjectIndex();
       this.chunks.resetWorld(this.world);
+      // Rebuild & stamp roads strictly AFTER loading the saved world, village, civilization, and empire
+      ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
+      hydrateRoadSegments(this.roadNetwork, data.roadSegments);
+      this.applyRoadTerrainClearance();
+      ensureFloodProneMap(this.flood, this.world);
+      this.roadNetworkInitDone = true;
       this.regrowObjects.clear();
       this.shakingObjects.clear();
       this.burningObjects.clear();
@@ -1995,6 +2225,7 @@ export class ElariaEngine {
             if (f.chestId && this.unlockedInteriorChests.has(f.chestId)) {
               f.locked = false;
               f.looted = true;
+              f.opened = true;
             }
             if (f.kind === 'tool_rack' && this.lootedToolRacks.has(`${intr.id}_rack`)) {
               f.looted = true;
@@ -2179,8 +2410,9 @@ export class ElariaEngine {
             };
 
       this.day = data.day ?? 1;
-      this.season = data.season ?? 'Spring';
+      this.season = SEASONS.includes(data.season as Season) ? (data.season as Season) : 'Spring';
       this.chunks.setSeason(this.season);
+      if (this.season !== 'Sakura') this.resetSakuraParticles();
       this.lastScheduleHour = -1;
       this.weather = data.weather ?? 'clear';
       this.minute = data.minute ?? 420;
@@ -2345,8 +2577,16 @@ export class ElariaEngine {
       hasDemension: this.hasDemension,
       hasGivenWhiteMythicGift: this.hasGivenWhiteMythicGift,
       whiteMythicCooldown: Math.max(0, Math.round(this.whiteMythicCooldown)),
-      whiteFairySpawnedDay: Math.max(0, Math.floor(this.whiteFairySpawnedDay)),
-      whiteFairyClaimedDay: Math.max(0, Math.floor(this.whiteFairyClaimedDay)),
+      whiteFairySpawnedDay: Math.max(0, Math.floor(this.lastFairyDay || this.whiteFairySpawnedDay)),
+      whiteFairyClaimedDay: Math.max(0, Math.floor(this.fairyClaimedDay || this.whiteFairyClaimedDay)),
+      lastFairyDay: Math.max(0, Math.floor(this.lastFairyDay)),
+      fairyClaimedDay: Math.max(0, Math.floor(this.fairyClaimedDay)),
+      fairyRolledDay: Math.max(0, Math.floor(this.fairyRolledDay)),
+      fairyEligibleToday: Boolean(this.fairyEligibleToday),
+      rareMobDay: Math.max(0, Math.floor(this.rareMobDay)),
+      rareMobSpawnedCount: Math.max(0, Math.min(1, Math.floor(this.rareMobSpawnedCount))),
+      lastRareMobSpawnDay: Math.max(0, Math.floor(this.lastRareMobSpawnDay)),
+      lastRareMobCooldownUntil: Math.max(0, Math.round(this.lastRareMobCooldownUntil)),
       mountainTeleportUnlocked: this.mountainTeleportUnlocked,
       demonGodContractState: normalizeDemonGodContractState(this.demonGodContractState),
       contractKillCount: this.demonGodContractState.contractKillCount ?? 0,
@@ -2359,6 +2599,16 @@ export class ElariaEngine {
       ghostDemonId: this.ghostDemon && this.ghostDemon.active ? this.ghostDemon.id : this.ghostDemonId,
       demonEndingState: normalizeDemonEndingState(this.demonEndingState),
       demonRealmState: normalizeDemonRealmState(this.demonRealmState),
+      worldId: this.spiritRealm.worldId,
+      spiritRealm: {
+        ...this.spiritRealm,
+        modalMode: 'none',
+        activeNpcId: null,
+        monsters: [],
+        npcs: [],
+        fauna: [],
+        gatherNodes: [],
+      } as unknown as Record<string, unknown>,
       isOgreKing: Boolean(this.ogreVillageState.playerIsKing),
       ogreCoalition: Boolean(this.ogreVillageState.coalitionActive),
       conqueredTerritories: [...this.ogreVillageState.conqueredTerritories],
@@ -2442,6 +2692,7 @@ export class ElariaEngine {
       this.keys.clear();
       this.touchVec = { x: 0, y: 0 };
     }
+    this.syncWeatherAudioNow();
     this.emitHud();
   }
 
@@ -2467,17 +2718,14 @@ export class ElariaEngine {
   public setLowFx(enabled: boolean): void {
     this.lowFx = enabled;
     this.resize();
+    this.syncWeatherAudioNow();
     this.saveGame();
     this.emitHud();
   }
 
-  public setDebugColliders(enabled: boolean): void {
-    this.debugColliders = enabled;
-    this.emitHud();
-  }
-
-  public setShowPerfOverlay(enabled: boolean): void {
-    this.showPerfOverlay = enabled;
+  public setSakuraRainEnabled(enabled: boolean): void {
+    this.sakuraRainEnabled = enabled;
+    if (!enabled) this.resetSakuraParticles();
     this.emitHud();
   }
 
@@ -2644,6 +2892,7 @@ export class ElariaEngine {
 
   public toggleMute(): void {
     sound.toggleMute();
+    this.syncWeatherAudioNow();
     this.emitHud();
   }
 
@@ -4583,8 +4832,22 @@ export class ElariaEngine {
   public enterInterior(interiorId: string): void {
     const intr = this.interiors.get(interiorId);
     if (!intr) return;
+    if (intr.isAbandoned) {
+      const idx = intr.outdoorTy * this.world.width + intr.outdoorTx;
+      const oid = this.world.objectGrid[idx];
+      const extObj = oid !== -1 ? this.objectById.get(oid) : undefined;
+      if (!extObj || extObj.type !== 'abandoned_house' || extObj.hp <= 0) {
+        this.interiors.delete(interiorId);
+        this.showToast('Rumah terbengkalai ini sudah hancur dan tidak bisa dimasuki lagi.');
+        return;
+      }
+    }
     if (!this.activeInteriorId) {
       this.outdoorPos = { x: this.player.x, y: this.player.y };
+      if (intr.isAbandoned || intr.ownerType === 'player' || intr.exitWorldX === undefined || intr.exitWorldY === undefined) {
+        intr.exitWorldX = this.player.x;
+        intr.exitWorldY = this.player.y;
+      }
     }
     this.activeInteriorId = interiorId;
     this.selectedTile = null;
@@ -4645,6 +4908,7 @@ export class ElariaEngine {
         }
       });
     }
+    this.centerCameraImmediate();
     sound.playClick();
     this.showToast(`Entered ${intr.name}`);
     this.saveGame();
@@ -4710,6 +4974,7 @@ export class ElariaEngine {
       if (isGoblinStructureBlocked(this.ecosystem.goblinTribes, pBox.left, pBox.top, pBox.right, pBox.bottom)) return false;
       if (isElfStructureBlocked(this.ecosystem.elfCiv, pBox.left, pBox.top, pBox.right, pBox.bottom)) return false;
       if (isImperialStructureBlocked(this.ecosystem.empire, pBox.left, pBox.top, pBox.right, pBox.bottom)) return false;
+      if (isSpiritGateBlocked(this.spiritRealm.spiritGatePos, pBox.left, pBox.top, pBox.right, pBox.bottom)) return false;
       return true;
     };
     if (isSafe(targetX, targetY)) return { x: targetX, y: targetY };
@@ -4743,7 +5008,11 @@ export class ElariaEngine {
     this.sleepPrompt = null;
     this.player.fishingTimer = 0;
     this.player.fishingTarget = null;
-    if (intr?.exitWorldX !== undefined && intr?.exitWorldY !== undefined) {
+    if (
+      intr?.exitWorldX !== undefined &&
+      intr?.exitWorldY !== undefined &&
+      this.isSafeOutdoorPosition(intr.exitWorldX, intr.exitWorldY)
+    ) {
       this.player.x = intr.exitWorldX;
       this.player.y = intr.exitWorldY;
     } else if (this.outdoorPos && this.isSafeOutdoorPosition(this.outdoorPos.x, this.outdoorPos.y)) {
@@ -5132,18 +5401,20 @@ export class ElariaEngine {
     }
   }
 
-  public openSleepPrompt(bedKind: FurnitureKind): void {
+  public openSleepPrompt(bedKind: FurnitureKind, isAbandonedBed = false): void {
     const intr = this.activeInteriorId ? this.interiors.get(this.activeInteriorId) : null;
     if (!intr) return;
+    const isAbandonedRoom = intr.interiorType === 'abandoned' || Boolean(intr.isAbandoned);
     const allowed =
       intr.ownerType === 'player' ||
       Boolean(intr.isPrisonCell) ||
+      (isAbandonedRoom && isAbandonedBed) ||
       (intr.ownerId !== null && this.getSpouseIds().includes(intr.ownerId));
     if (!allowed) {
       this.showToast("That's a villager's bed. Build your own house to sleep!");
       return;
     }
-    const q = getBedQuality(bedKind);
+    const q = isAbandonedRoom && isAbandonedBed ? 'abandoned' : getBedQuality(bedKind);
     const rec = getBedRecovery(q);
     // Block sleep if hostile monsters are actively close outside the house door
     let blockedReason: string | null = null;
@@ -5170,7 +5441,8 @@ export class ElariaEngine {
 
   public confirmSleep(): void {
     if (!this.sleepPrompt || this.sleepPrompt.blockedReason || this.sleepFade > 0) return;
-    const rec = getBedRecovery(this.sleepPrompt.bedQuality);
+    const bedQ = this.sleepPrompt.bedQuality;
+    const rec = getBedRecovery(bedQ);
     this.sleepPrompt = null;
     sound.playRest();
     this.sleepFade = 0.01;
@@ -5181,7 +5453,11 @@ export class ElariaEngine {
       this.player.hunger = Math.min(this.player.maxHunger, Math.max(this.player.hunger, 72 + rec.hungerBonus));
       this.player.thirst = Math.min(this.player.maxThirst, Math.max(this.player.thirst, 75));
       this.saveGame();
-      this.showToast(`${this.season}, Day ${this.day} — Slept well in your ${rec.label}!`);
+      this.showToast(
+        bedQ === 'abandoned'
+          ? 'Beristirahat di kasur tua...'
+          : `${this.season}, Day ${this.day} — Slept well in your ${rec.label}!`
+      );
       this.emitHud();
     };
   }
@@ -6075,14 +6351,6 @@ export class ElariaEngine {
       canRoamOutside: !intr,
       reasonBlocked: intr ? 'baby_resting' : 'ok_outside',
     });
-    console.debug('[ChildSpawn]', {
-      childId,
-      name: trimmed,
-      homeCoords: intr ? [intr.outdoorTx, intr.outdoorTy] : null,
-      worldCoords: [Math.round(exitPos.x), Math.round(exitPos.y)],
-      isInsideHouse: Boolean(intr),
-      reasonBlocked: intr ? 'baby_resting' : 'ok_outside',
-    });
     if (spouse) {
       spouse.childrenIds = [...(spouse.childrenIds ?? []), childId];
     }
@@ -6358,17 +6626,6 @@ export class ElariaEngine {
         c.worldY = exit.y;
         c.isInsideHouse = false;
         c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
-        console.debug('[ChildSpawn]', {
-          childId: c.id,
-          name: c.name,
-          homeId: c.homeId,
-          ownHomeBuildingId: c.ownHomeBuildingId ?? null,
-          homeCoords: [c.homeTx, c.homeTy],
-          worldCoords: [Math.round(c.worldX), Math.round(c.worldY)],
-          isInsideHouse: c.isInsideHouse,
-          reasonBlocked: c.reasonBlocked,
-          migrated: migrateOnly,
-        });
       } else if (c.isInsideHouse === undefined) {
         c.isInsideHouse = Boolean(activeHome);
         c.reasonBlocked = activeHome ? 'baby_resting' : 'ok_outside';
@@ -6404,14 +6661,6 @@ export class ElariaEngine {
     c.reasonBlocked = exit.reasonBlocked ?? 'ok_outside';
     c.roamTargetX = exit.x;
     c.roamTargetY = exit.y;
-    console.debug('[ChildSpawn]', {
-      childId: c.id,
-      name: c.name,
-      homeCoords: [c.homeTx, c.homeTy],
-      worldCoords: [Math.round(c.worldX), Math.round(c.worldY)],
-      isInsideHouse: c.isInsideHouse,
-      reasonBlocked: c.reasonBlocked,
-    });
     sound.playClick();
     this.showToast(`${c.name} keluar ke halaman depan rumah!`);
     this.saveGame();
@@ -6433,14 +6682,6 @@ export class ElariaEngine {
     c.x = (3 + (idx % 3) * 1.4) * TILE_SIZE;
     c.y = (3.4 + (idx % 2) * 0.6) * TILE_SIZE;
     c.reasonBlocked = 'inside_by_choice';
-    console.debug('[ChildSpawn]', {
-      childId: c.id,
-      name: c.name,
-      homeCoords: [home.outdoorTx, home.outdoorTy],
-      worldCoords: c.worldX !== undefined && c.worldY !== undefined ? [Math.round(c.worldX), Math.round(c.worldY)] : null,
-      isInsideHouse: c.isInsideHouse,
-      reasonBlocked: c.reasonBlocked,
-    });
     sound.playClick();
     this.showToast(`${c.name} kembali masuk ke dalam rumah${c.ownHomeBuildingId ? 'nya sendiri' : ''}.`);
     this.saveGame();
@@ -6711,7 +6952,7 @@ export class ElariaEngine {
     }
 
     const doRefresh = this.labelLayoutRefreshFrame;
-    const MAX_DRAWN_LABELS = 14;
+    const MAX_DRAWN_LABELS = len > 18 ? 9 : 12;
     if (doRefresh) {
       this.overheadLabelCount = 0;
     }
@@ -6951,12 +7192,14 @@ export class ElariaEngine {
     this.village.raidActive = false;
     this.village.raidTimer = 0;
     this.day += 1;
+    this.onNewDayRareSpawnRoll();
     this.minute = 390; // 6:30 AM
     const sIdx = Math.floor((this.day - 1) / DAYS_PER_SEASON) % SEASONS.length;
     const newSeason = SEASONS[sIdx];
     if (newSeason !== this.season) {
       this.season = newSeason;
       this.chunks.setSeason(this.season);
+      if (this.season !== 'Sakura') this.resetSakuraParticles();
       this.showToast(`Musim berganti menjadi ${this.season}! ${getSeasonalModifiers(this.season).ambientLabel}`);
     }
     this.regrowDailyResources();
@@ -7437,7 +7680,7 @@ export class ElariaEngine {
       this.showToast(`${this.weather === 'storm' ? 'Stormy' : 'Rainy'} morning — crops watered!`);
     }
     // Road connectivity daily economic impact
-    ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements);
+    ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
     this.applyRoadTerrainClearance();
     if (!this.roadNetwork.homeConnected) {
       this.showToast('Jalur ke Kekaisaran terputus! Perdagangan & pendapatan desa tertahan sementara.');
@@ -8061,6 +8304,12 @@ export class ElariaEngine {
       return;
     }
 
+    // Inside Spirit Realm, never open NPC dialog from direct canvas tap — interaction always goes through USE / E
+    if (this.spiritRealm.worldId === 'spirit_realm') {
+      this.selectedTile = null;
+      return;
+    }
+
     const worldX = sx / this.pixelScale + this.lastRenderCamX;
     const worldY = sy / this.pixelScale + this.lastRenderCamY;
 
@@ -8150,6 +8399,17 @@ export class ElariaEngine {
     }
 
     this.attackCooldown = 0.26;
+    if (this.spiritRealm.modalMode !== 'none' || this.modalOpen) {
+      return false;
+    }
+    if (this.spiritRealm.worldId === 'spirit_realm') {
+      this.player.swingKind = 'sword';
+      this.player.swingTimer = this.player.swingDuration;
+      sound.playSwing();
+      const sHit = this.handleSpiritRealmAttack();
+      this.emitHud();
+      return sHit;
+    }
     const hit = this.tryAttackMonster();
     if (!hit) {
       this.player.swingKind = 'sword';
@@ -8173,6 +8433,18 @@ export class ElariaEngine {
       this.demonGodContractState.fiveGodsDuelState === 'doom_cutscene' ||
       this.demonGodContractState.fiveGodsDuelState === 'doom_ended'
     ) {
+      return;
+    }
+
+    // Freeze USE/teleport while any Spirit Realm dialog/trade modal is open
+    if (this.spiritRealm.modalMode !== 'none' || this.modalOpen) {
+      return;
+    }
+
+    // Spirit Realm isolated interaction handler
+    if (this.spiritRealm.worldId === 'spirit_realm') {
+      this.selectedTile = null;
+      this.interactInSpiritRealm();
       return;
     }
 
@@ -8286,6 +8558,24 @@ export class ElariaEngine {
         this.emitHud();
         return;
       }
+      // Overworld Ancient Spirit Gate interaction ONLY when standing at the tight doorway threshold
+      // (checked AFTER NPCs, villagers, harvest, and other targets so NPCs always take priority!)
+      if (
+        !this.activeInteriorId &&
+        isPlayerInSpiritGateInteractZone(
+          this.spiritRealm.spiritGatePos,
+          this.player.x,
+          this.player.y,
+          this.player.dir
+        )
+      ) {
+        this.player.interactCooldown = 0.4;
+        this.spiritRealm.modalMode = 'gate_ritual';
+        this.spiritModalOpenedAt = performance.now();
+        sound.playSpiritPortal();
+        this.emitHud();
+        return;
+      }
       // Fallback: if player holds a usable Black Market / tactical / consumable item, USE triggers it directly!
       if (this.getHeldItemUseLabel()) {
         this.useSlot(this.selectedSlot);
@@ -8305,7 +8595,7 @@ export class ElariaEngine {
       this.player.dir = Math.abs(fdx) > Math.abs(fdy) ? (fdx < 0 ? 'left' : 'right') : fdy < 0 ? 'up' : 'down';
     }
 
-    if (target.actionType === 'enter_door' && target.interiorId) {
+    if (target.actionType === 'enter_door' && target.interiorId && target.objectId === null) {
       this.ensureOrEnterCulturalDoor(target.interiorId);
       return;
     }
@@ -8338,7 +8628,14 @@ export class ElariaEngine {
     if (target.actionType === 'sleep_bed' && target.interiorId && target.furnitureId) {
       const intr = this.interiors.get(target.interiorId);
       const furn = intr?.furniture.find((f) => f.id === target.furnitureId);
-      if (furn) this.openSleepPrompt(furn.kind);
+      if (furn) {
+        const isAbBed = Boolean(
+          furn.isAbandonedBed ||
+            furn.bedType === 'abandoned' ||
+            (intr && (intr.interiorType === 'abandoned' || intr.isAbandoned))
+        );
+        this.openSleepPrompt(furn.kind, isAbBed);
+      }
       return;
     }
     if (target.actionType === 'loot_tool_rack' && target.interiorId && target.furnitureId) {
@@ -8387,6 +8684,14 @@ export class ElariaEngine {
     if (target.actionType === 'interior_chest' && target.chestId) {
       const intr = this.activeInteriorId ? this.interiors.get(this.activeInteriorId) : null;
       const furn = intr?.furniture.find((f) => f.chestId === target.chestId);
+      if (intr?.isAbandoned && furn && (furn.opened || this.unlockedInteriorChests.has(target.chestId))) {
+        furn.opened = true;
+        furn.locked = false;
+        furn.looted = true;
+        this.showToast('Peti khusus ini sudah pernah dibuka.');
+        sound.playClick();
+        return;
+      }
       if (furn?.locked && !this.unlockedInteriorChests.has(target.chestId)) {
         const hasRustyKey = this.countItem('rusty_key') > 0;
         const hasCrowbar = this.countItem('crowbar') > 0;
@@ -8398,6 +8703,7 @@ export class ElariaEngine {
         if (hasRustyKey) this.consumeItem('rusty_key', 1);
         furn.locked = false;
         furn.looted = true;
+        furn.opened = true;
         this.unlockedInteriorChests.add(target.chestId);
         const seed = Math.abs((intr?.outdoorTx ?? 1) * 19 + (intr?.outdoorTy ?? 1) * 23);
         const relicPick: ItemId =
@@ -8427,6 +8733,8 @@ export class ElariaEngine {
           `Peti dibuka dengan ${hasRustyKey ? 'Kunci Karat Tua' : 'Linggis'}! (+120g, ${ITEMS[relicPick].name}, Eliksir & bahan langka)${overflow ? ' (Sebagian jatuh)' : ''}`
         );
         void this.saveGame();
+        this.emitHud();
+        return;
       }
       this.openChestId = target.chestId;
       this.openChestIsVillage = intr?.ownerType === 'village' || intr?.ownerType === 'npc';
@@ -8832,6 +9140,10 @@ export class ElariaEngine {
       return;
     }
     if (obj.type === 'abandoned_house') {
+      if (obj.hp <= 0) {
+        this.showToast('Rumah terbengkalai ini sudah hancur/terbakar habis.');
+        return;
+      }
       const hid = `abandoned_h_${obj.tx}_${obj.ty}`;
       this.enteredAbandonedHouses.add(hid);
       if (!this.interiors.has(hid)) {
@@ -8840,6 +9152,7 @@ export class ElariaEngine {
           if (f.chestId && this.unlockedInteriorChests.has(f.chestId)) {
             f.locked = false;
             f.looted = true;
+            f.opened = true;
           }
           if (f.kind === 'tool_rack' && this.lootedToolRacks.has(`${hid}_rack`)) {
             f.looted = true;
@@ -8855,6 +9168,7 @@ export class ElariaEngine {
           if (f.chestId && this.unlockedInteriorChests.has(f.chestId)) {
             f.locked = false;
             f.looted = true;
+            f.opened = true;
           }
           if (f.kind === 'tool_rack' && this.lootedToolRacks.has(`${hid}_rack`)) {
             f.looted = true;
@@ -9735,9 +10049,22 @@ export class ElariaEngine {
     this.spawnDrop('coal', 2, cx, cy);
     if (obj.type === 'abandoned_house') {
       this.spawnDrop('sulfur_tar', 1, cx, cy);
+      const abChestId = `abchest_${obj.tx}_${obj.ty}`;
+      const abRackKey = `abandoned_h_${obj.tx}_${obj.ty}_rack`;
+      if (!this.unlockedInteriorChests.has(abChestId)) {
+        this.spawnDrop('iron_ingot', 1, cx, cy);
+        this.spawnDrop('wood_plank', 2, cx, cy);
+      }
+      if (!this.lootedToolRacks.has(abRackKey)) {
+        this.spawnDrop('rusty_key', 1, cx, cy);
+        this.lootedToolRacks.add(abRackKey);
+      }
     }
     const hid1 = `player_h_${obj.tx}_${obj.ty}`;
     const hid2 = `abandoned_h_${obj.tx}_${obj.ty}`;
+    if (this.activeInteriorId === hid1 || this.activeInteriorId === hid2) {
+      this.exitInterior();
+    }
     this.interiors.delete(hid1);
     this.interiors.delete(hid2);
     sound.playBreak();
@@ -9919,6 +10246,7 @@ export class ElariaEngine {
           interiorId: `player_h_${tx}_${ty}`,
         });
       case 'abandoned_house':
+        if (obj.hp <= 0) return null;
         return this.makeTarget({
           objectId: obj.id,
           tx,
@@ -10172,6 +10500,11 @@ export class ElariaEngine {
   }
 
   private findInteractTarget(): TargetInfo | null {
+    // Spirit Realm isolated USE targeting (NPC > Portal > Harvest)
+    if (this.spiritRealm.worldId === 'spirit_realm') {
+      return this.findSpiritRealmInteractTarget();
+    }
+
     // 1) While sitting on a bench, Stand Up is the sole contextual USE action
     if (this.player.sitting && this.sittingBenchPos) {
       return this.makeTarget({
@@ -10200,7 +10533,8 @@ export class ElariaEngine {
         const furn = intr.furniture.find((f) => f.tx === stx && f.ty === sty && f.kind !== 'rug');
         if (furn) {
           if (isBedKind(furn.kind)) {
-            return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: `Sleep (${getFurnitureLabel(furn.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: furn.id });
+            const isAbBed = Boolean(furn.isAbandonedBed || furn.bedType === 'abandoned' || intr.interiorType === 'abandoned' || intr.isAbandoned);
+            return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: isAbBed ? 'Istirahat (Kasur Tua)' : `Sleep (${getFurnitureLabel(furn.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: furn.id });
           }
           if (furn.kind === 'tool_rack') {
             const isLooted = Boolean(furn.looted || this.lootedToolRacks.has(`${intr.id}_rack`));
@@ -10215,12 +10549,19 @@ export class ElariaEngine {
             });
           }
           if (furn.kind === 'chest' && furn.chestId) {
+            const isOpened = Boolean(furn.opened || (intr.isAbandoned && this.unlockedInteriorChests.has(furn.chestId)));
             const isLocked = Boolean(furn.locked && !this.unlockedInteriorChests.has(furn.chestId));
             return this.makeTarget({
               objectId: null,
               tx: furn.tx,
               ty: furn.ty,
-              label: isLocked ? 'Buka Peti Terkunci (Kunci Karat/Linggis)' : furn.ownedByVillage ? 'Inspect Villager Chest' : 'Open Chest',
+              label: isOpened
+                ? 'Peti Sudah Dibuka'
+                : isLocked
+                  ? 'Buka Peti Terkunci (Kunci Karat/Linggis)'
+                  : furn.ownedByVillage
+                    ? 'Inspect Villager Chest'
+                    : 'Open Chest',
               actionType: 'interior_chest',
               chestId: furn.chestId,
             });
@@ -10253,11 +10594,12 @@ export class ElariaEngine {
         const inFront = dist < 18 || dot >= 0.35;
         interiorCandidates.push({ target: t, inFront, score: dist - dot * 14 });
       };
-      pushInterior(this.makeTarget({ objectId: null, tx: door.tx, ty: door.ty, label: exitLabel, actionType: 'exit_door' }), door.tx, door.ty, 42);
+      pushInterior(this.makeTarget({ objectId: null, tx: door.tx, ty: door.ty, label: exitLabel, actionType: 'exit_door' }), door.tx, door.ty, 50);
       for (const f of intr.furniture) {
         if (f.kind === 'rug') continue;
         if (isBedKind(f.kind)) {
-          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: `Sleep (${getFurnitureLabel(f.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: f.id }), f.tx, f.ty, 42);
+          const isAbBed = Boolean(f.isAbandonedBed || f.bedType === 'abandoned' || intr.interiorType === 'abandoned' || intr.isAbandoned);
+          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: isAbBed ? 'Istirahat (Kasur Tua)' : `Sleep (${getFurnitureLabel(f.kind)})`, actionType: 'sleep_bed', interiorId: intr.id, furnitureId: f.id }), f.tx, f.ty, 42);
         } else if (f.kind === 'tool_rack') {
           const isLooted = Boolean(f.looted || this.lootedToolRacks.has(`${intr.id}_rack`));
           if (!isLooted) {
@@ -10277,6 +10619,8 @@ export class ElariaEngine {
             );
           }
         } else if (f.kind === 'chest' && f.chestId) {
+          const isOpened = Boolean(f.opened || (intr.isAbandoned && this.unlockedInteriorChests.has(f.chestId)));
+          if (intr.isAbandoned && isOpened) continue;
           const isLocked = Boolean(f.locked && !this.unlockedInteriorChests.has(f.chestId));
           pushInterior(
             this.makeTarget({
@@ -10605,6 +10949,9 @@ export class ElariaEngine {
     if (!blocked && !this.activeInteriorId && isImperialStructureBlocked(this.ecosystem.empire, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
       blocked = true;
     }
+    if (!blocked && !this.activeInteriorId && isSpiritGateBlocked(this.spiritRealm.spiritGatePos, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
+      blocked = true;
+    }
     return blocked;
   }
 
@@ -10711,12 +11058,6 @@ export class ElariaEngine {
     }
     sound.unlock();
 
-    if (code === 'F3') {
-      e.preventDefault();
-      this.setShowPerfOverlay(!this.showPerfOverlay);
-      return;
-    }
-
     if (this.modalOpen) {
       if (code === 'Escape' || code === 'KeyI' || code === 'Tab' || code === 'KeyB' || code === 'KeyC') {
         this.onOpenModal?.('none');
@@ -10772,13 +11113,45 @@ export class ElariaEngine {
     this.syncPlayerPrevPos();
   }
 
+  private resetSakuraParticles(): void {
+    for (let i = 0; i < this.worldSakuraPool.length; i++) {
+      this.worldSakuraPool[i].init = false;
+    }
+    resetSpiritSakuraPool();
+  }
+
+  private decayScreenShake(dt: number): void {
+    if (!Number.isFinite(this.shakeTimer) || !Number.isFinite(this.shakeStrength)) {
+      this.shakeTimer = 0;
+      this.shakeStrength = 0;
+      return;
+    }
+    if (this.shakeTimer <= 0 || this.shakeStrength <= 0.25) {
+      this.shakeTimer = 0;
+      this.shakeStrength = 0;
+      return;
+    }
+    if (this.player.moving && this.shakeStrength < 1.5) {
+      this.shakeTimer = 0;
+      this.shakeStrength = 0;
+      return;
+    }
+    this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    this.shakeStrength *= Math.exp(-9 * dt);
+    if (this.shakeTimer <= 0 || this.shakeStrength <= 0.25) {
+      this.shakeTimer = 0;
+      this.shakeStrength = 0;
+    }
+  }
+
   private update(dt: number): void {
     this.prevPlayerX = this.player.x;
     this.prevPlayerY = this.player.y;
     this.prevCamX = this.camX;
     this.prevCamY = this.camY;
     this.worldAnimTime += dt;
-    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    this.decayScreenShake(dt);
+    if (this.spiritGateRitualAnimTimer > 0) this.spiritGateRitualAnimTimer = Math.max(0, this.spiritGateRitualAnimTimer - dt);
     if (this.smokeStealthTimer > 0) this.smokeStealthTimer = Math.max(0, this.smokeStealthTimer - dt);
     if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
     if (this.attackBuffTimer > 0) this.attackBuffTimer = Math.max(0, this.attackBuffTimer - dt);
@@ -10989,6 +11362,12 @@ export class ElariaEngine {
       return;
     }
 
+    // Dedicated Spirit Realm ("Alam Arwah") — isolated 120x120 world running at 3x time
+    if (this.mode === 'PLAYING' && this.spiritRealm.worldId === 'spirit_realm') {
+      this.updateSpiritRealm(dt);
+      return;
+    }
+
     // Manifested Divine Boss combat & attack patterns
     if (this.mode === 'PLAYING' && this.civilization.divineEntity?.manifested && !this.activeInteriorId) {
       this.updateDivineBoss(dt);
@@ -11038,6 +11417,13 @@ export class ElariaEngine {
     this.updateAmbientParticles(dt);
     this.updateParticles(dt);
 
+    // Keep weather ambience smoothly synced (crossfades out cleanly on PAUSED/TITLE/GAMEOVER/lowFx/mute)
+    this.weatherAudioSyncTimer -= dt;
+    if (this.weatherAudioSyncTimer <= 0) {
+      this.weatherAudioSyncTimer = 0.2;
+      this.syncWeatherAudioNow();
+    }
+
     if (this.mode === 'TITLE') {
       const viewWWorld = this.viewWidth / this.pixelScale;
       const viewHWorld = this.viewHeight / this.pixelScale;
@@ -11047,6 +11433,7 @@ export class ElariaEngine {
     }
 
     if (this.mode !== 'PLAYING') return;
+    sound.stepWeatherAmbience(dt);
 
     // Day/night time progression (extended atmospheric nights + adjustable timeSpeed)
     const nightNow = isNightHour(this.minute);
@@ -11059,11 +11446,13 @@ export class ElariaEngine {
       if (this.minute >= 1440) {
         this.minute -= 1440;
         this.day += 1;
+        this.onNewDayRareSpawnRoll();
         const sIdx = Math.floor((this.day - 1) / DAYS_PER_SEASON) % SEASONS.length;
         const newSeason = SEASONS[sIdx];
         if (newSeason !== this.season) {
           this.season = newSeason;
           this.chunks.setSeason(this.season);
+          if (this.season !== 'Sakura') this.resetSakuraParticles();
           this.showToast(`Musim berganti menjadi ${this.season}!`);
         }
         this.regrowDailyResources();
@@ -11110,15 +11499,15 @@ export class ElariaEngine {
       }
     }
     if (this.lightningFlash > 0) this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.5);
-    if (this.weather === 'storm' && Math.random() < dt * 0.08) {
+    if (this.weather === 'storm' && !this.lowFx && Math.random() < dt * 0.08) {
       this.lightningFlash = 0.72;
-      sound.playThunder();
+      sound.playStormThunder(false);
     }
 
     // Imperial road network, flood zones & rare storm tornado
     if (!this.demonRealmState.active) {
       if (!this.roadNetworkInitDone) {
-        ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements);
+        ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
         this.applyRoadTerrainClearance();
         ensureFloodProneMap(this.flood, this.world);
         this.roadNetworkInitDone = true;
@@ -11147,6 +11536,9 @@ export class ElariaEngine {
       }
       if (this.tornado.active) {
         this.updateTornadoEffects(dt);
+      }
+      if (this.knockedBackVillagers.size > 0) {
+        this.updateVillagerKnockbacks(dt);
       }
     }
 
@@ -11407,6 +11799,24 @@ export class ElariaEngine {
       this.player.vx = this.player.dodgeDirX * 265;
       this.player.vy = this.player.dodgeDirY * 265;
       this.player.moving = true;
+    } else if ((this.player.knockbackTimer ?? 0) > 0) {
+      const kbDur = Math.max(0.05, this.player.knockbackDuration ?? 0.42);
+      const nextKb = Math.max(0, (this.player.knockbackTimer ?? 0) - dt);
+      this.player.knockbackTimer = nextKb;
+      const ease = 0.32 + 0.68 * (nextKb / kbDur);
+      this.player.vx = (this.player.knockbackVx ?? 0) * ease;
+      this.player.vy = (this.player.knockbackVy ?? 0) * ease;
+      this.player.moving = false;
+      this.player.sprinting = false;
+      if (nextKb <= 0) {
+        this.player.knockbackVx = 0;
+        this.player.knockbackVy = 0;
+        this.playerAnimDirCooldown = 0;
+        this.nudgePlayerOutOfSolidIfNeeded();
+        if (len > 0.05) {
+          this.player.dir = this.resolveDominantSpriteDir(ix, iy);
+        }
+      }
     } else {
       const wantsSprint = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
       const canSprint = wantsSprint && this.player.stamina > 3 && len > 0.1 && !this.player.isSwimming && !this.player.inShallowWater;
@@ -11503,18 +11913,27 @@ export class ElariaEngine {
         if (this.isNearWarmth()) this.player.hp = Math.min(this.player.maxHp, this.player.hp + dt * 2.5);
       }
 
+      this.playerAnimDirCooldown = Math.max(0, this.playerAnimDirCooldown - dt);
       if (len > 0.05) {
         this.player.fishingTimer = 0;
         this.player.fishingTarget = null;
-        // Stable facing-direction hysteresis prevents flicker on diagonal input
-        const ax = Math.abs(ix);
-        const ay = Math.abs(iy);
-        if (ax > ay + 0.14) this.player.dir = ix < 0 ? 'left' : 'right';
-        else if (ay > ax + 0.14) this.player.dir = iy < 0 ? 'up' : 'down';
-        else if (ax > 0.05 && this.player.dir !== 'left' && this.player.dir !== 'right') {
-          this.player.dir = ix < 0 ? 'left' : 'right';
+        // Balanced diagonal sprite direction (|vy| >= |vx| * 0.72 prefers up/down)
+        // with 120ms hysteresis cooldown on orthogonal turns to prevent 45° flicker.
+        const desiredDir = this.resolveDominantSpriteDir(ix, iy);
+        const curDir = this.player.dir;
+        if (desiredDir !== curDir) {
+          const isOpposite =
+            (curDir === 'left' && desiredDir === 'right') ||
+            (curDir === 'right' && desiredDir === 'left') ||
+            (curDir === 'up' && desiredDir === 'down') ||
+            (curDir === 'down' && desiredDir === 'up');
+          if (isOpposite || this.playerAnimDirCooldown <= 0) {
+            this.player.dir = desiredDir;
+            this.playerAnimDirCooldown = 0.12;
+          }
         }
       }
+      // When idle (len <= 0.05), intentionally keep last player.dir without flipping sideways.
     }
 
     const preMoveX = this.player.x;
@@ -11937,21 +12356,24 @@ export class ElariaEngine {
     const maxCamY = Math.max(0, this.world.height * TILE_SIZE - viewHWorld);
     const targetCamX = Math.max(0, Math.min(maxCamX, this.player.x - viewWWorld / 2));
     const targetCamY = Math.max(0, Math.min(maxCamY, this.player.y - 10 - viewHWorld / 2));
-    const camLerp = 1 - Math.exp(-14 * dt);
     const dxCam = targetCamX - this.camX;
     const dyCam = targetCamY - this.camY;
-    this.camX = Math.abs(dxCam) < 0.005 ? targetCamX : this.camX + dxCam * camLerp;
-    this.camY = Math.abs(dyCam) < 0.005 ? targetCamY : this.camY + dyCam * camLerp;
+    // Lock camera directly during normal walking so player & ground never drift out of phase +/-1px
+    if (Math.abs(dxCam) < 36 && Math.abs(dyCam) < 36) {
+      this.camX = targetCamX;
+      this.camY = targetCamY;
+    } else {
+      const camLerp = 1 - Math.exp(-14 * dt);
+      this.camX = Math.abs(dxCam) < 0.05 ? targetCamX : this.camX + dxCam * camLerp;
+      this.camY = Math.abs(dyCam) < 0.05 ? targetCamY : this.camY + dyCam * camLerp;
+    }
 
     // Direction-aware budgeted chunk pre-warming (at most 1 chunk per frame off-screen)
     if (!this.activeInteriorId) {
       this.chunks.prewarmAdjacentChunk(this.camX, this.camY, viewWWorld, viewHWorld, this.prewarmMoveDirX, this.prewarmMoveDirY);
     }
 
-    this.currentTarget = this.findInteractTarget();
-    this.currentAttackTarget = this.activeInteriorId ? null : this.findAttackTarget();
-    this.cachedSelectedTileInfo = this.selectedTile ? this.getSelectedTileInfo() : null;
-
+    // Targeting scans run once per visual frame in tick() to avoid wasted work on catch-up steps
     this.playTimeSeconds += dt;
     this.updateMagicAndGhostArmy(dt);
 
@@ -11962,7 +12384,7 @@ export class ElariaEngine {
       void this.saveGame({ reason: 'autosave_30s' });
     }
     this.hudEmitAccum += dt;
-    const emitInterval = this.modalOpen ? 0.18 : 0.15;
+    const emitInterval = this.modalOpen ? 0.25 : 0.25;
     if (this.hudEmitAccum >= emitInterval) {
       this.hudEmitAccum = 0;
       this.emitHud();
@@ -11971,6 +12393,18 @@ export class ElariaEngine {
 
   private updateNpc(dt: number): void {
     if (this.elderDead) return;
+    if ((this.npc.knockbackTimer ?? 0) > 0) {
+      const kbDur = Math.max(0.05, this.npc.knockbackDuration ?? 0.45);
+      const nextKb = Math.max(0, (this.npc.knockbackTimer ?? 0) - dt);
+      this.npc.knockbackTimer = nextKb;
+      const ease = 0.3 + 0.7 * (nextKb / kbDur);
+      this.moveEntityWithSafeSlide(this.npc, (this.npc.knockbackVx ?? 0) * ease * dt, (this.npc.knockbackVy ?? 0) * ease * dt);
+      if (nextKb <= 0) {
+        this.npc.knockbackVx = 0;
+        this.npc.knockbackVy = 0;
+      }
+      return;
+    }
     const isNight = this.getNightDarkness() > 0.35;
     if (isNight) {
       // Head near the campfire at night
@@ -12383,8 +12817,9 @@ export class ElariaEngine {
         !this.isInSafeZone(sx, sy)
       ) {
         const r = Math.random();
-        const kind: MonsterKind =
+        const normalPick: MonsterKind =
           r < 0.24 ? 'forest_spirit' : r < 0.48 ? 'skeleton' : r < 0.72 ? 'forest_wolf' : r < 0.88 ? 'wild_boar' : 'bear';
+        const kind: MonsterKind = isRareMonsterKind(normalPick) ? 'forest_wolf' : normalPick;
         const def = MONSTER_DEFS[kind];
         this.monsters.push({
           id: this.nextMonsterId++,
@@ -12430,6 +12865,18 @@ export class ElariaEngine {
       activeMonsters++;
       if (m.hurtTimer > 0) m.hurtTimer = Math.max(0, m.hurtTimer - dt);
       if (m.attackCooldown > 0) m.attackCooldown = Math.max(0, m.attackCooldown - dt);
+      if (m.knockbackTimer && m.knockbackTimer > 0) {
+        const kbDur = Math.max(0.05, m.knockbackDuration ?? 0.45);
+        const nextKb = Math.max(0, m.knockbackTimer - dt);
+        m.knockbackTimer = nextKb;
+        const ease = 0.28 + 0.72 * (nextKb / kbDur);
+        this.moveEntityWithSafeSlide(m, (m.knockbackVx ?? 0) * ease * dt, (m.knockbackVy ?? 0) * ease * dt);
+        if (nextKb <= 0) {
+          m.knockbackVx = 0;
+          m.knockbackVy = 0;
+        }
+        continue;
+      }
       if (m.stunTimer && m.stunTimer > 0) {
         m.stunTimer = Math.max(0, m.stunTimer - dt);
         m.vx = 0;
@@ -12605,19 +13052,20 @@ export class ElariaEngine {
       return;
     }
 
-    // Rare night spawn after Day 1
+    // Rare night spawn after Day 1 — obeys unified "1 day 1 rare mob" quota & cooldown
     if (!this.stalker && this.day >= 2) {
       this.stalkerCheckTimer -= dt;
       if (this.stalkerCheckTimer <= 0) {
-        this.stalkerCheckTimer = 18 + Math.random() * 16;
+        this.stalkerCheckTimer = 35 + Math.random() * 20;
         const h = (this.minute % 1440) / 60;
         const lateNight = h >= 21 || h < 4;
-        const spawnChance = lateNight ? 0.42 : 0.22;
-        if (Math.random() < spawnChance) {
+        const spawnChance = lateNight ? 0.16 : 0.08;
+        if (this.canSpawnRareMob({ minDayGap: 2, chance: spawnChance })) {
           const ang = Math.random() * Math.PI * 2;
           const sx = Math.max(10 * TILE_SIZE, Math.min((this.world.width - 10) * TILE_SIZE, this.player.x + Math.cos(ang) * 320));
           const sy = Math.max(10 * TILE_SIZE, Math.min((this.world.height - 10) * TILE_SIZE, this.player.y + Math.sin(ang) * 320));
           if (!this.isInSafeZone(sx, sy)) {
+            this.recordRareMobSpawn(240);
             this.stalker = {
               active: true,
               x: sx,
@@ -12962,10 +13410,13 @@ export class ElariaEngine {
 
   private render(): void {
     const ctx = this.ctx;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'low';
+    ctx.imageSmoothingEnabled = false;
     if (this.civilization.skyRealm?.active) {
       this.renderSkyRealm(ctx);
+      return;
+    }
+    if (this.spiritRealm.worldId === 'spirit_realm') {
+      this.renderSpiritRealm(ctx);
       return;
     }
     if (this.activeInteriorId) {
@@ -13044,32 +13495,47 @@ export class ElariaEngine {
     ctx.fillStyle = '#1b476e';
     ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
 
-    const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * 2 * this.shakeStrength : 0;
-    const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * 2 * this.shakeStrength : 0;
+    const hasActiveShake =
+      Number.isFinite(this.shakeTimer) &&
+      Number.isFinite(this.shakeStrength) &&
+      this.shakeTimer > 0 &&
+      this.shakeStrength >= 0.5;
+    const shakeX = hasActiveShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
+    const shakeY = hasActiveShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
 
-    // Camera-relative pixel-grid snapping: keeps chunks seam-free on device pixels
-    // while eliminating beat-frequency forward/backward oscillation between player and camera!
-    const snapScale = Math.max(1, this.pixelScale * this.dpr);
-    const snap = (v: number) => Math.round(v * snapScale) / snapScale;
-    const rawCamX = this.prevCamX + (this.camX - this.prevCamX) * this.renderAlpha + shakeX;
-    const rawCamY = this.prevCamY + (this.camY - this.prevCamY) * this.renderAlpha + shakeY;
-    const camX = snap(rawCamX);
-    const camY = snap(rawCamY);
-    this.lastRenderCamX = camX;
-    this.lastRenderCamY = camY;
-    const snapRelX = (wx: number) => camX + snap(wx - rawCamX);
-    const snapRelY = (wy: number) => camY + snap(wy - rawCamY);
+    // Single source of truth for camera & entities (device-pixel snapped, zero phase drift or jitter)
+    const totalScale = Math.max(0.5, this.pixelScale * this.dpr);
+    const viewWWorld = this.viewWidth / this.pixelScale;
+    const viewHWorld = this.viewHeight / this.pixelScale;
+    const maxCamX = Math.max(0, this.world.width * TILE_SIZE - viewWWorld);
+    const maxCamY = Math.max(0, this.world.height * TILE_SIZE - viewHWorld);
     const interpPx = this.prevPlayerX + (this.player.x - this.prevPlayerX) * this.renderAlpha;
     const interpPy = this.prevPlayerY + (this.player.y - this.prevPlayerY) * this.renderAlpha;
-    const pDrawX = snapRelX(interpPx);
-    const pDrawY = snapRelY(interpPy);
+    const rawBaseCamX = this.prevCamX + (this.camX - this.prevCamX) * this.renderAlpha;
+    const rawBaseCamY = this.prevCamY + (this.camY - this.prevCamY) * this.renderAlpha;
+    const targetInterpCamX = Math.max(0, Math.min(maxCamX, interpPx - viewWWorld / 2));
+    const targetInterpCamY = Math.max(0, Math.min(maxCamY, interpPy - 10 - viewHWorld / 2));
+    const useLockedCam =
+      Math.abs(targetInterpCamX - rawBaseCamX) < 36 &&
+      Math.abs(targetInterpCamY - rawBaseCamY) < 36;
+    const smoothCamX = useLockedCam ? targetInterpCamX : rawBaseCamX;
+    const smoothCamY = useLockedCam ? targetInterpCamY : rawBaseCamY;
+    const baseCamX = Math.round(smoothCamX * totalScale) / totalScale;
+    const baseCamY = Math.round(smoothCamY * totalScale) / totalScale;
+    const camX = baseCamX + shakeX;
+    const camY = baseCamY + shakeY;
+    this.lastRenderCamX = camX;
+    this.lastRenderCamY = camY;
+    const snapRelX = (wx: number) => camX + Math.round((wx - smoothCamX) * totalScale) / totalScale;
+    const snapRelY = (wy: number) => camY + Math.round((wy - smoothCamY) * totalScale) / totalScale;
+    const pDrawX = camX + Math.round((interpPx - smoothCamX) * totalScale) / totalScale;
+    const pDrawY = camY + Math.round((interpPy - smoothCamY) * totalScale) / totalScale;
 
     ctx.save();
+    ctx.imageSmoothingEnabled = false;
     ctx.scale(this.pixelScale, this.pixelScale);
     ctx.translate(-camX, -camY);
 
-    const viewWWorld = this.viewWidth / this.pixelScale;
-    const viewHWorld = this.viewHeight / this.pixelScale;
     const startTx = Math.max(0, Math.floor(camX / TILE_SIZE) - 1);
     const endTx = Math.min(this.world.width - 1, Math.ceil((camX + viewWWorld) / TILE_SIZE) + 1);
     const startTy = Math.max(0, Math.floor(camY / TILE_SIZE) - 1);
@@ -13424,17 +13890,17 @@ export class ElariaEngine {
           drawVillageBuilding(ctx, b.type, b.stage, bx, by, isNight, b.maxHp > 0 ? b.hp / b.maxHp : 1);
           if (this.season === 'Winter' && b.stage >= 3) {
             ctx.fillStyle = 'rgba(240, 248, 255, 0.78)';
-            ctx.fillRect(Math.round(bx - 18), Math.round(by - 38), 36, 5);
+            ctx.fillRect(Math.floor(bx - 18), Math.floor(by - 38), 36, 5);
             ctx.fillStyle = 'rgba(220, 236, 252, 0.65)';
-            ctx.fillRect(Math.round(bx - 14), Math.round(by - 41), 28, 3);
+            ctx.fillRect(Math.floor(bx - 14), Math.floor(by - 41), 28, 3);
           }
           if (b.stage < 4) {
             const pbx = (b.tx + 0.5) * TILE_SIZE;
             const pby = (b.ty - 0.8) * TILE_SIZE;
             ctx.fillStyle = '#24140d';
-            ctx.fillRect(Math.round(pbx - 16), Math.round(pby), 32, 4);
+            ctx.fillRect(Math.floor(pbx - 16), Math.floor(pby), 32, 4);
             ctx.fillStyle = '#f2c14e';
-            ctx.fillRect(Math.round(pbx - 15), Math.round(pby + 1), Math.round(30 * (b.progress / 100)), 2);
+            ctx.fillRect(Math.floor(pbx - 15), Math.floor(pby + 1), Math.floor(30 * (b.progress / 100)), 2);
           }
           break;
         }
@@ -13443,21 +13909,31 @@ export class ElariaEngine {
           if (v.marriedToPlayer) break;
           const vx = snapRelX(v.x);
           const vy = snapRelY(v.y);
-          drawPlayerSprite(
+          this.drawWithKnockbackTransform(
             ctx,
             vx,
             vy + 6,
-            v.dir,
-            v.animTime,
-            isVillagerActuallyMoving(v),
-            v.appearance,
-            0,
-            'hand',
-            1,
-            false,
-            false,
-            false,
-            false
+            v.knockbackTimer,
+            v.knockbackDuration,
+            v.knockbackDirX,
+            () => {
+              drawPlayerSprite(
+                ctx,
+                vx,
+                vy + 6,
+                v.dir,
+                v.animTime,
+                isVillagerActuallyMoving(v),
+                v.appearance,
+                0,
+                'hand',
+                1,
+                false,
+                false,
+                false,
+                false
+              );
+            }
           );
           if (v.profession === 'guard') {
             // Crisp steel guard helmet accent
@@ -13501,8 +13977,8 @@ export class ElariaEngine {
               v.id,
               v.name,
               nameColor,
-              Math.round(vx),
-              Math.round(vy) - 34,
+              Math.floor(vx),
+              Math.floor(vy) - 34,
               vDistSq,
               priority
             );
@@ -13517,21 +13993,31 @@ export class ElariaEngine {
         case 'npc': {
           const nx = snapRelX(this.npc.x);
           const ny = snapRelY(this.npc.y);
-          drawPlayerSprite(
+          this.drawWithKnockbackTransform(
             ctx,
             nx,
             ny + 6,
-            this.npc.dir,
-            this.npc.animTime,
-            Math.hypot(this.npc.targetX - this.npc.x, this.npc.targetY - this.npc.y) > 4,
-            { skin: '#e8c49e', hairStyle: 'bob', hairColor: '#cfd6db', shirtColor: '#7a4b75', pantsColor: '#4a3d36' },
-            0,
-            'hand',
-            1,
-            false,
-            false,
-            false,
-            false
+            this.npc.knockbackTimer,
+            this.npc.knockbackDuration,
+            this.npc.knockbackDirX,
+            () => {
+              drawPlayerSprite(
+                ctx,
+                nx,
+                ny + 6,
+                this.npc.dir,
+                this.npc.animTime,
+                Math.hypot(this.npc.targetX - this.npc.x, this.npc.targetY - this.npc.y) > 4,
+                { skin: '#e8c49e', hairStyle: 'bob', hairColor: '#cfd6db', shirtColor: '#7a4b75', pantsColor: '#4a3d36' },
+                0,
+                'hand',
+                1,
+                false,
+                false,
+                false,
+                false
+              );
+            }
           );
           const rdx = this.npc.x - interpPx;
           const rdy = this.npc.y - interpPy;
@@ -13540,8 +14026,8 @@ export class ElariaEngine {
             'rowan',
             'Rowan',
             '#fff5b8',
-            Math.round(nx),
-            Math.round(ny) - 34,
+            Math.floor(nx),
+            Math.floor(ny) - 34,
             rdx * rdx + rdy * rdy,
             0
           );
@@ -13552,7 +14038,18 @@ export class ElariaEngine {
           const isBoss = m.kind === 'ruin_guardian';
           const mx = snapRelX(m.x);
           const my = snapRelY(m.y);
-          drawMonsterSprite(ctx, m.kind, mx, my + 4, m.phase, m.hurtTimer > 0, false, this.season);
+          this.drawWithKnockbackTransform(
+            ctx,
+            mx,
+            my + 4,
+            m.knockbackTimer,
+            m.knockbackDuration,
+            m.knockbackDirX,
+            () => {
+              drawMonsterSprite(ctx, m.kind, mx, my + 4, m.phase, m.hurtTimer > 0, false, this.season);
+            },
+            true
+          );
           if (m.hp < m.maxHp || isBoss) {
             const bw = isBoss ? 40 : 24;
             const by = isBoss ? my - 52 : my - 30;
@@ -13621,21 +14118,31 @@ export class ElariaEngine {
           if (this.demonEndingState.playerTurnedStatue) {
             drawPlayerStoneStatue(ctx, pDrawX, pDrawY + 4, this.worldAnimTime);
           } else {
-            drawPlayerSprite(
+            this.drawWithKnockbackTransform(
               ctx,
               pDrawX,
               pDrawY + (this.player.inBoat ? 2 : 6),
-              this.player.dir,
-              this.player.animTime,
-              this.player.moving && !this.player.inBoat,
-              this.player.appearance,
-              swingProg,
-              this.player.swingKind,
-              1,
-              this.player.sitting || this.player.inBoat,
-              this.player.isSwimming,
-              this.player.isDiving,
-              false
+              this.player.knockbackTimer,
+              this.player.knockbackDuration,
+              this.player.knockbackDirX,
+              () => {
+                drawPlayerSprite(
+                  ctx,
+                  pDrawX,
+                  pDrawY + (this.player.inBoat ? 2 : 6),
+                  this.player.dir,
+                  this.player.animTime,
+                  this.player.moving && !this.player.inBoat,
+                  this.player.appearance,
+                  swingProg,
+                  this.player.swingKind,
+                  1,
+                  this.player.sitting || this.player.inBoat,
+                  this.player.isSwimming,
+                  this.player.isDiving,
+                  false
+                );
+              }
             );
           }
           ctx.globalAlpha = 1;
@@ -13831,7 +14338,15 @@ export class ElariaEngine {
         if (n.x < npcMinX || n.x > npcMaxX || n.y < npcMinY || n.y > npcMaxY) continue;
         visNpcs.push(n);
       }
-      if (visNpcs.length > 1) visNpcs.sort((a, b) => a.y - b.y);
+      for (let i = 1; i < visNpcs.length; i++) {
+        const cur = visNpcs[i];
+        let j = i - 1;
+        while (j >= 0 && visNpcs[j].y > cur.y) {
+          visNpcs[j + 1] = visNpcs[j];
+          j--;
+        }
+        visNpcs[j + 1] = cur;
+      }
       const isWinNpc = this.season === 'Winter';
       for (let ni = 0; ni < visNpcs.length; ni++) {
         const n = visNpcs[ni];
@@ -13839,7 +14354,7 @@ export class ElariaEngine {
         const ndy = n.y - this.player.y;
         const ndSq = ndx * ndx + ndy * ndy;
         const nearPlayer = ndSq < 118 * 118;
-        const distLod: 0 | 1 = ndSq > 90000 ? 1 : 0;
+        const distLod: 0 | 1 = ndSq > 25600 ? 1 : 0;
         const snx = snapRelX(n.x);
         const sny = snapRelY(n.y);
         // Always draw sprite without inline label — unified pass renders rock-steady sorted labels above all sprites
@@ -13868,8 +14383,8 @@ export class ElariaEngine {
             n.id,
             n.name,
             nameColor,
-            Math.round(snx),
-            Math.round(sny) - (isChild ? 21 : 25),
+            Math.floor(snx),
+            Math.floor(sny) - (isChild ? 21 : 25),
             ndSq,
             isAuthority ? 1 : 2
           );
@@ -13977,6 +14492,54 @@ export class ElariaEngine {
         nearWm,
         this.whiteMythicCreature.hasGivenItem
       );
+    }
+    if (this.spiritRealm.spiritGatePos) {
+      const gx = Math.floor((this.spiritRealm.spiritGatePos.tx + 0.5) * TILE_SIZE);
+      const gy = Math.floor((this.spiritRealm.spiritGatePos.ty + 0.8) * TILE_SIZE);
+      const viewWWorld = this.viewWidth / this.pixelScale;
+      const viewHWorld = this.viewHeight / this.pixelScale;
+      if (
+        gx >= baseCamX - 96 &&
+        gx <= baseCamX + viewWWorld + 96 &&
+        gy >= baseCamY - 96 &&
+        gy <= baseCamY + viewHWorld + 96
+      ) {
+        // Lock gate to unshaken integer screen pixels aligned with ground interpolation & imageSmoothingEnabled = false
+        ctx.save();
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        ctx.scale(this.pixelScale, this.pixelScale);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.imageSmoothingEnabled = false;
+        const sx = Math.round((gx - baseCamX) * totalScale) / totalScale;
+        const sy = Math.round((gy - baseCamY) * totalScale) / totalScale;
+        drawAncientSpiritGate(
+          ctx,
+          sx,
+          sy,
+          this.spiritRealm.spiritGateUnlocked,
+          this.worldAnimTime,
+          this.lowFx,
+          this.spiritGateRitualAnimTimer
+        );
+        const distGatePx = Math.hypot(this.player.x - gx, this.player.y - gy);
+        if (distGatePx <= 240) {
+          ctx.font = 'bold 6px "Silkscreen", monospace';
+          ctx.textAlign = 'center';
+          const distTiles = Math.max(1, Math.round(distGatePx / TILE_SIZE));
+          const gateLabel =
+            distGatePx <= 78
+              ? this.spiritRealm.spiritGateUnlocked
+                ? '[E] MASUK ALAM ARWAH'
+                : '[E] RITUAL GERBANG ROH'
+              : `Spirit Gate · ${distTiles}m`;
+          ctx.fillStyle = '#07141a';
+          ctx.fillText(gateLabel, sx + 1, sy - 65);
+          ctx.fillStyle = this.spiritRealm.spiritGateUnlocked ? '#99f6e4' : '#fde047';
+          ctx.fillText(gateLabel, sx, sy - 66);
+        }
+        ctx.restore();
+      }
     }
     if (this.mountainSage.active) {
       const nearSage =
@@ -14186,14 +14749,14 @@ export class ElariaEngine {
         const flap = perched ? 2 : Math.sin(c.phase) > 0 ? 3 : 1;
         const bob = perched ? 0 : Math.sin(c.phase * 0.4) * 3;
         ctx.fillStyle = c.color;
-        ctx.fillRect(Math.round(c.x - flap), Math.round(c.y - 12 + bob), flap, 3);
-        ctx.fillRect(Math.round(c.x + 1), Math.round(c.y - 12 + bob), flap, 3);
+        ctx.fillRect(Math.floor(c.x - flap), Math.floor(c.y - 12 + bob), flap, 3);
+        ctx.fillRect(Math.floor(c.x + 1), Math.floor(c.y - 12 + bob), flap, 3);
       } else if (c.kind === 'dragonfly' && darkness < 0.38) {
         const bob = Math.sin(c.phase * 0.25) * 2;
         ctx.fillStyle = c.color;
-        ctx.fillRect(Math.round(c.x - 1), Math.round(c.y - 10 + bob), 5, 2);
+        ctx.fillRect(Math.floor(c.x - 1), Math.floor(c.y - 10 + bob), 5, 2);
         ctx.fillStyle = 'rgba(230,255,255,0.75)';
-        ctx.fillRect(Math.round(c.x), Math.round(c.y - 12 + bob), 2, 5);
+        ctx.fillRect(Math.floor(c.x), Math.floor(c.y - 12 + bob), 2, 5);
       } else if (c.kind === 'firefly' && (darkness > 0.16 || c.variant === 'magical')) {
         const perched = (c.perchTimer ?? 0) > 0;
         const bob = perched ? 0 : Math.sin(c.phase * 0.55) * 3.5;
@@ -14201,15 +14764,15 @@ export class ElariaEngine {
         const halo = c.variant === 'magical' ? 11 : 7;
         ctx.globalAlpha = Math.max(0.1, Math.min(0.9, pulse * 0.45));
         ctx.fillStyle = c.color;
-        ctx.fillRect(Math.round(c.x - halo / 2), Math.round(c.y - 10 + bob - halo / 2), halo, halo);
+        ctx.fillRect(Math.floor(c.x - halo / 2), Math.floor(c.y - 10 + bob - halo / 2), halo, halo);
         ctx.globalAlpha = Math.max(0.25, Math.min(1, pulse));
         ctx.fillStyle = '#fffde6';
-        ctx.fillRect(Math.round(c.x - 1), Math.round(c.y - 11 + bob), 2, 2);
+        ctx.fillRect(Math.floor(c.x - 1), Math.floor(c.y - 11 + bob), 2, 2);
         ctx.globalAlpha = 1;
       } else if (c.kind === 'leaf') {
         ctx.fillStyle = c.color;
         const sway = Math.sin(c.phase) * 3;
-        ctx.fillRect(Math.round(c.x + sway), Math.round(c.y - 10), 3, 2);
+        ctx.fillRect(Math.floor(c.x + sway), Math.floor(c.y - 10), 3, 2);
       } else if (c.kind === 'bird') {
         drawAnimalSprite(ctx, 'bird', c.x, c.y - 18, c.phase, false, c.color);
       }
@@ -14221,7 +14784,7 @@ export class ElariaEngine {
       if (p.x < camX - 8 || p.x > camX + viewWWorld + 8 || p.y < camY - 8 || p.y > camY + viewHWorld + 8) continue;
       ctx.globalAlpha = Math.max(0, 1 - p.life / p.maxLife);
       ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x - p.size / 2), Math.round(p.y - p.size / 2), Math.round(p.size), Math.round(p.size));
+      ctx.fillRect(Math.floor(p.x - p.size / 2), Math.floor(p.y - p.size / 2), Math.max(1, Math.floor(p.size)), Math.max(1, Math.floor(p.size)));
     }
     ctx.globalAlpha = 1;
 
@@ -14234,9 +14797,9 @@ export class ElariaEngine {
         if (ft.x < camX - 80 || ft.x > camX + viewWWorld + 80 || ft.y < camY - 40 || ft.y > camY + viewHWorld + 40) continue;
         ctx.globalAlpha = Math.max(0, 1 - Math.pow(ft.life / ft.maxLife, 1.8));
         ctx.fillStyle = '#1b110a';
-        ctx.fillText(ft.text, Math.round(ft.x) + 1, Math.round(ft.y) + 1);
+        ctx.fillText(ft.text, Math.floor(ft.x) + 1, Math.floor(ft.y) + 1);
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+        ctx.fillText(ft.text, Math.floor(ft.x), Math.floor(ft.y));
       }
       ctx.globalAlpha = 1;
     }
@@ -14257,42 +14820,6 @@ export class ElariaEngine {
       ctx.stroke();
       ctx.fillStyle = at.isHostile ? 'rgba(255, 72, 60, 0.2)' : 'rgba(255, 207, 110, 0.18)';
       ctx.fill();
-      ctx.restore();
-    }
-
-    // Collision & Interaction Debug Overlay (toggleable from Pause menu, OFF by default)
-    if (this.debugColliders) {
-      ctx.save();
-      ctx.lineWidth = 1;
-      this.chunks.forEachVisibleObject(startTx - 1, endTx + 1, startTy - 1, endTy + 2, (obj) => {
-        const box = getObjectCollider(obj);
-        if (!box) return;
-        ctx.fillStyle = 'rgba(255, 68, 68, 0.24)';
-        ctx.strokeStyle = 'rgba(255, 110, 110, 0.85)';
-        ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
-        ctx.strokeRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
-      });
-      const pBox = getPlayerCollider(interpPx, interpPy);
-      ctx.fillStyle = 'rgba(72, 235, 120, 0.35)';
-      ctx.strokeStyle = '#6bff97';
-      ctx.fillRect(pBox.left, pBox.top, pBox.right - pBox.left, pBox.bottom - pBox.top);
-      ctx.strokeRect(pBox.left, pBox.top, pBox.right - pBox.left, pBox.bottom - pBox.top);
-
-      ctx.strokeStyle = 'rgba(110, 225, 255, 0.55)';
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.arc(interpPx, interpPy, 48, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      if (this.currentTarget) {
-        const tx = (this.currentTarget.tx + 0.5) * TILE_SIZE;
-        const ty = (this.currentTarget.ty + 0.5) * TILE_SIZE;
-        ctx.fillStyle = '#ffe866';
-        ctx.beginPath();
-        ctx.arc(tx, ty, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
       ctx.restore();
     }
 
@@ -14372,8 +14899,8 @@ export class ElariaEngine {
 
     // Active Royal Guard allies (golden-armored escorts/attackers)
     for (const rg of this.royalGuardUnits) {
-      const gx = Math.round(rg.x);
-      const gy = Math.round(rg.y);
+      const gx = Math.floor(rg.x);
+      const gy = Math.floor(rg.y);
       drawPlayerSprite(
         ctx,
         gx,
@@ -14407,32 +14934,83 @@ export class ElariaEngine {
 
     ctx.restore();
 
-    // Subtle seasonal atmosphere tint & object-pooled ambient particles (calm on eyes, zero per-frame allocations)
+    // Subtle seasonal atmosphere tint & WORLD-SPACE object-pooled ambient particles (zero per-frame allocations)
     const sDt =
       this.lastSeasonalParticleTime < 0
         ? 0.016
-        : Math.max(0, Math.min(0.08, this.worldAnimTime - this.lastSeasonalParticleTime));
+        : Math.max(0, Math.min(0.05, this.worldAnimTime - this.lastSeasonalParticleTime));
     this.lastSeasonalParticleTime = this.worldAnimTime;
     const vw = Math.max(1, this.viewWidth);
     const vh = Math.max(1, this.viewHeight);
-    const pool = this.seasonalParticlePool;
+    const ps = this.pixelScale;
+    const leafMargin = 24;
+    const minWX = camX - leafMargin;
+    const maxWX = camX + viewWWorld + leafMargin;
+    const minWY = camY - leafMargin;
+    const maxWY = camY + viewHWorld + leafMargin;
+    const spanWX = Math.max(1, maxWX - minWX);
+    const spanWY = Math.max(1, maxWY - minWY);
 
     if (this.season === 'Spring') {
       ctx.fillStyle = 'rgba(255, 246, 224, 0.035)';
       ctx.fillRect(0, 0, vw, vh);
       if (!this.lowFx) {
-        for (let i = 0; i < 14; i++) {
-          const p = pool[i];
-          p.u = (p.u + (p.vu * 0.72 + Math.sin(this.worldAnimTime * 1.1 + p.phase) * 0.008) * sDt + 1) % 1;
-          p.v = (p.v + p.vv * 0.65 * sDt) % 1;
-          const px = p.u * vw;
-          const py = p.v * vh;
-          const ang = Math.sin(this.worldAnimTime * 1.8 + p.phase) * 0.9;
-          ctx.fillStyle = p.tone === 0 ? 'rgba(244, 198, 210, 0.72)' : p.tone === 1 ? 'rgba(250, 236, 230, 0.68)' : 'rgba(232, 184, 198, 0.66)';
+        const lPool = this.worldLeafPool;
+        for (let i = 0; i < 12; i++) {
+          const p = lPool[i];
+          if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
+            p.x = minWX + (((i * 197 + 31) % 1000) / 1000) * spanWX;
+            p.y = minWY + (((i * 131 + 59) % 1000) / 1000) * spanWY;
+            p.init = true;
+          }
+          p.x += (p.vx * 0.7 + Math.sin(this.worldAnimTime * 1.45 + p.phase) * 14) * sDt;
+          p.y += p.vy * 0.72 * sDt;
+          p.rot += p.rotSpeed * 0.65 * sDt;
+          if (p.x > maxWX) p.x -= spanWX;
+          else if (p.x < minWX) p.x += spanWX;
+          if (p.y > maxWY) {
+            p.y -= spanWY;
+            p.x = minWX + ((p.x - minWX + spanWX * 0.37) % spanWX);
+          } else if (p.y < minWY) p.y += spanWY;
+          const sx = (p.x - camX) * ps;
+          const sy = (p.y - camY) * ps;
+          ctx.fillStyle = p.tone === 0 ? 'rgba(244, 198, 210, 0.74)' : p.tone === 1 ? 'rgba(250, 236, 230, 0.68)' : 'rgba(232, 184, 198, 0.68)';
           ctx.beginPath();
-          ctx.ellipse(px, py, p.size * 1.25, p.size * 0.65, ang, 0, Math.PI * 2);
+          ctx.ellipse(sx, sy, p.size * 1.25 * ps * 0.55, p.size * 0.65 * ps * 0.55, p.rot, 0, Math.PI * 2);
           ctx.fill();
         }
+      }
+    } else if (this.season === 'Sakura') {
+      ctx.fillStyle = 'rgba(255, 198, 214, 0.055)';
+      ctx.fillRect(0, 0, vw, vh);
+      if (this.sakuraRainEnabled) {
+        const pPool = this.worldSakuraPool;
+        const petalCount = this.lowFx || this.perfFps < 38 ? 16 : this.perfFps >= 52 ? pPool.length : 28;
+        const windBoost = this.weather === 'storm' ? 2.1 : this.weather === 'rain' ? 1.3 : 1;
+        for (let i = 0; i < petalCount; i++) {
+          const p = pPool[i];
+          if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
+            p.x = minWX + (((i * 197 + 31) % 1000) / 1000) * spanWX;
+            p.y = minWY + (((i * 131 + 59) % 1000) / 1000) * spanWY;
+            p.init = true;
+          }
+          p.x += (p.vx * windBoost + Math.sin(this.worldAnimTime * 1.65 + p.phase) * 16) * sDt;
+          p.y += p.vy * (0.9 + windBoost * 0.12) * sDt;
+          p.rot += p.rotSpeed * sDt;
+          if (p.x > maxWX) p.x -= spanWX;
+          else if (p.x < minWX) p.x += spanWX;
+          if (p.y > maxWY) {
+            p.y -= spanWY;
+            p.x = minWX + ((p.x - minWX + spanWX * 0.37) % spanWX);
+          } else if (p.y < minWY) p.y += spanWY;
+          const sx = Math.floor((p.x - camX) * ps);
+          const sy = Math.floor((p.y - camY) * ps);
+          const sz = Math.max(2, Math.floor(p.size * Math.min(1.4, ps * 0.72)));
+          ctx.fillStyle = p.tone === 0 ? 'rgba(249, 168, 212, 0.88)' : p.tone === 1 ? 'rgba(252, 231, 243, 0.84)' : 'rgba(244, 114, 182, 0.76)';
+          ctx.fillRect(sx, sy, sz + (i % 2), Math.max(2, sz - 1));
+        }
+      } else {
+        this.resetSakuraParticles();
       }
     } else if (this.season === 'Summer') {
       ctx.fillStyle = 'rgba(255, 224, 152, 0.035)';
@@ -14441,16 +15019,29 @@ export class ElariaEngine {
       ctx.fillStyle = 'rgba(202, 132, 66, 0.075)';
       ctx.fillRect(0, 0, vw, vh);
       if (!this.lowFx) {
-        for (let i = 0; i < 16; i++) {
-          const p = pool[i];
-          p.u = (p.u + (p.vu + Math.sin(this.worldAnimTime * 1.6 + p.phase) * 0.012) * sDt + 1) % 1;
-          p.v = (p.v + p.vv * 0.82 * sDt) % 1;
-          const px = p.u * vw;
-          const py = p.v * vh;
-          const ang = this.worldAnimTime * 0.85 + p.phase;
-          ctx.fillStyle = p.tone === 0 ? 'rgba(204, 98, 52, 0.78)' : p.tone === 1 ? 'rgba(218, 156, 62, 0.78)' : 'rgba(168, 86, 48, 0.76)';
+        const lPool = this.worldLeafPool;
+        for (let i = 0; i < lPool.length; i++) {
+          const p = lPool[i];
+          if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
+            p.x = minWX + (((i * 197 + 31) % 1000) / 1000) * spanWX;
+            p.y = minWY + (((i * 131 + 59) % 1000) / 1000) * spanWY;
+            p.init = true;
+          }
+          const windBoost = this.weather === 'storm' ? 2.4 : this.weather === 'rain' ? 1.35 : 1;
+          p.x += (p.vx * windBoost + Math.sin(this.worldAnimTime * 1.8 + p.phase) * 18) * sDt;
+          p.y += p.vy * (0.85 + windBoost * 0.15) * sDt;
+          p.rot += p.rotSpeed * sDt;
+          if (p.x > maxWX) p.x -= spanWX;
+          else if (p.x < minWX) p.x += spanWX;
+          if (p.y > maxWY) {
+            p.y -= spanWY;
+            p.x = minWX + ((p.x - minWX + spanWX * 0.43) % spanWX);
+          } else if (p.y < minWY) p.y += spanWY;
+          const sx = (p.x - camX) * ps;
+          const sy = (p.y - camY) * ps;
+          ctx.fillStyle = p.tone === 0 ? 'rgba(204, 98, 52, 0.8)' : p.tone === 1 ? 'rgba(218, 156, 62, 0.8)' : 'rgba(168, 86, 48, 0.78)';
           ctx.beginPath();
-          ctx.ellipse(px, py, p.size * 1.45, p.size * 0.62, ang, 0, Math.PI * 2);
+          ctx.ellipse(sx, sy, p.size * 1.45 * ps * 0.55, p.size * 0.62 * ps * 0.55, p.rot, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -14459,16 +15050,26 @@ export class ElariaEngine {
       ctx.fillStyle = 'rgba(128, 162, 196, 0.11)';
       ctx.fillRect(0, 0, vw, vh);
       if (this.weather !== 'snow') {
-        const sc = this.lowFx ? 16 : 36;
+        const sc = this.lowFx ? 16 : 30;
+        const sPool = this.worldSnowPool;
         ctx.fillStyle = 'rgba(224, 236, 246, 0.62)';
         ctx.beginPath();
         for (let i = 0; i < sc; i++) {
-          const p = pool[i];
-          p.u = (p.u + (p.vu * 0.48 + Math.sin(this.worldAnimTime * 0.9 + p.phase) * 0.006) * sDt + 1) % 1;
-          p.v = (p.v + p.vv * 0.9 * sDt) % 1;
-          const sx = p.u * vw;
-          const sy = p.v * vh;
-          const r = p.tone === 0 ? p.size * 0.85 : p.size * 0.62;
+          const p = sPool[i];
+          if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
+            p.x = minWX + (((i * 193 + 17) % 1000) / 1000) * spanWX;
+            p.y = minWY + (((i * 149 + 71) % 1000) / 1000) * spanWY;
+            p.init = true;
+          }
+          p.x += (p.vx * 0.65 + Math.sin(this.worldAnimTime * 0.95 + p.phase) * 9) * sDt;
+          p.y += p.vy * 0.85 * sDt;
+          if (p.x > maxWX) p.x -= spanWX;
+          else if (p.x < minWX) p.x += spanWX;
+          if (p.y > maxWY) p.y -= spanWY;
+          else if (p.y < minWY) p.y += spanWY;
+          const sx = (p.x - camX) * ps;
+          const sy = (p.y - camY) * ps;
+          const r = (p.tone === 0 ? p.size * 0.9 : p.size * 0.65) * Math.min(1.3, ps * 0.55);
           ctx.moveTo(sx + r, sy);
           ctx.arc(sx, sy, r, 0, Math.PI * 2);
         }
@@ -14476,8 +15077,8 @@ export class ElariaEngine {
       }
     }
 
-    // Weather Overlays (rain, storm, fog, snow, cloudy)
-    this.renderWeatherOverlay(ctx);
+    // Weather Overlays (world-space rain, ground ripples, storm, fog, snow, cloudy)
+    this.renderWeatherOverlay(ctx, camX, camY, viewWWorld, viewHWorld, sDt);
 
     this.renderDayNightLighting(darkness, camX, camY, pDrawX, pDrawY);
 
@@ -14520,9 +15121,26 @@ export class ElariaEngine {
     ctx.restore();
   }
 
-  private renderWeatherOverlay(ctx: CanvasRenderingContext2D): void {
+  private renderWeatherOverlay(
+    ctx: CanvasRenderingContext2D,
+    camX: number,
+    camY: number,
+    viewWWorld: number,
+    viewHWorld: number,
+    dt: number
+  ): void {
     const w = this.viewWidth;
     const h = this.viewHeight;
+    const ps = this.pixelScale;
+    const margin = 28;
+    const minWX = camX - margin;
+    const maxWX = camX + viewWWorld + margin;
+    const minWY = camY - margin;
+    const maxWY = camY + viewHWorld + margin;
+    const spanWX = Math.max(1, maxWX - minWX);
+    const spanWY = Math.max(1, maxWY - minWY);
+    const wDt = Math.max(0, Math.min(0.06, dt));
+
     if (this.weather === 'cloudy') {
       ctx.fillStyle = 'rgba(60, 74, 88, 0.1)';
       ctx.fillRect(0, 0, w, h);
@@ -14530,57 +15148,92 @@ export class ElariaEngine {
       ctx.fillStyle = 'rgba(210, 224, 232, 0.24)';
       ctx.fillRect(0, 0, w, h);
     } else if (this.weather === 'rain' || this.weather === 'storm') {
-      ctx.fillStyle = this.weather === 'storm' ? 'rgba(22, 34, 54, 0.24)' : 'rgba(38, 58, 80, 0.13)';
+      const isStorm = this.weather === 'storm';
+      ctx.fillStyle = isStorm ? 'rgba(22, 34, 54, 0.24)' : 'rgba(38, 58, 80, 0.13)';
       ctx.fillRect(0, 0, w, h);
-      // Entry-level optimized: cap rain streaks at max ~54 and draw ALL in ONE beginPath()/stroke() batch
-      const count = this.lowFx ? (this.weather === 'storm' ? 28 : 18) : this.weather === 'storm' ? 54 : 36;
-      const wSpan = w + 60;
-      const hSpan = h + 40;
-      const txBase = this.worldAnimTime * 210;
-      const tyBase = this.worldAnimTime * 520;
-      ctx.strokeStyle = 'rgba(190, 225, 255, 0.42)';
+      // Entry-level optimized WORLD-SPACE rain: max 44 streaks (26 lowFx), single beginPath()/stroke()!
+      const rPool = this.weatherRainPool;
+      const count = this.lowFx ? (isStorm ? 26 : 18) : isStorm ? 44 : 34;
+      const windMult = isStorm ? 1.85 : 1.0;
+      const speedMult = isStorm ? 1.32 : 1.0;
+      ctx.strokeStyle = isStorm ? 'rgba(198, 228, 255, 0.48)' : 'rgba(190, 225, 255, 0.4)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       for (let i = 0; i < count; i++) {
-        const px = ((i * 97 + txBase) % wSpan) - 30;
-        const py = ((i * 173 + tyBase) % hSpan) - 20;
-        ctx.moveTo(px, py);
-        ctx.lineTo(px - 6, py + 15);
+        const p = rPool[i];
+        if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
+          p.x = minWX + Math.random() * spanWX;
+          p.y = minWY + Math.random() * spanWY;
+          p.init = true;
+        }
+        p.x += p.vx * windMult * wDt;
+        p.y += p.vy * speedMult * wDt;
+        if (p.x < minWX) p.x += spanWX;
+        else if (p.x > maxWX) p.x -= spanWX;
+        if (p.y > maxWY) {
+          p.y -= spanWY;
+          p.x = minWX + ((p.x - minWX + Math.random() * 48) % spanWX);
+        } else if (p.y < minWY) p.y += spanWY;
+
+        const sx = (p.x - camX) * ps;
+        const sy = (p.y - camY) * ps;
+        const lenPx = p.len * Math.min(1.6, ps * 0.72);
+        const slantPx = p.slant * windMult * Math.min(1.6, ps * 0.72);
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - slantPx, sy + lenPx);
       }
       ctx.stroke();
+
+      // WORLD-SPACE rain ripples: pinned to ground (worldX, worldY), max 14, single beginPath()/stroke()!
       if (!this.lowFx) {
-        // Batched ripples in ONE beginPath()/stroke() call (zero per-frame allocations)
-        const rippleCount = this.weather === 'storm' ? 8 : 5;
-        const rwSpan = Math.max(1, w - 40);
-        const rhSpan = Math.max(1, h - 40);
-        ctx.strokeStyle = 'rgba(170, 210, 240, 0.22)';
+        const ripPool = this.weatherRipplePool;
+        const rippleCount = isStorm ? 14 : 9;
+        ctx.strokeStyle = isStorm ? 'rgba(182, 218, 246, 0.28)' : 'rgba(170, 210, 240, 0.22)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         for (let r = 0; r < rippleCount; r++) {
-          const rx = ((r * 137 + 41) % rwSpan) + 20;
-          const ry = ((r * 211 + 73) % rhSpan) + 20;
-          const phase = (this.worldAnimTime * 1.4 + r * 0.37) % 1;
-          const rad = 3 + phase * 9;
+          const rp = ripPool[r];
+          if (!rp.init || rp.x < minWX || rp.x > maxWX || rp.y < minWY || rp.y > maxWY) {
+            rp.x = camX + 16 + Math.random() * Math.max(16, viewWWorld - 32);
+            rp.y = camY + 16 + Math.random() * Math.max(16, viewHWorld - 32);
+            rp.phase = rp.init ? 0 : (r * 0.31) % 1;
+            rp.init = true;
+          }
+          rp.phase += rp.speed * wDt * (isStorm ? 1.2 : 1.0);
+          if (rp.phase >= 1) {
+            rp.phase = 0;
+            rp.x = camX + 16 + Math.random() * Math.max(16, viewWWorld - 32);
+            rp.y = camY + 16 + Math.random() * Math.max(16, viewHWorld - 32);
+          }
+          const rx = (rp.x - camX) * ps;
+          const ry = (rp.y - camY) * ps;
+          const rad = (1.6 + rp.phase * rp.maxR) * Math.min(1.5, ps * 0.65);
           ctx.moveTo(rx + rad, ry);
-          ctx.ellipse(rx, ry, rad, rad * 0.45, 0, 0, Math.PI * 2);
+          ctx.ellipse(rx, ry, rad, rad * 0.44, 0, 0, Math.PI * 2);
         }
         ctx.stroke();
       }
     } else if (this.weather === 'snow') {
-      ctx.fillStyle = 'rgba(222, 234, 244, 0.64)';
-      const snowCount = this.lowFx ? 22 : 40;
-      const pool = this.seasonalParticlePool;
-      const sw = Math.max(1, w);
-      const sh = Math.max(1, h);
-      const wDt = 0.016;
+      ctx.fillStyle = 'rgba(222, 234, 244, 0.66)';
+      const snowCount = this.lowFx ? 20 : 36;
+      const sPool = this.worldSnowPool;
       ctx.beginPath();
       for (let i = 0; i < snowCount; i++) {
-        const p = pool[i];
-        p.u = (p.u + (p.vu * 0.62 + Math.sin(this.worldAnimTime * 1.1 + p.phase) * 0.008) * wDt + 1) % 1;
-        p.v = (p.v + p.vv * 1.35 * wDt) % 1;
-        const sx = p.u * sw;
-        const sy = p.v * sh;
-        const r = p.tone === 0 ? p.size * 0.95 : p.size * 0.68;
+        const p = sPool[i];
+        if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
+          p.x = minWX + (((i * 193 + 17) % 1000) / 1000) * spanWX;
+          p.y = minWY + (((i * 149 + 71) % 1000) / 1000) * spanWY;
+          p.init = true;
+        }
+        p.x += (p.vx * 0.9 + Math.sin(this.worldAnimTime * 1.15 + p.phase) * 11) * wDt;
+        p.y += p.vy * 1.15 * wDt;
+        if (p.x > maxWX) p.x -= spanWX;
+        else if (p.x < minWX) p.x += spanWX;
+        if (p.y > maxWY) p.y -= spanWY;
+        else if (p.y < minWY) p.y += spanWY;
+        const sx = (p.x - camX) * ps;
+        const sy = (p.y - camY) * ps;
+        const r = (p.tone === 0 ? p.size * 0.95 : p.size * 0.68) * Math.min(1.3, ps * 0.55);
         ctx.moveTo(sx + r, sy);
         ctx.arc(sx, sy, r, 0, Math.PI * 2);
       }
@@ -14624,46 +15277,97 @@ export class ElariaEngine {
     }
   }
 
+  private getFoliageWindOffset(tx: number, ty: number, strengthScale = 1): { dx: number; dy: number; tilt: number } {
+    const seedPhase = ((this.world.seed >>> 0) % 997) * 0.017;
+    const chunkPhase = (Math.floor(tx / 8) * 1.9 + Math.floor(ty / 8) * 2.7) % 12.56;
+    const localPhase = tx * 0.67 + ty * 0.43 + chunkPhase + seedPhase;
+    const isStorm = this.weather === 'storm';
+    const isRain = this.weather === 'rain';
+    const freq = isStorm ? 4.1 : isRain ? 2.4 : 1.7;
+    const amp = (isStorm ? 4.4 : isRain ? 2.0 : 1.05) * strengthScale;
+    const gust = isStorm ? Math.sin(this.worldAnimTime * 1.45 + chunkPhase) * 2.1 * strengthScale : 0;
+    let dx = Math.sin(this.worldAnimTime * freq + localPhase) * amp + gust;
+    let dy = isStorm ? Math.abs(Math.sin(this.worldAnimTime * (freq * 0.5) + localPhase)) * 0.9 * strengthScale : 0;
+    let tilt = isStorm ? (dx / 10) * 0.095 : 0;
+
+    // Lean trees & leaves toward nearby tornado vortex
+    if (this.tornado.active && !this.demonRealmState.active) {
+      const wx = (tx + 0.5) * TILE_SIZE;
+      const wy = (ty + 0.5) * TILE_SIZE;
+      const tdx = this.tornado.x - wx;
+      const tdy = this.tornado.y - wy;
+      const dSq = tdx * tdx + tdy * tdy;
+      const LEAN_R = 215;
+      if (dSq > 1 && dSq < LEAN_R * LEAN_R) {
+        const d = Math.sqrt(dSq);
+        const pull = Math.pow(1 - d / LEAN_R, 1.25);
+        const dirX = tdx / d;
+        const shudder = Math.sin(this.worldAnimTime * 15 + localPhase) * 1.8 * pull;
+        dx += (dirX * 10.5 * pull + shudder) * strengthScale;
+        dy += (tdy / d) * 2.2 * pull * strengthScale;
+        tilt += dirX * 0.19 * pull * strengthScale;
+      }
+    }
+    const out = this.foliageWindScratch;
+    out.dx = dx;
+    out.dy = dy;
+    out.tilt = tilt;
+    return out;
+  }
+
   private drawTreeCanopy(ctx: CanvasRenderingContext2D, obj: WorldObject): void {
-    const shakeX = obj.shakeTimer > 0 ? Math.sin(obj.shakeTimer * 65) * 2.5 : 0;
+    const shakeX = obj.shakeTimer > 0 ? Math.floor(Math.sin(obj.shakeTimer * 65) * 2.5) : 0;
     const baseX = obj.tx * TILE_SIZE + shakeX;
     const baseY = obj.ty * TILE_SIZE;
     const v = Math.abs(Math.floor(obj.variant || 0));
     const cx = (obj.tx + 0.5) * TILE_SIZE;
     const behindCanopy = this.player.y < baseY + 18 && Math.abs(this.player.x - cx) < 30 && this.player.y > baseY - 46;
-    const windSway = Math.sin(this.worldAnimTime * 1.8 + obj.tx * 0.7 + obj.ty * 0.4) * 1.1;
-    const drawX = Math.round(baseX + windSway);
+    const wind = this.getFoliageWindOffset(obj.tx, obj.ty, 1);
+    const drawX = Math.floor(baseX + wind.dx);
+    const drawY = Math.floor(baseY + wind.dy);
+    const useTilt = !this.lowFx && Math.abs(wind.tilt) > 0.012;
 
-    if (behindCanopy) {
+    if (behindCanopy || useTilt) {
       ctx.save();
-      ctx.globalAlpha = 0.52;
+      if (behindCanopy) ctx.globalAlpha = 0.52;
+      if (useTilt) {
+        const pivotX = baseX + 16;
+        const pivotY = baseY + 10;
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(wind.tilt);
+        ctx.translate(-pivotX, -pivotY);
+      }
     }
 
     if (obj.type === 'oak_tree') {
       const seasonOaks = this.atlas.seasonalOakTree?.[this.season] ?? this.atlas.oakTree;
       const useVariant = obj.variant === 2 && !obj.hasFruit ? 0 : v % seasonOaks.length;
       const img = seasonOaks[useVariant];
-      ctx.drawImage(img, 0, 0, 64, 46, drawX - 16, Math.round(baseY - 40), 64, 46);
+      ctx.drawImage(img, 0, 0, 64, 46, drawX - 16, drawY - 40, 64, 46);
     } else if (obj.type === 'pine_tree') {
       const pines = this.season === 'Winter' && this.atlas.winterPineTree ? this.atlas.winterPineTree : this.atlas.pineTree;
       const img = pines[v % pines.length];
-      ctx.drawImage(img, 0, 0, 56, 54, drawX - 12, Math.round(baseY - 44), 56, 54);
+      ctx.drawImage(img, 0, 0, 56, 54, drawX - 12, drawY - 44, 56, 54);
     }
 
-    if (behindCanopy) ctx.restore();
+    if (behindCanopy || useTilt) ctx.restore();
   }
 
   private drawWorldObject(ctx: CanvasRenderingContext2D, obj: WorldObject, campfireFrame: number, furnaceFrame: number): void {
-    const shakeX = obj.shakeTimer > 0 ? Math.sin(obj.shakeTimer * 65) * 2.5 : 0;
+    const shakeX = obj.shakeTimer > 0 ? Math.floor(Math.sin(obj.shakeTimer * 65) * 2.5) : 0;
     const baseX = obj.tx * TILE_SIZE + shakeX;
     const baseY = obj.ty * TILE_SIZE;
     const v = Math.abs(Math.floor(obj.variant || 0));
 
-    const windSway =
-      obj.type === 'fiber_tuft' || obj.type === 'wildflower'
-        ? Math.sin(this.worldAnimTime * 1.8 + obj.tx * 0.7 + obj.ty * 0.4) * 1.5
+    let windSway = 0;
+    if (obj.type === 'fiber_tuft' || obj.type === 'wildflower') {
+      windSway = this.getFoliageWindOffset(obj.tx, obj.ty, 0.85).dx;
+    } else if (obj.type === 'berry_bush') {
+      windSway = this.weather === 'storm' || this.tornado.active
+        ? this.getFoliageWindOffset(obj.tx, obj.ty, 0.42).dx
         : 0;
-    const drawX = Math.round(baseX + windSway);
+    }
+    const drawX = Math.floor(baseX + windSway);
 
     switch (obj.type) {
       case 'oak_tree': {
@@ -14671,31 +15375,31 @@ export class ElariaEngine {
         const seasonOaks = this.atlas.seasonalOakTree?.[this.season] ?? this.atlas.oakTree;
         const useVariant = obj.variant === 2 && !obj.hasFruit ? 0 : v % seasonOaks.length;
         const img = seasonOaks[useVariant];
-        ctx.drawImage(img, 0, 46, 64, 26, Math.round(baseX) - 16, Math.round(baseY + 6), 64, 26);
+        ctx.drawImage(img, 0, 46, 64, 26, Math.floor(baseX) - 16, Math.floor(baseY + 6), 64, 26);
         break;
       }
       case 'pine_tree': {
         // Trunk & ground shadow layer only (foliage drawn in separate Y-sorted pass)
         const pines = this.season === 'Winter' && this.atlas.winterPineTree ? this.atlas.winterPineTree : this.atlas.pineTree;
         const img = pines[v % pines.length];
-        ctx.drawImage(img, 0, 54, 56, 22, Math.round(baseX) - 12, Math.round(baseY + 10), 56, 22);
+        ctx.drawImage(img, 0, 54, 56, 22, Math.floor(baseX) - 12, Math.floor(baseY + 10), 56, 22);
         break;
       }
       case 'rock':
-        ctx.drawImage(this.atlas.rock[v % this.atlas.rock.length], Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.rock[v % this.atlas.rock.length], Math.floor(baseX), Math.floor(baseY));
         break;
       case 'ore_rock':
-        ctx.drawImage(this.atlas.oreRock[v % this.atlas.oreRock.length], Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.oreRock[v % this.atlas.oreRock.length], Math.floor(baseX), Math.floor(baseY));
         break;
       case 'iron_rock':
-        ctx.drawImage(this.atlas.ironRock[v % this.atlas.ironRock.length], Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.ironRock[v % this.atlas.ironRock.length], Math.floor(baseX), Math.floor(baseY));
         break;
       case 'coal_rock':
-        ctx.drawImage(this.atlas.coalRock[v % this.atlas.coalRock.length], Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.coalRock[v % this.atlas.coalRock.length], Math.floor(baseX), Math.floor(baseY));
         break;
       case 'berry_bush': {
-        const bx = Math.round(baseX);
-        const by = Math.round(baseY);
+        const bx = drawX;
+        const by = Math.floor(baseY);
         ctx.drawImage(obj.hasFruit ? this.atlas.berryBushFull : this.atlas.berryBushEmpty, bx, by);
         if (!this.lowFx) {
           if (this.season === 'Winter') {
@@ -14710,45 +15414,51 @@ export class ElariaEngine {
             ctx.arc(bx + 11, by + 15, 1.8, 0, Math.PI * 2);
             ctx.arc(bx + 22, by + 18, 1.5, 0, Math.PI * 2);
             ctx.fill();
+          } else if (this.season === 'Sakura') {
+            ctx.fillStyle = '#f9a8d4';
+            ctx.fillRect(bx + 9, by + 12, 3, 2);
+            ctx.fillRect(bx + 19, by + 15, 3, 2);
+            ctx.fillStyle = '#fce7f3';
+            ctx.fillRect(bx + 14, by + 10, 2, 2);
           }
         }
         break;
       }
       case 'fiber_tuft':
-        ctx.drawImage(this.atlas.fiberTuft[v % this.atlas.fiberTuft.length], drawX, Math.round(baseY));
+        ctx.drawImage(this.atlas.fiberTuft[v % this.atlas.fiberTuft.length], drawX, Math.floor(baseY));
         break;
       case 'wildflower':
-        ctx.drawImage(this.atlas.wildflower[v % this.atlas.wildflower.length], drawX, Math.round(baseY));
+        ctx.drawImage(this.atlas.wildflower[v % this.atlas.wildflower.length], drawX, Math.floor(baseY));
         break;
       case 'mushroom':
-        ctx.drawImage(this.atlas.mushroom[v % this.atlas.mushroom.length], Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.mushroom[v % this.atlas.mushroom.length], Math.floor(baseX), Math.floor(baseY));
         break;
       case 'log':
-        ctx.drawImage(this.atlas.log, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.log, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'campfire':
-        ctx.drawImage((obj.fuel ?? 0) > 0 ? this.atlas.campfireFrames[campfireFrame % 3] : this.atlas.campfireOut, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage((obj.fuel ?? 0) > 0 ? this.atlas.campfireFrames[campfireFrame % 3] : this.atlas.campfireOut, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'large_bonfire':
-        ctx.drawImage((obj.fuel ?? 0) > 0 ? this.atlas.bonfireFrames[campfireFrame % 3] : this.atlas.bonfireOut, Math.round(baseX - 6), Math.round(baseY - 10));
+        ctx.drawImage((obj.fuel ?? 0) > 0 ? this.atlas.bonfireFrames[campfireFrame % 3] : this.atlas.bonfireOut, Math.floor(baseX - 6), Math.floor(baseY - 10));
         break;
       case 'torch':
-        ctx.drawImage(this.atlas.torchFrames[furnaceFrame % 2], Math.round(baseX), Math.round(baseY - 6));
+        ctx.drawImage(this.atlas.torchFrames[furnaceFrame % 2], Math.floor(baseX), Math.floor(baseY - 6));
         break;
       case 'furnace':
-        ctx.drawImage(this.atlas.furnaceFrames[furnaceFrame % 2], Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.furnaceFrames[furnaceFrame % 2], Math.floor(baseX), Math.floor(baseY));
         break;
       case 'workbench':
-        ctx.drawImage(this.atlas.workbench, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.workbench, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'cooking_station':
-        ctx.drawImage(this.atlas.cookingStation, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.cookingStation, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'wooden_house':
       case 'stone_house':
       case 'abandoned_house': {
-        const hx = Math.round(baseX - 16);
-        const hy = Math.round(baseY - 36);
+        const hx = Math.floor(baseX - 16);
+        const hy = Math.floor(baseY - 36);
         const img =
           obj.type === 'wooden_house'
             ? this.atlas.woodenHouse
@@ -14789,6 +15499,14 @@ export class ElariaEngine {
           ctx.arc(hx + 10, hy + 58, 1.6, 0, Math.PI * 2);
           ctx.arc(hx + 53, hy + 58.5, 1.5, 0, Math.PI * 2);
           ctx.fill();
+        } else if (this.season === 'Sakura') {
+          ctx.fillStyle = '#f9a8d4';
+          ctx.fillRect(hx + 9, hy + 57, 4, 2);
+          ctx.fillRect(hx + 50, hy + 57, 4, 2);
+          ctx.fillRect(hx + 22, hy + 18, 3, 2);
+          ctx.fillStyle = '#fce7f3';
+          ctx.fillRect(hx + 14, hy + 59, 3, 2);
+          ctx.fillRect(hx + 38, hy + 20, 2, 2);
         }
         break;
       }
@@ -14796,11 +15514,11 @@ export class ElariaEngine {
         drawLivestockBarnExterior(ctx, baseX, baseY, this.worldAnimTime, this.season);
         break;
       case 'wooden_fence':
-        ctx.drawImage(this.atlas.woodenFence, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.woodenFence, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'wooden_wall': {
-        const wx = Math.round(baseX);
-        const wy = Math.round(baseY - 2);
+        const wx = Math.floor(baseX);
+        const wy = Math.floor(baseY - 2);
         ctx.drawImage(this.atlas.woodenWall, wx, wy);
         if (!this.lowFx && this.season === 'Winter') {
           ctx.fillStyle = 'rgba(213, 226, 236, 0.82)';
@@ -14811,17 +15529,17 @@ export class ElariaEngine {
         break;
       }
       case 'stone_wall':
-        ctx.drawImage(this.atlas.stoneWall, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.stoneWall, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'wooden_gate':
-        ctx.drawImage(obj.isOpen ? this.atlas.woodenGateOpen : this.atlas.woodenGateClosed, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(obj.isOpen ? this.atlas.woodenGateOpen : this.atlas.woodenGateClosed, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'stone_gate':
-        ctx.drawImage(obj.isOpen ? this.atlas.stoneGateOpen : this.atlas.stoneGateClosed, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(obj.isOpen ? this.atlas.stoneGateOpen : this.atlas.stoneGateClosed, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'watchtower': {
-        const wtx = Math.round(baseX - 12);
-        const wty = Math.round(baseY - 44);
+        const wtx = Math.floor(baseX - 12);
+        const wty = Math.floor(baseY - 44);
         ctx.drawImage(this.atlas.watchtower, wtx, wty);
         if (!this.lowFx && this.season === 'Winter') {
           ctx.strokeStyle = 'rgba(213, 226, 236, 0.88)';
@@ -14836,11 +15554,11 @@ export class ElariaEngine {
         break;
       }
       case 'defensive_spikes':
-        ctx.drawImage(this.atlas.defensiveSpikes, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.defensiveSpikes, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'bench': {
-        const bnx = Math.round(baseX);
-        const bny = Math.round(baseY);
+        const bnx = Math.floor(baseX);
+        const bny = Math.floor(baseY);
         ctx.drawImage(this.atlas.bench, bnx, bny);
         if (!this.lowFx) {
           if (this.season === 'Winter') {
@@ -14854,24 +15572,30 @@ export class ElariaEngine {
             ctx.ellipse(bnx + 22, bny + 16, 2.1, 1.1, 0.35, 0, Math.PI * 2);
             ctx.ellipse(bnx + 11, bny + 26, 1.8, 1.0, -0.3, 0, Math.PI * 2);
             ctx.fill();
+          } else if (this.season === 'Sakura') {
+            ctx.fillStyle = '#f9a8d4';
+            ctx.fillRect(bnx + 19, bny + 15, 3, 2);
+            ctx.fillRect(bnx + 9, bny + 25, 3, 2);
+            ctx.fillStyle = '#fce7f3';
+            ctx.fillRect(bnx + 14, bny + 16, 2, 2);
           }
         }
         break;
       }
       case 'lamp':
-        ctx.drawImage(this.atlas.lamp, Math.round(baseX), Math.round(baseY - 12));
+        ctx.drawImage(this.atlas.lamp, Math.floor(baseX), Math.floor(baseY - 12));
         break;
       case 'chest':
-        ctx.drawImage(this.atlas.chest, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(this.atlas.chest, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'treasure_chest':
-        ctx.drawImage(obj.opened ? this.atlas.treasureOpen : this.atlas.treasureClosed, Math.round(baseX), Math.round(baseY));
+        ctx.drawImage(obj.opened ? this.atlas.treasureOpen : this.atlas.treasureClosed, Math.floor(baseX), Math.floor(baseY));
         break;
       case 'ruin_pillar':
-        ctx.drawImage(this.atlas.ruinPillar, Math.round(baseX - 2), Math.round(baseY - 16));
+        ctx.drawImage(this.atlas.ruinPillar, Math.floor(baseX - 2), Math.floor(baseY - 16));
         break;
       case 'shrine':
-        ctx.drawImage(this.atlas.shrine, Math.round(baseX - 6), Math.round(baseY - 18));
+        ctx.drawImage(this.atlas.shrine, Math.floor(baseX - 6), Math.floor(baseY - 18));
         break;
       case 'signpost':
         ctx.drawImage(this.atlas.signpost, Math.round(baseX), Math.round(baseY));
@@ -15131,6 +15855,7 @@ export class ElariaEngine {
       this.ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
     }
     this.ctx.restore();
+    this.ctx.imageSmoothingEnabled = false;
   }
 
   private checkLandmarkDiscovery(pTx: number, pTy: number): void {
@@ -15610,7 +16335,7 @@ export class ElariaEngine {
       }
     }
 
-    // Trigger odd-day encounter once dusk hits (18:30+ on days 1, 3, 5, 7...)
+    // Trigger odd-day encounter once dusk hits (18:30+ on days 1, 3, 5, 7...) — strictly obeys "1 day 1 rare mob" quota
     if (
       isNight &&
       isOddCalendarDay(this.day) &&
@@ -15618,8 +16343,11 @@ export class ElariaEngine {
       !this.ecosystem.mythicEventActive
     ) {
       this.ecosystem.lastMythicNightDay = this.day;
-      const spawnedKinds = rollOddDayMythicEncounter(this.day, this.ecosystem.villageDefenseScore);
+      const spawnedKinds = this.canSpawnRareMob({ minDayGap: 2 })
+        ? rollOddDayMythicEncounter(this.day, this.ecosystem.villageDefenseScore)?.slice(0, 1) ?? null
+        : null;
       if (spawnedKinds && spawnedKinds.length > 0) {
+        this.recordRareMobSpawn(240);
         this.ecosystem.mythicEventActive = true;
         this.ecosystem.activeMythicKinds = spawnedKinds;
         let hasBanshee = false;
@@ -17899,12 +18627,80 @@ export class ElariaEngine {
     this.emitHud();
   }
 
+  private syncRareSpawnFlagsToCiv(): void {
+    this.civilization.whiteFairySpawnedDay = Math.max(0, Math.floor(this.lastFairyDay));
+    this.civilization.whiteFairyClaimedDay = Math.max(0, Math.floor(this.fairyClaimedDay));
+    this.civilization.lastFairyDay = Math.max(0, Math.floor(this.lastFairyDay));
+    this.civilization.fairyClaimedDay = Math.max(0, Math.floor(this.fairyClaimedDay));
+    this.civilization.fairyRolledDay = Math.max(0, Math.floor(this.fairyRolledDay));
+    this.civilization.fairyEligibleToday = Boolean(this.fairyEligibleToday);
+    this.civilization.rareMobDay = Math.max(0, Math.floor(this.rareMobDay));
+    this.civilization.rareMobSpawnedCount = Math.max(0, Math.min(1, Math.floor(this.rareMobSpawnedCount)));
+    this.civilization.lastRareMobSpawnDay = Math.max(0, Math.floor(this.lastRareMobSpawnDay));
+    this.civilization.lastRareMobCooldownUntil = Math.max(0, Math.round(this.lastRareMobCooldownUntil));
+  }
+
+  private ensureRareMobDaySynced(): void {
+    if (this.rareMobDay !== this.day) {
+      this.rareMobDay = this.day;
+      this.rareMobSpawnedCount = 0;
+      this.syncRareSpawnFlagsToCiv();
+    }
+  }
+
+  private onNewDayRareSpawnRoll(): void {
+    this.rareMobDay = this.day;
+    this.rareMobSpawnedCount = 0;
+    // Peri Mitos Putih: rolled strictly ONCE per day change (never every frame/second)
+    if (this.fairyRolledDay !== this.day) {
+      this.fairyRolledDay = this.day;
+      const lastAnyFairy = Math.max(
+        this.lastFairyDay,
+        this.fairyClaimedDay,
+        this.whiteFairySpawnedDay,
+        this.whiteFairyClaimedDay
+      );
+      const dayGapOk = lastAnyFairy === 0 ? this.day >= 2 : this.day - lastAnyFairy >= 2;
+      this.fairyEligibleToday = dayGapOk && Math.random() < 0.18;
+    }
+    this.syncRareSpawnFlagsToCiv();
+  }
+
+  private canSpawnRareMob(opts?: { minDayGap?: number; chance?: number; ignoreCooldown?: boolean }): boolean {
+    this.ensureRareMobDaySynced();
+    if (this.rareMobSpawnedCount >= 1) return false;
+    const minDayGap = opts?.minDayGap ?? 2;
+    if (this.lastRareMobSpawnDay > 0 && this.day - this.lastRareMobSpawnDay < minDayGap) return false;
+    if (!opts?.ignoreCooldown && this.playTimeSeconds < this.lastRareMobCooldownUntil) return false;
+    if (opts?.chance !== undefined && Math.random() >= opts.chance) return false;
+    return true;
+  }
+
+  private recordRareMobSpawn(cooldownSec = 240): void {
+    this.ensureRareMobDaySynced();
+    this.rareMobSpawnedCount = 1;
+    this.lastRareMobSpawnDay = this.day;
+    this.lastRareMobCooldownUntil = this.playTimeSeconds + cooldownSec;
+    this.syncRareSpawnFlagsToCiv();
+  }
+
+  private getFarthestCornerDistPx(originX: number, originY: number): number {
+    const maxW = this.world.width * TILE_SIZE;
+    const maxH = this.world.height * TILE_SIZE;
+    return Math.max(
+      Math.hypot(originX, originY),
+      Math.hypot(maxW - originX, originY),
+      Math.hypot(originX, maxH - originY),
+      Math.hypot(maxW - originX, maxH - originY)
+    );
+  }
+
   private spawnRareSupernaturalIfDue(): void {
     const lw = this.ensureLivingWorld();
-    // Strictly capped: at most 1 active supernatural creature in the entire world
+    // Strictly capped: at most 1 active supernatural creature & max 1 rare mob per day
     if (lw.supernatural.some((s) => s.active)) return;
     if (this.day < 2) return;
-    if (Math.random() > 0.28) return;
+    if (!this.canSpawnRareMob({ minDayGap: 2, chance: 0.22 })) return;
     const ready = lw.supernatural.filter((s) => this.day - s.lastSeenDay >= s.cooldownDays);
     if (ready.length === 0) return;
     const picked = ready[Math.floor(Math.random() * ready.length)];
@@ -17914,6 +18710,8 @@ export class ElariaEngine {
     const dist = 420 + Math.random() * 240;
     const sx = Math.max(96, Math.min((this.world.width - 4) * TILE_SIZE, this.player.x + Math.cos(angle) * dist));
     const sy = Math.max(96, Math.min((this.world.height - 4) * TILE_SIZE, this.player.y + Math.sin(angle) * dist));
+    if (this.isInSafeZone(sx, sy)) return;
+    this.recordRareMobSpawn(300);
     this.monsters.push({
       id: this.nextMonsterId++,
       kind: picked.kind,
@@ -18189,7 +18987,8 @@ export class ElariaEngine {
 
       if (stagReady) {
         const stagChance = isMysticBiome ? 0.045 : 0.022;
-        if (Math.random() < stagChance) {
+        if (this.canSpawnRareMob({ minDayGap: 2, chance: stagChance })) {
+          this.recordRareMobSpawn(240);
           ms.lastStagSpawnDay = this.day;
           ms.lastStagCooldownUntil = this.playTimeSeconds + STAG_REALTIME_COOLDOWN_SEC;
           const ang = Math.random() * Math.PI * 2;
@@ -20398,9 +21197,11 @@ export class ElariaEngine {
         this.day += 1;
         this.centurySkipProgress += 1;
 
-        // Rotate season smoothly every DAYS_PER_SEASON
+        // Rotate season smoothly every DAYS_PER_SEASON (4 seasons: Spring -> Sakura -> Autumn -> Winter)
         const sIdx = Math.floor((this.day - 1) / DAYS_PER_SEASON) % SEASONS.length;
         this.season = SEASONS[sIdx];
+        this.chunks.setSeason(this.season);
+        if (this.season !== 'Sakura') this.resetSakuraParticles();
 
         // 1) Null-safe Spouse handling (skip completely if empty!)
         const activeSpouseIds = (this.getSpouseIds() ?? []).filter((id): id is string => typeof id === 'string' && id.length > 0);
@@ -20630,7 +21431,12 @@ export class ElariaEngine {
       const sp = 148;
       sr.playerX = Math.max(36, Math.min(684, sr.playerX + (ix / mag) * sp * dt));
       sr.playerY = Math.max(82, Math.min(338, sr.playerY + (iy / mag) * sp * dt));
-      this.player.dir = Math.abs(ix) > Math.abs(iy) ? (ix < 0 ? 'left' : 'right') : iy < 0 ? 'up' : 'down';
+      const desiredDir = this.resolveDominantSpriteDir(ix, iy);
+      if (desiredDir !== this.player.dir && this.playerAnimDirCooldown <= 0) {
+        this.player.dir = desiredDir;
+        this.playerAnimDirCooldown = 0.12;
+      }
+      this.playerAnimDirCooldown = Math.max(0, this.playerAnimDirCooldown - dt);
       this.player.animTime += dt * 7;
     }
 
@@ -21204,6 +22010,39 @@ export class ElariaEngine {
       }
     }
 
+    // Ancient Spirit Gate (Alam Arwah portal) glowing teal-cyan marker
+    if (this.spiritRealm.spiritGatePos) {
+      const gp = this.spiritRealm.spiritGatePos;
+      const gx = (gp.tx + 0.5) * sx;
+      const gy = (gp.ty + 0.5) * sy;
+      const pulse = 0.55 + Math.sin(this.worldAnimTime * 3.8) * 0.35;
+      ctx.save();
+      ctx.strokeStyle = `rgba(94, 234, 212, ${pulse})`;
+      ctx.lineWidth = showFullLabels ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, (showFullLabels ? 8 : 5) + Math.sin(this.worldAnimTime * 3.8) * 1.4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.translate(gx, gy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#062026';
+      ctx.fillRect(showFullLabels ? -5 : -3.5, showFullLabels ? -5 : -3.5, showFullLabels ? 10 : 7, showFullLabels ? 10 : 7);
+      ctx.fillStyle = this.spiritRealm.spiritGateUnlocked ? '#2dd4bf' : '#38bdf8';
+      ctx.fillRect(showFullLabels ? -3.5 : -2.2, showFullLabels ? -3.5 : -2.2, showFullLabels ? 7 : 4.4, showFullLabels ? 7 : 4.4);
+      ctx.restore();
+      if (showFullLabels) {
+        const distTiles = Math.round(
+          Math.hypot(this.player.x / TILE_SIZE - gp.tx, this.player.y / TILE_SIZE - gp.ty)
+        );
+        ctx.font = 'bold 7px "Silkscreen", monospace';
+        ctx.textAlign = 'center';
+        const lbl = `Spirit Gate · ${distTiles}m`;
+        ctx.fillStyle = '#06181e';
+        ctx.fillText(lbl, gx + 1, gy - 10);
+        ctx.fillStyle = '#99f6e4';
+        ctx.fillText(lbl, gx, gy - 11);
+      }
+    }
+
     // Player Dot
     if (this.mapSettings.showPlayer) {
       const px = (this.player.x / TILE_SIZE) * sx;
@@ -21504,7 +22343,7 @@ export class ElariaEngine {
       isNight: isNightHour(this.minute),
       timeSpeed: this.timeSpeed,
       lowFx: this.lowFx,
-      debugColliders: this.debugColliders,
+      sakuraRainEnabled: this.sakuraRainEnabled,
       stage: this.getProgressionStage(),
       biome: biomeAt(this.world, Math.floor(hudBiomePosX / TILE_SIZE), Math.floor(hudBiomePosY / TILE_SIZE)),
       inSafeZone: this.activeInteriorId ? true : this.isInSafeZone(this.player.x, this.player.y),
@@ -21867,48 +22706,39 @@ export class ElariaEngine {
           hasMiniRaft: this.countItem('mini_raft') > 0,
         };
       })(),
-      showPerfOverlay: this.showPerfOverlay,
-      perf: this.showPerfOverlay
-        ? (() => {
-            let vActive = 0;
-            const MID_SQ = 1150 * 1150;
-            for (let i = 0; i < this.village.villagers.length; i++) {
-              const v = this.village.villagers[i];
-              const dx = v.x - this.player.x;
-              const dy = v.y - this.player.y;
-              if (dx * dx + dy * dy <= MID_SQ || this.village.raidActive) vActive++;
-            }
-            this.lastVillagersActive = vActive;
-            const popStats = getWorldPopulationPerfStats();
-            const villReplans = getVillageReplansPerTick();
-            return {
-              fps: this.perfFps,
-              frameMs: this.perfFrameMs,
-              updateMs: this.perfUpdateMs,
-              renderMs: this.perfRenderMs,
-              loadedChunks: this.chunks.loadedCanvasCount,
-              visibleChunks: this.chunks.lastVisibleChunks,
-              totalObjects: this.world.objects.length,
-              visibleObjects: this.chunks.lastVisibleObjects,
-              villagersActive: vActive,
-              villagersTotal: this.village.villagers.length,
-              monstersActive: this.lastMonstersActive,
-              monstersTotal: this.monsters.length,
-              animalsActive: this.lastAnimalsActive,
-              animalsTotal: this.animals.length,
-              crittersActive: this.lastCrittersActive,
-              particlesActive: this.particleCount,
-              particlePoolSize: MAX_PARTICLES,
-              floatingTextsActive: this.floatingTextCount,
-              effectsActive: this.particleCount + this.floatingTextCount + this.heroSkillVfx.length,
-              worldNpcsActive: popStats.activeNpcs,
-              worldNpcsTotal: this.ecosystem.livingWorld?.worldPopulation?.npcs.length ?? 0,
-              pathReplansPerTick: popStats.replansPerTick + villReplans,
-              dropsActive: this.drops.length,
-              biome: biomeAt(this.world, Math.floor(this.player.x / TILE_SIZE), Math.floor(this.player.y / TILE_SIZE)),
-            };
-          })()
-        : undefined,
+      worldId: this.spiritRealm.worldId,
+      spiritRealm: (() => {
+        const sr = this.spiritRealm;
+        const reg = getSpiritRegionAt(this.spiritMap, sr.playerX, sr.playerY);
+        const nearGate = Boolean(
+          sr.worldId === 'overworld' &&
+            isPlayerInSpiritGateInteractZone(sr.spiritGatePos, this.player.x, this.player.y, this.player.dir)
+        );
+        return {
+          active: sr.worldId === 'spirit_realm',
+          worldId: sr.worldId,
+          regionId: reg,
+          regionName: sr.worldId === 'spirit_realm' ? SPIRIT_REGION_LABELS[reg] : 'Hutan Kuno (Overworld)',
+          spiritGateUnlocked: sr.spiritGateUnlocked,
+          spiritEssence: sr.spiritEssence,
+          spiritDay: sr.spiritDay,
+          spiritMinute: sr.spiritMinute,
+          reputation: sr.reputation,
+          tigerAllyUnlocked: sr.tigerAllyUnlocked,
+          palaceUnlocked: sr.palaceUnlocked,
+          bossDefeated: sr.boss.defeated,
+          bossEnding: sr.boss.ending,
+          bossHp: sr.boss.hp,
+          bossMaxHp: sr.boss.maxHp,
+          bossPhase: sr.boss.phase,
+          discoveredZones: [...sr.discoveredZones],
+          quests: sr.quests.map((q) => ({ ...q })),
+          nearGate,
+          isNight: isNightHour(this.minute),
+          modalMode: sr.modalMode,
+          activeNpcId: sr.activeNpcId,
+        };
+      })(),
     });
   }
 
@@ -22026,6 +22856,7 @@ export class ElariaEngine {
       !this.whiteMythicCreature.active ||
       this.whiteMythicCreature.hasGivenItem ||
       this.whiteMythicCreature.interacted ||
+      this.fairyClaimedDay === this.day ||
       this.whiteFairyClaimedDay === this.day
     ) {
       return;
@@ -22033,12 +22864,14 @@ export class ElariaEngine {
     this.whiteMythicCreature.hasGivenItem = true;
     this.whiteMythicCreature.interacted = true;
     this.whiteMythicCreature.fadeOutTimer = 2.0;
+    this.lastFairyDay = this.day;
+    this.fairyClaimedDay = this.day;
+    this.fairyEligibleToday = false;
     this.whiteFairySpawnedDay = this.day;
     this.whiteFairyClaimedDay = this.day;
-    this.civilization.whiteFairySpawnedDay = this.day;
-    this.civilization.whiteFairyClaimedDay = this.day;
     this.whiteMythicCooldown = 180;
     this.civilization.whiteMythicCooldown = 180;
+    this.syncRareSpawnFlagsToCiv();
 
     // Hadiah harian eksklusif Peri Mitos Putih: Traveler Compass
     const rewards: { id: ItemId; count: number; name: string }[] = [
@@ -23327,7 +24160,10 @@ export class ElariaEngine {
       this.updateDemonAbductionCutscene(dt);
       return;
     }
-    // 1) Rare encounter roll (Peri Mitos Putih: far from birth >=65% radius, max 1x/day, 3% per check; Mountain Sage 0.001% in mountain)
+    // 1) Rare encounter check:
+    //    - Peri Mitos Putih: rolled ONCE per day change (18% chance, min 2-day cooldown),
+    //      strictly >= 70% farthest map corner distance from birth, never near safe zone/main gate.
+    //    - Mountain Sage: ultra-rare 0.001% mountain spawn obeying the shared 1-per-day rare quota.
     this.rareEncounterAccum += dt;
     if (this.rareEncounterAccum >= 1.5) {
       this.rareEncounterAccum = 0;
@@ -23340,50 +24176,70 @@ export class ElariaEngine {
       }
       const birthX = this.initialSpawn?.x ?? this.world.spawnX;
       const birthY = this.initialSpawn?.y ?? this.world.spawnY;
-      const mapRadiusTiles = Math.min(this.world.width, this.world.height) * 0.5;
-      const minBirthDistPx = Math.round(mapRadiusTiles * 0.65) * TILE_SIZE;
+      const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+      const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+      const farthestDistPx = this.getFarthestCornerDistPx(birthX, birthY);
+      const minBirthDistPx = farthestDistPx * 0.7;
+      const minGateDistPx = 18 * TILE_SIZE;
       const distFromBirth = Math.hypot(this.player.x - birthX, this.player.y - birthY);
+      const distFromVillage = Math.hypot(this.player.x - vilX, this.player.y - vilY);
+      const lastAnyFairy = Math.max(
+        this.lastFairyDay,
+        this.fairyClaimedDay,
+        this.whiteFairySpawnedDay,
+        this.whiteFairyClaimedDay
+      );
+      const fairyGapOk = lastAnyFairy === 0 ? this.day >= 2 : this.day - lastAnyFairy >= 2;
       if (
         !this.activeInteriorId &&
         !this.whiteMythicCreature.active &&
-        this.whiteFairySpawnedDay !== this.day &&
-        this.whiteFairyClaimedDay !== this.day &&
+        this.fairyEligibleToday &&
+        this.lastFairyDay !== this.day &&
+        this.fairyClaimedDay !== this.day &&
+        fairyGapOk &&
         distFromBirth >= minBirthDistPx &&
+        distFromVillage >= minGateDistPx &&
         !this.isInSafeZone(this.player.x, this.player.y)
       ) {
-        // Rare 3% periodic roll when far from birth & eligible today
-        if (Math.random() < 0.03) {
-          const safe = this.findSafeTeleportSpot(
-            this.player.x + (Math.random() - 0.5) * 160,
-            this.player.y + (Math.random() - 0.5) * 160
-          );
-          if (
-            !this.isInSafeZone(safe.x, safe.y) &&
-            Math.hypot(safe.x - birthX, safe.y - birthY) >= minBirthDistPx * 0.9
-          ) {
-            this.whiteFairySpawnedDay = this.day;
-            this.civilization.whiteFairySpawnedDay = this.day;
-            this.whiteMythicCreature = {
-              active: true,
-              x: safe.x,
-              y: safe.y,
-              life: 0,
-              maxLife: 45,
-              alpha: 1,
-              animTime: 0,
-              interacted: false,
-              hasGivenItem: false,
-              fadeOutTimer: 0,
-            };
-            this.showToast('Cahaya putih murni! Peri Mitos Putih muncul di kejauhan.');
-            void this.saveGame();
-          }
+        const safe = this.findSafeTeleportSpot(
+          this.player.x + (Math.random() - 0.5) * 160,
+          this.player.y + (Math.random() - 0.5) * 160
+        );
+        if (
+          !this.isInSafeZone(safe.x, safe.y) &&
+          Math.hypot(safe.x - birthX, safe.y - birthY) >= minBirthDistPx * 0.96 &&
+          Math.hypot(safe.x - vilX, safe.y - vilY) >= minGateDistPx
+        ) {
+          this.lastFairyDay = this.day;
+          this.whiteFairySpawnedDay = this.day;
+          this.fairyEligibleToday = false;
+          this.syncRareSpawnFlagsToCiv();
+          this.whiteMythicCreature = {
+            active: true,
+            x: safe.x,
+            y: safe.y,
+            life: 0,
+            maxLife: 45,
+            alpha: 1,
+            animTime: 0,
+            interacted: false,
+            hasGivenItem: false,
+            fadeOutTimer: 0,
+          };
+          this.showToast('Cahaya putih murni! Peri Mitos Putih muncul di kejauhan.');
+          void this.saveGame();
         }
       }
-      if (!this.mountainSage.active && !this.mountainTeleportUnlocked && curBiome === 'mountain') {
-        // Exact 0.001% mountain spawn probability
-        if (Math.random() < 0.00001) {
+      if (
+        !this.mountainSage.active &&
+        !this.mountainTeleportUnlocked &&
+        curBiome === 'mountain' &&
+        !this.isInSafeZone(this.player.x, this.player.y)
+      ) {
+        // Exact 0.001% mountain spawn probability + respects daily rare quota
+        if (this.canSpawnRareMob({ minDayGap: 1, chance: 0.00001 })) {
           const safe = this.findSafeTeleportSpot(this.player.x + 68, this.player.y - 36);
+          this.recordRareMobSpawn(240);
           this.mountainSage = { active: true, x: safe.x, y: safe.y, life: 0, maxLife: 55, animTime: 0, interacted: false };
           this.showToast('Sosok misterius menjaga Gerbang Iblis di gunung! Dekati & tekan E.');
         }
@@ -25398,6 +26254,32 @@ export class ElariaEngine {
     if (changed > 0) {
       this.minimapDirty = true;
     }
+    // Keep 2–3 tiles directly in front of every village building door free of regrown soft props
+    for (let i = 0; i < this.village.buildings.length; i++) {
+      const b = this.village.buildings[i];
+      for (let dy = 1; dy <= 3; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const tx = b.tx + dx;
+          const ty = b.ty + dy;
+          if (tx < 1 || ty < 1 || tx >= this.world.width - 1 || ty >= this.world.height - 1) continue;
+          const oid = this.world.objectGrid[ty * this.world.width + tx];
+          if (oid === -1) continue;
+          const obj = this.objectById.get(oid);
+          if (
+            obj &&
+            (obj.type === 'oak_tree' ||
+              obj.type === 'pine_tree' ||
+              obj.type === 'berry_bush' ||
+              obj.type === 'fiber_tuft' ||
+              obj.type === 'wildflower' ||
+              obj.type === 'rock' ||
+              obj.type === 'log')
+          ) {
+            this.destroyObject(obj);
+          }
+        }
+      }
+    }
     this.chunks.setRoadMask(buildRoadMask(this.roadNetwork, this.world.width, this.world.height));
     this.ensureRoadMerchants();
   }
@@ -25858,7 +26740,7 @@ export class ElariaEngine {
     if (!this.activeInteriorId) {
       const pdSq = (this.player.x - this.tornado.x) ** 2 + (this.player.y - this.tornado.y) ** 2;
       if (pdSq <= rSq && !this.tornado.entityHitCooldowns.has('player')) {
-        this.tornado.entityHitCooldowns.set('player', 1.45);
+        this.tornado.entityHitCooldowns.set('player', 1.55);
         const hasCloak = this.countItem('storm_cloak') > 0 || this.equipment.armor?.item === 'storm_cloak';
         const hasDimCharm = this.countItem('dimension_charm') > 0;
         let rawDmg = hasCloak ? 5 : 11;
@@ -25868,9 +26750,37 @@ export class ElariaEngine {
           color: hasDimCharm ? '#a5b4fc' : '#93c5fd',
           source: 'environment',
         });
-        const pushAng = Math.atan2(this.player.y - this.tornado.y, this.player.x - this.tornado.x);
-        this.player.x += Math.cos(pushAng) * 14;
-        this.player.y += Math.sin(pushAng) * 14;
+        const vec = this.getTornadoThrowVector(this.player.x, this.player.y);
+        this.player.sitting = false;
+        this.player.fishingTimer = 0;
+        this.player.fishingTarget = null;
+        this.player.knockbackDuration = 0.42;
+        this.player.knockbackTimer = 0.42;
+        this.player.knockbackVx = vec.ux * 235;
+        this.player.knockbackVy = vec.uy * 235;
+        this.player.knockbackDirX = vec.ux;
+        this.player.knockbackDirY = vec.uy;
+        this.player.dir = vec.dir;
+        this.shakeTimer = Math.max(this.shakeTimer, 0.2);
+        this.shakeStrength = Math.max(this.shakeStrength, 4.2);
+        this.spawnParticles(this.player.x, this.player.y, '#cbd5e1', 6, 62);
+      }
+    }
+
+    if (!this.elderDead) {
+      const rdx = this.npc.x - this.tornado.x;
+      const rdy = this.npc.y - this.tornado.y;
+      if (rdx * rdx + rdy * rdy <= rSq && !this.tornado.entityHitCooldowns.has('rowan')) {
+        this.tornado.entityHitCooldowns.set('rowan', 2.0);
+        const vec = this.getTornadoThrowVector(this.npc.x, this.npc.y);
+        this.npc.knockbackDuration = 0.46;
+        this.npc.knockbackTimer = 0.46;
+        this.npc.knockbackVx = vec.ux * 195;
+        this.npc.knockbackVy = vec.uy * 195;
+        this.npc.knockbackDirX = vec.ux;
+        this.npc.knockbackDirY = vec.uy;
+        this.npc.dir = vec.dir;
+        this.spawnParticles(this.npc.x, this.npc.y, '#cbd5e1', 4, 48);
       }
     }
 
@@ -25881,20 +26791,165 @@ export class ElariaEngine {
       if (dSq > rSq) continue;
       const mk = `m_${m.id}`;
       if (this.tornado.entityHitCooldowns.has(mk)) continue;
-      this.tornado.entityHitCooldowns.set(mk, 1.6);
+      this.tornado.entityHitCooldowns.set(mk, 1.65);
       m.hp = Math.max(1, m.hp - 12);
-      m.hurtTimer = 0.2;
+      m.hurtTimer = Math.max(m.hurtTimer, 0.3);
+      m.stunTimer = Math.max(m.stunTimer ?? 0, 0.52);
+      const vec = this.getTornadoThrowVector(m.x, m.y);
+      m.knockbackDuration = 0.44;
+      m.knockbackTimer = 0.44;
+      m.knockbackVx = vec.ux * 215;
+      m.knockbackVy = vec.uy * 215;
+      m.knockbackDirX = vec.ux;
+      m.knockbackDirY = vec.uy;
+      m.dir = vec.dir;
+      this.spawnParticles(m.x, m.y, '#cbd5e1', 4, 52);
     }
     for (let i = 0; i < this.village.villagers.length; i++) {
       const v = this.village.villagers[i];
-      if (v.hp <= 0) continue;
+      if (v.hp <= 0 || v.isIndoors) continue;
       const dSq = (v.x - this.tornado.x) ** 2 + (v.y - this.tornado.y) ** 2;
       if (dSq > rSq) continue;
       const vk = `v_${v.id}`;
       if (this.tornado.entityHitCooldowns.has(vk)) continue;
       this.tornado.entityHitCooldowns.set(vk, 2.0);
       v.hp = Math.max(Math.round(v.maxHp * 0.35), v.hp - 8);
+      v.panicTimer = Math.max(v.panicTimer ?? 0, 2.5);
+      const vec = this.getTornadoThrowVector(v.x, v.y);
+      v.knockbackDuration = 0.46;
+      v.knockbackTimer = 0.46;
+      v.knockbackVx = vec.ux * 195;
+      v.knockbackVy = vec.uy * 195;
+      v.knockbackDirX = vec.ux;
+      v.knockbackDirY = vec.uy;
+      v.dir = vec.dir;
+      this.knockedBackVillagers.add(v);
+      this.spawnParticles(v.x, v.y, '#cbd5e1', 4, 48);
     }
+  }
+
+  private syncWeatherAudioNow(): void {
+    sound.syncWeatherAmbience({
+      weather: this.weather,
+      isIndoor: Boolean(this.activeInteriorId),
+      paused: this.mode !== 'PLAYING',
+      lowFx: this.lowFx,
+      tornadoActive: this.tornado.active && !this.demonRealmState.active,
+    });
+  }
+
+  private resolveDominantSpriteDir(vx: number, vy: number): Direction {
+    if (Math.abs(vy) >= Math.abs(vx) * 0.72) {
+      return vy < 0 ? 'up' : 'down';
+    }
+    return vx < 0 ? 'left' : 'right';
+  }
+
+  private getTornadoThrowVector(ex: number, ey: number): { ux: number; uy: number; dir: Direction } {
+    const dx = ex - this.tornado.x;
+    const dy = ey - this.tornado.y;
+    const baseAng = Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : Math.random() * Math.PI * 2;
+    // Outward push blended with slight tangential swirl so entities are visibly thrown away
+    const pushAng = baseAng + 0.38;
+    const ux = Math.cos(pushAng);
+    const uy = Math.sin(pushAng);
+    const dir = this.resolveDominantSpriteDir(ux, uy);
+    return { ux, uy, dir };
+  }
+
+  private isEntityTileBlocked(x: number, y: number): boolean {
+    const tx = Math.floor(x / TILE_SIZE);
+    const ty = Math.floor(y / TILE_SIZE);
+    if (tx < 2 || ty < 2 || tx >= this.world.width - 2 || ty >= this.world.height - 2) return true;
+    const idx = ty * this.world.width + tx;
+    if (isWaterTile(this.world.tiles[idx])) return true;
+    const objId = this.world.objectGrid[idx];
+    if (objId !== -1) {
+      const obj = this.objectById.get(objId);
+      if (obj && obj.solid) return true;
+    }
+    return false;
+  }
+
+  private moveEntityWithSafeSlide(ent: { x: number; y: number }, dx: number, dy: number): void {
+    const nx = ent.x + dx;
+    if (dx !== 0 && !this.isEntityTileBlocked(nx, ent.y)) {
+      ent.x = nx;
+    }
+    const ny = ent.y + dy;
+    if (dy !== 0 && !this.isEntityTileBlocked(ent.x, ny)) {
+      ent.y = ny;
+    }
+  }
+
+  private nudgePlayerOutOfSolidIfNeeded(): void {
+    if (this.activeInteriorId || !this.isSolidAt(this.player.x, this.player.y)) return;
+    for (let rad = 4; rad <= 20; rad += 4) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const tx = this.player.x + Math.cos(a) * rad;
+        const ty = this.player.y + Math.sin(a) * rad;
+        if (!this.isSolidAt(tx, ty)) {
+          this.player.x = tx;
+          this.player.y = ty;
+          return;
+        }
+      }
+    }
+  }
+
+  private updateVillagerKnockbacks(dt: number): void {
+    for (const v of Array.from(this.knockedBackVillagers)) {
+      const rem = v.knockbackTimer ?? 0;
+      if (rem <= 0) {
+        v.knockbackVx = 0;
+        v.knockbackVy = 0;
+        this.knockedBackVillagers.delete(v);
+        continue;
+      }
+      const kbDur = Math.max(0.05, v.knockbackDuration ?? 0.46);
+      const nextKb = Math.max(0, rem - dt);
+      v.knockbackTimer = nextKb;
+      const ease = 0.28 + 0.72 * (nextKb / kbDur);
+      this.moveEntityWithSafeSlide(v, (v.knockbackVx ?? 0) * ease * dt, (v.knockbackVy ?? 0) * ease * dt);
+      if (nextKb <= 0) {
+        v.knockbackVx = 0;
+        v.knockbackVy = 0;
+        this.knockedBackVillagers.delete(v);
+      }
+    }
+  }
+
+  private drawWithKnockbackTransform(
+    ctx: CanvasRenderingContext2D,
+    anchorX: number,
+    anchorY: number,
+    timer: number | undefined,
+    duration: number | undefined,
+    dirX: number | undefined,
+    drawFn: () => void,
+    flipHorizOnLeft = false
+  ): void {
+    if (!timer || timer <= 0) {
+      drawFn();
+      return;
+    }
+    const dur = Math.max(0.05, duration ?? 0.44);
+    const p = Math.min(1, timer / dur);
+    const arc = Math.sin(p * Math.PI);
+    const liftY = -arc * 5.5;
+    const signX = (dirX ?? 1) >= 0 ? 1 : -1;
+    const tilt = signX * arc * 0.28;
+    const sx = (flipHorizOnLeft && signX < 0 ? -1 : 1) * (1 + arc * 0.1);
+    const sy = 1 - arc * 0.08;
+
+    ctx.save();
+    ctx.translate(anchorX, anchorY + liftY);
+    ctx.rotate(tilt);
+    ctx.scale(sx, sy);
+    ctx.translate(-anchorX, -anchorY);
+    drawFn();
+    ctx.restore();
   }
 
   public buyLivestockSeed(species: BarnAnimalSpecies, isExotic = false): boolean {
@@ -26564,5 +27619,783 @@ export class ElariaEngine {
     }
     this.showToast('Tidak ada daging di inventory!');
     return false;
+  }
+
+  // ============================================================
+  // ALAM ARWAH (SPIRIT REALM) EXPANSION METHODS
+  // ============================================================
+
+  private ensureSpiritGateReady(): void {
+    const gp = this.spiritRealm.spiritGatePos;
+    const isValid =
+      gp &&
+      gp.tx >= 4 &&
+      gp.ty >= 4 &&
+      gp.tx < this.world.width - 4 &&
+      gp.ty < this.world.height - 4 &&
+      !isWaterTile(this.world.tiles[gp.ty * this.world.width + gp.tx]);
+    if (!isValid) {
+      this.spiritRealm.spiritGatePos = findSpiritGateTileInAncientForest(this.world);
+    }
+    if (!this.spiritRealm.overworldGateDropsSeeded && this.spiritRealm.spiritGatePos) {
+      this.seedSpiritGateDrops();
+    }
+  }
+
+  private seedSpiritGateDrops(): void {
+    const gp = this.spiritRealm.spiritGatePos;
+    if (!gp) return;
+    const gx = (gp.tx + 0.5) * TILE_SIZE;
+    const gy = (gp.ty + 0.5) * TILE_SIZE;
+    // Place discoverable ritual offerings around the Ancient Forest gate so players can unlock legitimately
+    this.spawnDrop('ancient_stone', 5, gx - 54, gy + 28, 0.2);
+    this.spawnDrop('jasmine_flower', 3, gx + 54, gy + 24, 0.2);
+    this.spawnDrop('incense', 2, gx - 32, gy + 66, 0.2);
+    this.spawnDrop('spirit_mustika', 1, gx + 28, gy + 64, 0.2);
+    this.spiritRealm.overworldGateDropsSeeded = true;
+  }
+
+  private updateSpiritRealm(dt: number): void {
+    const sr = this.spiritRealm;
+    this.prevSpiritPlayerX = sr.playerX;
+    this.prevSpiritPlayerY = sr.playerY;
+    if (this.player.invulnTimer > 0) this.player.invulnTimer = Math.max(0, this.player.invulnTimer - dt);
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    if (this.player.interactCooldown > 0) this.player.interactCooldown = Math.max(0, this.player.interactCooldown - dt);
+    if (this.player.swingTimer > 0) this.player.swingTimer = Math.max(0, this.player.swingTimer - dt);
+    this.decayScreenShake(dt);
+    this.worldAnimTime += dt;
+
+    // Pause movement & combat while Spirit Realm dialog/shop/boss/journal modal is open
+    if (sr.modalMode !== 'none' || this.modalOpen) {
+      this.player.moving = false;
+      return;
+    }
+
+    let ix = this.touchVec.x;
+    let iy = this.touchVec.y;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    const mag = Math.hypot(ix, iy);
+    const moveX = mag > 0.01 ? ix / mag : 0;
+    const moveY = mag > 0.01 ? iy / mag : 0;
+    if (mag > 0.01) {
+      const desiredDir = this.resolveDominantSpriteDir(moveX, moveY);
+      if (desiredDir !== this.player.dir && this.playerAnimDirCooldown <= 0) {
+        this.player.dir = desiredDir;
+        this.playerAnimDirCooldown = 0.12;
+      }
+      this.playerAnimDirCooldown = Math.max(0, this.playerAnimDirCooldown - dt);
+      this.player.moving = true;
+      this.player.animTime += dt * 7;
+    } else {
+      this.player.moving = false;
+    }
+
+    const hasWaterWeakness =
+      this.countItem('water_ward_flask') > 0 ||
+      this.countItem('watering_can') > 0;
+
+    stepSpiritRealm(this.spiritMap, sr, this.spiritProjectiles, this.spiritParticles, {
+      player: this.player,
+      dt,
+      animTime: this.worldAnimTime,
+      moveX: this.modalOpen ? 0 : moveX,
+      moveY: this.modalOpen ? 0 : moveY,
+      hasWaterWeakness,
+      onDamagePlayer: (dmg, label) => {
+        if (this.player.invulnTimer > 0) return;
+        this.player.invulnTimer = 0.65;
+        const ward = this.countItem('spirit_amulet') > 0 ? 0.72 : 1;
+        const finalDmg = Math.max(2, Math.round(dmg * ward));
+        this.player.hp = Math.max(0, this.player.hp - finalDmg);
+        this.shakeTimer = 0.18;
+        this.shakeStrength = 3;
+        sound.playHit();
+        this.spawnFloatingText(this.player.x, this.player.y - 24, `-${finalDmg}`, '#fb7185');
+        this.showToast(`Terkena ${label} (-${finalDmg} HP)`);
+        if (this.player.hp <= 0) {
+          this.player.hp = Math.max(25, Math.round(this.player.maxHp * 0.4));
+          this.exitSpiritRealm('Kesadaranmu terlempar kembali ke Dunia Manusia!');
+        }
+      },
+      onStealFood: () => {
+        const foods: ItemId[] = ['berry', 'carrot', 'apple', 'cooked_fish', 'cooked_meat'];
+        for (const f of foods) {
+          if (this.countItem(f) > 0) {
+            this.consumeItem(f, 1);
+            this.showToast(`Genderuwo mencuri 1 ${ITEMS[f].name}!`);
+            return;
+          }
+        }
+      },
+      onGrantItem: (item, count) => {
+        this.addItem(item, count, false);
+      },
+      onToast: (msg) => this.showToast(msg),
+      onKuntilanakSound: () => sound.playKuntilanakChime(),
+      onBossRoar: () => sound.playSpiritBossRoar(),
+      onHarvestSound: () => sound.playSpiritHarvest(),
+      onDiscoverRegion: (region) => {
+        sound.playSpiritHarvest();
+        sr.spiritEssence += 10;
+        this.showToast(`Wilayah baru ditemukan: ${SPIRIT_REGION_LABELS[region]} (+10 Essence)`);
+      },
+    });
+
+    // Keep player.x/y mirrored only for floating text & HUD consistency inside realm
+    this.player.x = sr.playerX;
+    this.player.y = sr.playerY;
+
+    // Keep USE button target & Spirit Realm HUD synced live while moving
+    this.currentTarget = this.findSpiritRealmInteractTarget();
+    this.currentAttackTarget = null;
+    this.hudEmitAccum += dt;
+    const emitInterval = this.modalOpen || sr.modalMode !== 'none' ? 0.25 : 0.22;
+    if (this.hudEmitAccum >= emitInterval) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
+  private findSpiritRealmInteractTarget(): TargetInfo | null {
+    const sr = this.spiritRealm;
+    if (sr.modalMode !== 'none') return null;
+    const px = sr.playerX;
+    const py = sr.playerY;
+
+    // 1. PRIORITY: Spirit NPCs within interactRadius * 1.6 (48 * 1.6 ≈ 77px)
+    const npcInteractRange = Math.round(48 * 1.6);
+    const npcList = Array.isArray(sr.npcs) ? sr.npcs : [];
+    let closestNpc: (typeof npcList)[number] | null = null;
+    let closestDist = npcInteractRange + 1;
+    for (let i = 0; i < npcList.length; i++) {
+      const npc = npcList[i];
+      if (!npc || !npc.id) continue;
+      const d = Math.hypot(px - npc.x, py - npc.y);
+      if (d <= npcInteractRange && d < closestDist) {
+        closestDist = d;
+        closestNpc = npc;
+      }
+    }
+    if (closestNpc) {
+      const isMerchant = closestNpc.id === 'spirit_merchant';
+      return {
+        objectId: null,
+        tx: Math.floor(closestNpc.x / TILE_SIZE),
+        ty: Math.floor(closestNpc.y / TILE_SIZE),
+        label: isMerchant ? `Dagang · ${closestNpc.name}` : `Bicara · ${closestNpc.name}`,
+        shortLabel: isMerchant ? 'Dagang' : 'Bicara',
+        actionType: 'npc',
+      };
+    }
+
+    // 2. Return Portal in Spirit Forest (tight threshold radius)
+    if (
+      isPlayerInSpiritGateInteractZone(
+        { tx: this.spiritMap.portalTx, ty: this.spiritMap.portalTy },
+        px,
+        py,
+        this.player.dir
+      )
+    ) {
+      return {
+        objectId: null,
+        tx: this.spiritMap.portalTx,
+        ty: this.spiritMap.portalTy,
+        label: 'Kembali ke Dunia Manusia',
+        shortLabel: 'Keluar',
+        actionType: 'exit_door',
+      };
+    }
+
+    // 3. Boss (Sang Prabu Tanpa Nama)
+    if (sr.palaceUnlocked && !sr.boss.defeated && Math.hypot(px - sr.boss.x, py - sr.boss.y) <= 84) {
+      return {
+        objectId: null,
+        tx: Math.floor(sr.boss.x / TILE_SIZE),
+        ty: Math.floor(sr.boss.y / TILE_SIZE),
+        label: 'Hadapi Sang Prabu',
+        shortLabel: 'Prabu',
+        actionType: 'npc',
+      };
+    }
+
+    // 4. Silent Palace seal gate
+    const pgX = (this.spiritMap.palaceGateTx + 0.5) * TILE_SIZE;
+    const pgY = (this.spiritMap.palaceGateTy + 0.5) * TILE_SIZE;
+    if (!sr.palaceUnlocked && Math.hypot(px - pgX, py - pgY) <= 72) {
+      return {
+        objectId: null,
+        tx: this.spiritMap.palaceGateTx,
+        ty: this.spiritMap.palaceGateTy,
+        label: 'Buka Segel Istana Sunyi',
+        shortLabel: 'Segel',
+        actionType: 'enter_door',
+      };
+    }
+
+    // 5. Ancient Ruins chests
+    for (const p of this.spiritMap.props) {
+      if (p.kind !== 'ruin_chest' || !p.id) continue;
+      if (sr.lootedRuins.includes(p.id)) continue;
+      if (Math.hypot(px - (p.tx + 0.5) * TILE_SIZE, py - (p.ty + 0.5) * TILE_SIZE) <= 48) {
+        return {
+          objectId: null,
+          tx: p.tx,
+          ty: p.ty,
+          label: 'Buka Peti Reruntuhan',
+          shortLabel: 'Buka',
+          actionType: 'chest',
+        };
+      }
+    }
+
+    // 6. Lore Monolith
+    const mlX = (this.spiritMap.monolithTx + 0.5) * TILE_SIZE;
+    const mlY = (this.spiritMap.monolithTy + 0.5) * TILE_SIZE;
+    if (Math.hypot(px - mlX, py - mlY) <= 48) {
+      return {
+        objectId: null,
+        tx: this.spiritMap.monolithTx,
+        ty: this.spiritMap.monolithTy,
+        label: 'Baca Prasasti Cermin',
+        shortLabel: 'Baca',
+        actionType: 'npc',
+      };
+    }
+
+    // 7. Spirit Fishing Pier
+    const fpX = (this.spiritMap.fishingSpotTx + 0.5) * TILE_SIZE;
+    const fpY = (this.spiritMap.fishingSpotTy + 0.5) * TILE_SIZE;
+    if (Math.hypot(px - fpX, py - fpY) <= 58) {
+      return {
+        objectId: null,
+        tx: this.spiritMap.fishingSpotTx,
+        ty: this.spiritMap.fishingSpotTy,
+        label: 'Memancing di Danau Cermin',
+        shortLabel: 'Pancing',
+        actionType: 'fish',
+      };
+    }
+
+    // 8. Gather nodes
+    for (const gn of sr.gatherNodes) {
+      if (!gn.ready) continue;
+      if (Math.hypot(px - (gn.tx + 0.5) * TILE_SIZE, py - (gn.ty + 0.5) * TILE_SIZE) <= 44) {
+        return {
+          objectId: null,
+          tx: gn.tx,
+          ty: gn.ty,
+          label: `Petik ${ITEMS[gn.item]?.name ?? gn.item}`,
+          shortLabel: 'Petik',
+          actionType: 'harvest',
+        };
+      }
+    }
+
+    // 9. Spirit Farming plots
+    for (const fp of sr.farmPlots) {
+      if (Math.hypot(px - (fp.tx + 0.5) * TILE_SIZE, py - (fp.ty + 0.5) * TILE_SIZE) <= 30) {
+        const label =
+          fp.cropItem && fp.progress >= 1
+            ? 'Panen Tanaman Roh'
+            : !fp.cropItem
+              ? 'Tanam Benih Roh'
+              : 'Siram Tanaman Roh';
+        return {
+          objectId: null,
+          tx: fp.tx,
+          ty: fp.ty,
+          label,
+          shortLabel: fp.cropItem && fp.progress >= 1 ? 'Panen' : !fp.cropItem ? 'Tanam' : 'Siram',
+          actionType: 'harvest',
+        };
+      }
+    }
+
+    return null;
+  }
+
+  private renderSpiritRealm(ctx: CanvasRenderingContext2D): void {
+    const sr = this.spiritRealm;
+    const swingProg =
+      this.player.swingTimer > 0
+        ? 1 - this.player.swingTimer / Math.max(0.01, this.player.swingDuration)
+        : 0;
+    ctx.imageSmoothingEnabled = false;
+    const hasSpiritShake =
+      Number.isFinite(this.shakeTimer) &&
+      Number.isFinite(this.shakeStrength) &&
+      this.shakeTimer > 0 &&
+      this.shakeStrength >= 0.5;
+    const sShakeX = hasSpiritShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
+    const sShakeY = hasSpiritShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
+    const interpSpiritX = this.prevSpiritPlayerX + (sr.playerX - this.prevSpiritPlayerX) * this.renderAlpha;
+    const interpSpiritY = this.prevSpiritPlayerY + (sr.playerY - this.prevSpiritPlayerY) * this.renderAlpha;
+    renderSpiritRealmWorld(
+      ctx,
+      this.viewWidth,
+      this.viewHeight,
+      this.pixelScale,
+      this.spiritMap,
+      sr,
+      this.spiritChunkCache,
+      this.spiritProjectiles,
+      this.spiritParticles,
+      this.worldAnimTime,
+      this.lowFx,
+      (px, py) => {
+        drawPlayerSprite(
+          ctx,
+          px,
+          py + 6,
+          this.player.dir,
+          this.player.animTime,
+          this.player.moving,
+          this.player.appearance,
+          swingProg,
+          this.player.swingKind,
+          1,
+          false,
+          false,
+          false,
+          false
+        );
+      },
+      sShakeX,
+      sShakeY,
+      this.season === 'Sakura' && this.sakuraRainEnabled,
+      this.perfFps,
+      this.dpr,
+      interpSpiritX,
+      interpSpiritY
+    );
+
+    // Compact lightweight region & 3x Spirit Time badge (canvas-drawn, zero React overhead per frame)
+    const reg = getSpiritRegionAt(this.spiritMap, sr.playerX, sr.playerY);
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 19, 26, 0.72)';
+    ctx.fillRect(Math.round(this.viewWidth / 2 - 118), 8, 236, 20);
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(this.viewWidth / 2 - 118), 8, 236, 20);
+    ctx.fillStyle = '#99f6e4';
+    ctx.font = 'bold 9px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `${SPIRIT_REGION_LABELS[reg].split(' (')[0]} • H${sr.spiritDay} ${formatGameTime(sr.spiritMinute)} (3×)`,
+      Math.round(this.viewWidth / 2),
+      21
+    );
+    ctx.restore();
+  }
+
+  private handleSpiritRealmAttack(): boolean {
+    const sr = this.spiritRealm;
+    const weaponDef = this.equipment.weapon ? ITEMS[this.equipment.weapon.item] : null;
+    const rawDmg = (weaponDef?.damage ?? 12) + (this.skills.combat.level - 1) * 3;
+    const bonus = this.countItem('soul_kris') > 0 ? 18 : this.countItem('banaspati_blade') > 0 ? 24 : 0;
+    const hasWaterWeakness =
+      this.countItem('water_ward_flask') > 0 ||
+      this.countItem('watering_can') > 0;
+    const hit = attackInSpiritRealm(
+      sr,
+      rawDmg + bonus,
+      hasWaterWeakness,
+      (m, def) => {
+        sound.playSpiritHarvest();
+        for (const d of def.dropTable) {
+          if (Math.random() <= d.chance) {
+            const qty = d.min + Math.floor(Math.random() * (d.max - d.min + 1));
+            this.addItem(d.item, qty, false);
+          }
+        }
+        sr.reputation = Math.min(100, sr.reputation + (m.kind === 'spirit_guardian' ? 12 : 3));
+        this.advanceSpiritQuest('q_guardian_key', m.kind === 'spirit_guardian' ? 1 : 0);
+        this.advanceSpiritQuest('q_child_tiger', m.kind === 'siluman_harimau' ? 1 : 0);
+        if (m.kind === 'siluman_harimau') {
+          sr.tigerAllyUnlocked = true;
+          this.showToast('Siluman Harimau mengakui kekuatanmu dan siap menjadi sekutu!');
+        } else {
+          this.showToast(`Mengalahkan ${def.name} (+${def.essenceReward} Spirit Essence)`);
+        }
+      },
+      () => {
+        sound.playSpiritBossRoar();
+        this.addItem('prabu_crown', 1, false);
+        sr.spiritEssence += 150;
+        sr.reputation = Math.min(100, sr.reputation + 20);
+        this.showToast('ENDING B (BERMUSUHAN): Sang Prabu Tanpa Nama berhasil dikalahkan! (+Mahkota Prabu)');
+        void this.saveGame();
+      },
+      (msg) => this.showToast(msg)
+    );
+    if (hit) sound.playHit();
+    return hit;
+  }
+
+  private interactInSpiritRealm(): void {
+    const sr = this.spiritRealm;
+    const px = sr.playerX;
+    const py = sr.playerY;
+    this.player.interactCooldown = 0.28;
+
+    // 1. STRICT PRIORITY: Spirit NPCs (Forgotten Elder, Spirit Merchant, Spirit Child, Forest Guardian)
+    // checked ABOVE Harvest / Gather / Farm / Portal within interactRadius * 1.6 (48 * 1.6 ≈ 77px).
+    const npcInteractRange = Math.round(48 * 1.6);
+    const npcList = Array.isArray(sr.npcs) ? sr.npcs : [];
+    let closestNpcId: SpiritNpcId | null = null;
+    let closestNpcDist = npcInteractRange + 1;
+    for (let i = 0; i < npcList.length; i++) {
+      const npc = npcList[i];
+      if (!npc || !npc.id) continue;
+      const d = Math.hypot(px - npc.x, py - npc.y);
+      if (d <= npcInteractRange && d < closestNpcDist) {
+        closestNpcDist = d;
+        closestNpcId = npc.id;
+      }
+    }
+    if (closestNpcId) {
+      this.talkSpiritNpc(closestNpcId);
+      return;
+    }
+
+    // 2. Return Portal in Spirit Forest (tight threshold radius)
+    if (
+      isPlayerInSpiritGateInteractZone(
+        { tx: this.spiritMap.portalTx, ty: this.spiritMap.portalTy },
+        px,
+        py,
+        this.player.dir
+      )
+    ) {
+      this.exitSpiritRealm();
+      return;
+    }
+
+    // 3. Boss (Sang Prabu Tanpa Nama) — diplomacy or battle modal
+    if (sr.palaceUnlocked && !sr.boss.defeated && Math.hypot(px - sr.boss.x, py - sr.boss.y) <= 84) {
+      sr.modalMode = 'boss';
+      this.spiritModalOpenedAt = performance.now();
+      sound.playSpiritBossRoar();
+      this.emitHud();
+      return;
+    }
+
+    // 4. Silent Palace seal gate
+    const pgX = (this.spiritMap.palaceGateTx + 0.5) * TILE_SIZE;
+    const pgY = (this.spiritMap.palaceGateTy + 0.5) * TILE_SIZE;
+    if (!sr.palaceUnlocked && Math.hypot(px - pgX, py - pgY) <= 72) {
+      if (this.countItem('ancient_spirit_key') > 0 || sr.reputation >= 35) {
+        sr.palaceUnlocked = true;
+        sound.playSpiritPortal();
+        this.showToast('Segel Istana Sunyi terbuka! Sang Prabu Tanpa Nama menanti di utara.');
+        void this.saveGame();
+      } else {
+        this.showToast('Segel terkunci! Butuh Ancient Spirit Key (dari Spirit Guardian) atau Reputasi ≥ 35.');
+      }
+      this.emitHud();
+      return;
+    }
+
+    // 5. Ancient Ruins chests
+    for (const p of this.spiritMap.props) {
+      if (p.kind !== 'ruin_chest' || !p.id) continue;
+      if (sr.lootedRuins.includes(p.id)) continue;
+      if (Math.hypot(px - (p.tx + 0.5) * TILE_SIZE, py - (p.ty + 0.5) * TILE_SIZE) <= 48) {
+        sr.lootedRuins.push(p.id);
+        sr.spiritEssence += 35;
+        this.addItem('spirit_crystal', 2, false);
+        this.addItem('spirit_mustika', 1, false);
+        sound.playSpiritHarvest();
+        this.showToast('Peti Reruntuhan Kuno dibuka! (+35 Essence, 2 Spirit Crystal, 1 Spirit Mustika)');
+        void this.saveGame();
+        this.emitHud();
+        return;
+      }
+    }
+
+    // 6. Lore Monolith
+    const mlX = (this.spiritMap.monolithTx + 0.5) * TILE_SIZE;
+    const mlY = (this.spiritMap.monolithTy + 0.5) * TILE_SIZE;
+    if (Math.hypot(px - mlX, py - mlY) <= 48) {
+      sr.reputation = Math.min(100, sr.reputation + 5);
+      sr.spiritEssence += 15;
+      sound.playSpiritPortal();
+      this.showToast('Prasasti Cermin: "Sang Prabu menutup nama demi melindungi desa dari murka api." (+5 Rep)');
+      this.emitHud();
+      return;
+    }
+
+    // 7. Spirit Fishing Pier at Mirror Lake
+    const fpX = (this.spiritMap.fishingSpotTx + 0.5) * TILE_SIZE;
+    const fpY = (this.spiritMap.fishingSpotTy + 0.5) * TILE_SIZE;
+    if (Math.hypot(px - fpX, py - fpY) <= 58) {
+      this.addItem('phantom_fish', 1, false);
+      sr.spiritEssence += 12;
+      if (Math.random() < 0.28) {
+        this.addItem('spirit_crystal', 1, false);
+        this.showToast('Memancing: Phantom Fish + Spirit Crystal! (+12 Essence)');
+      } else {
+        this.showToast('Memancing di Danau Cermin: mendapat Phantom Fish! (+12 Essence)');
+      }
+      sound.playSpiritHarvest();
+      this.emitHud();
+      return;
+    }
+
+    // 8. Gather nodes (Ghost Mushroom, Moonflower, Spirit Root, Blood Lotus, Eternal Grass, etc.)
+    for (const gn of sr.gatherNodes) {
+      if (!gn.ready) continue;
+      if (Math.hypot(px - (gn.tx + 0.5) * TILE_SIZE, py - (gn.ty + 0.5) * TILE_SIZE) <= 44) {
+        gn.ready = false;
+        gn.respawnTimer = 65;
+        this.addItem(gn.item, 1, false);
+        sr.spiritEssence += 8;
+        this.advanceSpiritQuest('q_elder_herbs', gn.item === 'ghost_mushroom' || gn.item === 'moonflower' ? 1 : 0);
+        this.advanceSpiritQuest('q_merchant_lotus', gn.item === 'blood_lotus' ? 1 : 0);
+        sound.playSpiritHarvest();
+        this.showToast(`Memetik ${ITEMS[gn.item]?.name ?? gn.item} (+8 Essence)`);
+        this.emitHud();
+        return;
+      }
+    }
+
+    // 9. Spirit Farming plots in Forgotten Village
+    for (const fp of sr.farmPlots) {
+      if (Math.hypot(px - (fp.tx + 0.5) * TILE_SIZE, py - (fp.ty + 0.5) * TILE_SIZE) <= 30) {
+        if (fp.cropItem && fp.progress >= 1) {
+          this.addItem(fp.cropItem, 2, false);
+          sr.spiritEssence += 14;
+          sound.playSpiritHarvest();
+          this.showToast(`Panen roh: 2 ${ITEMS[fp.cropItem]?.name ?? fp.cropItem}! (+14 Essence)`);
+          fp.cropItem = null;
+          fp.progress = 0;
+          fp.watered = false;
+        } else if (!fp.cropItem) {
+          if (this.countItem('spirit_seed_pack') > 0) {
+            this.consumeItem('spirit_seed_pack', 1);
+            const pool: ItemId[] = ['ghost_mushroom', 'moonflower', 'spirit_root', 'blood_lotus', 'eternal_grass'];
+            fp.cropItem = pool[Math.floor(Math.random() * pool.length)];
+            fp.progress = 0.2;
+            fp.watered = true;
+            sound.playSpiritHarvest();
+            this.showToast(`Menanam benih roh (${ITEMS[fp.cropItem].name})!`);
+          } else {
+            this.showToast('Butuh Spirit Seed Pack (beli di Pedagang Roh)!');
+          }
+        } else {
+          fp.watered = true;
+          fp.progress = Math.min(1, fp.progress + 0.35);
+          sound.playSpiritHarvest();
+          this.showToast('Tanaman roh disiram dengan embun arwah!');
+        }
+        this.emitHud();
+        return;
+      }
+    }
+  }
+
+  private advanceSpiritQuest(questId: string, delta: number): void {
+    if (delta <= 0) return;
+    const q = this.spiritRealm.quests.find((item) => item.id === questId);
+    if (!q || q.rewarded) return;
+    q.progress = Math.min(q.target, q.progress + delta);
+    if (q.progress >= q.target && !q.completed) {
+      q.completed = true;
+      this.showToast(`Quest selesai: ${q.title}! Kembali ke NPC untuk klaim hadiah.`);
+    }
+  }
+
+  public performSpiritGateRitual(): void {
+    const sr = this.spiritRealm;
+    if (sr.spiritGateUnlocked) {
+      this.enterSpiritRealm();
+      return;
+    }
+    if (!isNightHour(this.minute)) {
+      this.showToast('Ritual Gerbang Roh hanya dapat dilakukan pada malam hari!');
+      return;
+    }
+    for (const req of SPIRIT_GATE_RITUAL) {
+      if (this.countItem(req.item) < req.count) {
+        this.showToast(`Bahan kurang: ${req.label} (${this.countItem(req.item)}/${req.count})`);
+        return;
+      }
+    }
+    for (const req of SPIRIT_GATE_RITUAL) {
+      this.consumeItem(req.item, req.count);
+    }
+    sr.spiritGateUnlocked = true;
+    this.spiritGateRitualAnimTimer = 1.4;
+    sound.playSpiritPortal();
+    this.showToast('Gapura Candi Bentar menyala! Gerbang Alam Arwah kini terbuka permanen.');
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public enterSpiritRealm(): void {
+    const sr = this.spiritRealm;
+    if (!sr.spiritGateUnlocked) {
+      sr.modalMode = 'gate_ritual';
+      this.emitHud();
+      return;
+    }
+    sr.returnWorldId = 'overworld';
+    sr.returnPos = { x: this.player.x, y: this.player.y };
+    sr.worldId = 'spirit_realm';
+    sr.playerX = (this.spiritMap.portalTx + 0.5) * TILE_SIZE;
+    sr.playerY = (this.spiritMap.portalTy + 2.2) * TILE_SIZE;
+    this.prevSpiritPlayerX = sr.playerX;
+    this.prevSpiritPlayerY = sr.playerY;
+    sr.modalMode = 'none';
+    sr.activeNpcId = null;
+    this.selectedTile = null;
+    this.shakeTimer = 0;
+    this.shakeStrength = 0;
+    this.spiritProjectiles.forEach((p) => {
+      p.active = false;
+    });
+    sound.playSpiritPortal();
+    this.showToast('Memasuki Alam Arwah... Waktu berjalan 3× lebih cepat di sini.');
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public exitSpiritRealm(customMessage?: string): void {
+    const sr = this.spiritRealm;
+    sr.worldId = 'overworld';
+    sr.modalMode = 'none';
+    sr.activeNpcId = null;
+    this.selectedTile = null;
+    this.shakeTimer = 0;
+    this.shakeStrength = 0;
+    if (sr.returnPos) {
+      this.player.x = sr.returnPos.x;
+      this.player.y = sr.returnPos.y;
+    } else if (sr.spiritGatePos) {
+      this.player.x = (sr.spiritGatePos.tx + 0.5) * TILE_SIZE;
+      this.player.y = (sr.spiritGatePos.ty + 2.2) * TILE_SIZE;
+    }
+    this.syncPlayerPrevPos();
+    sound.playSpiritPortal();
+    this.showToast(customMessage ?? 'Kembali ke Dunia Manusia.');
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public closeSpiritModal(fromBackdrop = false): void {
+    if (fromBackdrop && performance.now() - this.spiritModalOpenedAt < 300) {
+      return;
+    }
+    this.spiritRealm.modalMode = 'none';
+    this.spiritRealm.activeNpcId = null;
+    this.emitHud();
+  }
+
+  public openSpiritJournal(): void {
+    this.spiritRealm.modalMode = 'journal';
+    this.spiritModalOpenedAt = performance.now();
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public openSpiritShop(): void {
+    this.spiritRealm.modalMode = 'shop';
+    this.spiritRealm.activeNpcId = 'spirit_merchant';
+    this.spiritModalOpenedAt = performance.now();
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public talkSpiritNpc(npcId: SpiritNpcId): void {
+    // Never abort because of a worldId mismatch across arrays; force-open modal cleanly
+    this.spiritRealm.activeNpcId = npcId;
+    this.spiritRealm.modalMode = 'npc_dialog';
+    this.spiritModalOpenedAt = performance.now();
+    this.selectedTile = null;
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public claimSpiritQuest(questId: string): void {
+    const sr = this.spiritRealm;
+    const q = sr.quests.find((item) => item.id === questId);
+    if (!q || !q.completed || q.rewarded) return;
+    q.rewarded = true;
+    sr.spiritEssence += 45;
+    sr.reputation = Math.min(100, sr.reputation + 15);
+    if (questId === 'q_child_tiger') {
+      sr.tigerAllyUnlocked = true;
+      this.showToast('Hadiah diklaim! Siluman Harimau menjadi sekutumu (+45 Essence, +15 Rep).');
+    } else if (questId === 'q_guardian_key') {
+      this.addItem('ancient_spirit_key', 1, false);
+      this.showToast('Hadiah diklaim: Ancient Spirit Key! (+45 Essence, +15 Rep)');
+    } else {
+      this.addItem('spirit_elixir', 1, false);
+      this.showToast(`Hadiah diklaim: ${q.rewardText}!`);
+    }
+    sound.playSpiritHarvest();
+    void this.saveGame();
+    this.emitHud();
+  }
+
+  public buySpiritShopItem(itemId: ItemId): void {
+    const entry = SPIRIT_SHOP_ITEMS.find((e) => e.item === itemId);
+    if (!entry || entry.buyEssence === undefined) return;
+    if (this.spiritRealm.spiritEssence < entry.buyEssence) {
+      this.showToast('Spirit Essence tidak cukup!');
+      return;
+    }
+    this.spiritRealm.spiritEssence -= entry.buyEssence;
+    this.addItem(itemId, 1, false);
+    sound.playSpiritHarvest();
+    this.emitHud();
+  }
+
+  public sellSpiritShopItem(itemId: ItemId): void {
+    const entry = SPIRIT_SHOP_ITEMS.find((e) => e.item === itemId);
+    if (!entry || this.countItem(itemId) <= 0) return;
+    this.consumeItem(itemId, 1);
+    this.spiritRealm.spiritEssence += entry.sellEssence;
+    sound.playSpiritHarvest();
+    this.emitHud();
+  }
+
+  public resolveSpiritBossEnding(ending: SpiritBossEnding): void {
+    const sr = this.spiritRealm;
+    if (!ending) return;
+    if (ending === 'hostile') {
+      sr.modalMode = 'none';
+      sr.boss.ending = null;
+      sound.playSpiritBossRoar();
+      this.showToast('Pertarungan dimulai! Serang Sang Prabu Tanpa Nama!');
+      this.emitHud();
+      return;
+    }
+    if (ending === 'peace' && sr.reputation < 25) {
+      this.showToast('Reputasi kurang (butuh ≥ 25) untuk berdamai.');
+      return;
+    }
+    if (ending === 'ally' && (sr.reputation < 40 || !sr.tigerAllyUnlocked)) {
+      this.showToast('Butuh Reputasi ≥ 40 dan Sekutu Siluman Harimau untuk bersekutu.');
+      return;
+    }
+    sr.boss.ending = ending;
+    sr.boss.defeated = true;
+    sr.boss.hp = ending === 'ally' ? sr.boss.maxHp : 0;
+    this.addItem('prabu_crown', 1, false);
+    sr.spiritEssence += ending === 'ally' ? 180 : 120;
+    sound.playSpiritPortal();
+    this.showToast(
+      ending === 'ally'
+        ? 'ENDING C (BERSEKUTU): Aliansi Dua Alam terwujud! (+Mahkota Prabu, +180 Essence)'
+        : 'ENDING A (BERDAMAI): Istana Sunyi kembali damai! (+Mahkota Prabu, +120 Essence)'
+    );
+    void this.saveGame();
+    this.emitHud();
   }
 }

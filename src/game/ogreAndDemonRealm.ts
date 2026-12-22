@@ -614,75 +614,187 @@ export function drawOgreUnitSprite(
   if (!unit.alive) return;
   const isKing = unit.role === 'king';
   const isTrained = Boolean(unit.trained);
-  const scale = isKing ? 1.32 : isTrained ? 1.12 : 1.0;
-  const bob = Math.sin(animTime * 4 + unit.homeX) * 1.5;
+  const scale = isKing ? 1.28 : isTrained ? 1.1 : 1.0;
+  const speedSeed = unit.homeX * 0.13;
+  const breath = Math.sin(animTime * 3.8 + speedSeed) * 1.1;
+  const walk = Math.sin(animTime * 7.2 + speedSeed);
+  const facing = unit.facing >= 0 ? 1 : -1;
 
   ctx.save();
-  ctx.translate(sx, sy + bob);
+  ctx.translate(Math.round(sx), Math.round(sy));
+  ctx.scale(scale, scale);
 
-  // Shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
   ctx.beginPath();
-  ctx.ellipse(0, 12 * scale, 13 * scale, 5 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 14, 13, 4.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Bulky green-grey ogre body
-  ctx.fillStyle = isKing ? '#365314' : isTrained ? '#3f6212' : '#4d7c0f';
-  ctx.beginPath();
-  ctx.ellipse(0, -2 * scale, 13 * scale, 14 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Palette (outlined pixel art with light/mid/shadow ramps)
+  const outline = '#1b260b';
+  const skinDark = isKing ? '#2f4f12' : '#365314';
+  const skinMid = isKing ? '#4d7c0f' : isTrained ? '#4d7c0f' : '#5e8c18';
+  const skinLight = isKing ? '#84cc16' : '#84cc16';
+  const clothDark = isKing ? '#5c0e0e' : isTrained ? '#6b1c1c' : '#4a2511';
+  const clothMid = isKing ? '#991b1b' : isTrained ? '#b91c1c' : '#78350f';
 
-  // Trained Ogre iron shoulder pauldrons & war paint
-  if (isTrained && !isKing) {
-    ctx.fillStyle = '#57534e';
-    ctx.fillRect(-13 * scale, -10 * scale, 6 * scale, 7 * scale);
-    ctx.fillRect(7 * scale, -10 * scale, 6 * scale, 7 * scale);
+  // Animated thick legs & wrapped boots
+  const leftLegY = Math.round(walk * 2.2);
+  const rightLegY = -leftLegY;
+  ctx.fillStyle = outline;
+  ctx.fillRect(-8, 6 + leftLegY, 7, 9);
+  ctx.fillRect(1, 6 + rightLegY, 7, 9);
+  ctx.fillStyle = skinDark;
+  ctx.fillRect(-7, 6 + leftLegY, 5, 5);
+  ctx.fillRect(2, 6 + rightLegY, 5, 5);
+  ctx.fillStyle = '#3b2416';
+  ctx.fillRect(-7, 10 + leftLegY, 5, 4);
+  ctx.fillRect(2, 10 + rightLegY, 5, 4);
+
+  // Back arm
+  ctx.fillStyle = outline;
+  ctx.fillRect(-15 * facing - 2, -9 + breath, 7, 14);
+  ctx.fillStyle = skinDark;
+  ctx.fillRect(-14 * facing - 1, -8 + breath, 5, 12);
+  ctx.fillStyle = skinMid;
+  ctx.fillRect(-14 * facing - 1, -8 + breath, 3, 6);
+
+  // Royal cape behind Raja Ogre
+  if (isKing) {
+    ctx.fillStyle = '#450a0a';
+    ctx.fillRect(-12, -13 + breath, 24, 21);
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(-10, -11 + breath, 20, 17);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-10, 4 + breath, 20, 2);
   }
 
-  // Loincloth / belt
-  ctx.fillStyle = isKing ? '#7f1d1d' : isTrained ? '#991b1b' : '#78350f';
-  ctx.fillRect(-11 * scale, 4 * scale, 22 * scale, 8 * scale);
+  // Broad muscular torso (outlined + shaded belly & chest)
+  ctx.fillStyle = outline;
+  ctx.fillRect(-12, -12 + breath, 24, 19);
+  ctx.fillStyle = skinDark;
+  ctx.fillRect(-11, -11 + breath, 22, 17);
+  ctx.fillStyle = skinMid;
+  ctx.fillRect(-10, -10 + breath, 19, 14);
+  ctx.fillStyle = skinLight;
+  ctx.fillRect(-8, -9 + breath, 6, 4);
+  ctx.fillRect(2, -9 + breath, 6, 4);
+  ctx.fillRect(-5, -4 + breath, 10, 6);
 
-  // Head
-  ctx.fillStyle = isKing ? '#4d7c0f' : '#65a30d';
-  ctx.beginPath();
-  ctx.arc(0, -17 * scale, 8.5 * scale, 0, Math.PI * 2);
-  ctx.fill();
+  // Leather harness / war paint / iron pauldrons
+  if (isTrained || isKing) {
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(-14, -12 + breath, 7, 7);
+    ctx.fillRect(7, -12 + breath, 7, 7);
+    ctx.fillStyle = isKing ? '#d97706' : '#64748b';
+    ctx.fillRect(-13, -11 + breath, 5, 5);
+    ctx.fillRect(8, -11 + breath, 5, 5);
+    ctx.fillStyle = isKing ? '#fde047' : '#cbd5e1';
+    ctx.fillRect(-12, -10 + breath, 2, 2);
+    ctx.fillRect(9, -10 + breath, 2, 2);
+  } else {
+    // Tribal red war paint across chest
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(-8, -6 + breath, 3, 2);
+    ctx.fillRect(5, -6 + breath, 3, 2);
+  }
 
-  // Tusks
-  ctx.fillStyle = '#fefce8';
-  ctx.fillRect(-5 * scale, -13 * scale, 2.5 * scale, 4 * scale);
-  ctx.fillRect(2.5 * scale, -13 * scale, 2.5 * scale, 4 * scale);
+  // Belt & folded loincloth
+  ctx.fillStyle = outline;
+  ctx.fillRect(-11, 2 + breath, 22, 7);
+  ctx.fillStyle = clothDark;
+  ctx.fillRect(-10, 3 + breath, 20, 5);
+  ctx.fillStyle = clothMid;
+  ctx.fillRect(-7, 3 + breath, 14, 5);
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(-3, 2 + breath, 6, 4);
+  ctx.fillStyle = '#fef08a';
+  ctx.fillRect(-1, 3 + breath, 2, 2);
 
-  // Eyes
+  // Head (broad jaw, heavy brow, pointed ears, glowing eyes, curved ivory tusks)
+  const headY = -21 + breath;
+  ctx.fillStyle = outline;
+  ctx.fillRect(-10, headY, 20, 12);
+  ctx.fillRect(-12, headY + 3, 3, 4); // left ear
+  ctx.fillRect(9, headY + 3, 3, 4);   // right ear
+  ctx.fillStyle = skinDark;
+  ctx.fillRect(-9, headY + 1, 18, 10);
+  ctx.fillStyle = skinMid;
+  ctx.fillRect(-8, headY + 2, 16, 7);
+  ctx.fillStyle = skinLight;
+  ctx.fillRect(-6, headY + 2, 12, 3);
+  // Heavy dark brow ridge & angry glowing eyes
+  ctx.fillStyle = outline;
+  ctx.fillRect(-6, headY + 4, 12, 2);
   ctx.fillStyle = '#ef4444';
-  ctx.fillRect(-4 * scale, -19 * scale, 2.5 * scale, 2.5 * scale);
-  ctx.fillRect(1.5 * scale, -19 * scale, 2.5 * scale, 2.5 * scale);
+  ctx.fillRect(-5, headY + 5, 3, 2);
+  ctx.fillRect(2, headY + 5, 3, 2);
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(-4, headY + 5, 1, 1);
+  ctx.fillRect(3, headY + 5, 1, 1);
+  // Scowling mouth & upward ivory tusks
+  ctx.fillStyle = '#291715';
+  ctx.fillRect(-5, headY + 8, 10, 3);
+  ctx.fillStyle = '#fefce8';
+  ctx.fillRect(-6, headY + 6, 2, 4);
+  ctx.fillRect(4, headY + 6, 2, 4);
+  ctx.fillStyle = '#e7e5e4';
+  ctx.fillRect(-5, headY + 9, 2, 1);
+  ctx.fillRect(3, headY + 9, 2, 1);
 
   // Crown for Raja Ogre
   if (isKing) {
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(-7 * scale, -27 * scale, 14 * scale, 4 * scale);
-    ctx.fillRect(-7 * scale, -31 * scale, 3 * scale, 4 * scale);
-    ctx.fillRect(-1.5 * scale, -32 * scale, 3 * scale, 5 * scale);
-    ctx.fillRect(4 * scale, -31 * scale, 3 * scale, 4 * scale);
+    ctx.fillStyle = '#713f12';
+    ctx.fillRect(-8, headY - 6, 16, 6);
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(-7, headY - 3, 14, 3);
+    ctx.fillRect(-7, headY - 6, 3, 3);
+    ctx.fillRect(-1, headY - 8, 3, 5);
+    ctx.fillRect(4, headY - 6, 3, 3);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(0, headY - 3, 2, 2);
+  } else if (isTrained) {
+    // Horned iron helm band
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-8, headY - 1, 16, 3);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(-11, headY - 3, 3, 3);
+    ctx.fillRect(8, headY - 3, 3, 3);
   }
 
-  // Heavy club
-  ctx.fillStyle = isTrained ? '#334155' : '#57534e';
+  // Front weapon arm & heavy spiked club (animated swing sway)
+  const clubTilt = 0.28 + Math.sin(animTime * 4.5 + speedSeed) * 0.12;
   ctx.save();
-  ctx.translate(12 * scale * unit.facing, -2 * scale);
-  ctx.rotate(0.35 * unit.facing);
-  ctx.fillRect(-3 * scale, -16 * scale, 6 * scale, 20 * scale);
+  ctx.translate(11 * facing, -3 + breath);
+  ctx.rotate(clubTilt * facing);
+  // Hand
+  ctx.fillStyle = outline;
+  ctx.fillRect(-3, -2, 6, 6);
+  ctx.fillStyle = skinMid;
+  ctx.fillRect(-2, -1, 4, 4);
+  // Club shaft & thick spiked head
+  ctx.fillStyle = '#1c1917';
+  ctx.fillRect(-2, -20, 4, 21);
+  ctx.fillStyle = isTrained ? '#334155' : '#573b26';
+  ctx.fillRect(-1, -19, 2, 19);
+  ctx.fillStyle = '#1c1917';
+  ctx.fillRect(-4, -22, 8, 11);
+  ctx.fillStyle = isKing ? '#475569' : isTrained ? '#64748b' : '#785134';
+  ctx.fillRect(-3, -21, 6, 9);
+  // Iron spikes on club
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(-6, -19, 2, 2);
+  ctx.fillRect(4, -17, 2, 2);
+  ctx.fillRect(-6, -14, 2, 2);
   ctx.restore();
 
-  // HP bar
-  const bw = isKing ? 44 : 30;
+  // Crisp HP bar
+  const bw = isKing ? 34 : 26;
   const pct = Math.max(0, Math.min(1, unit.hp / unit.maxHp));
-  ctx.fillStyle = 'rgba(0,0,0,0.65)';
-  ctx.fillRect(-bw / 2, -34 * scale - 6, bw, 4);
+  ctx.fillStyle = 'rgba(0,0,0,0.72)';
+  ctx.fillRect(-bw / 2, headY - (isKing ? 13 : 8), bw, 4);
   ctx.fillStyle = isKing ? '#facc15' : isTrained ? '#fb923c' : '#ef4444';
-  ctx.fillRect(-bw / 2, -34 * scale - 6, bw * pct, 4);
+  ctx.fillRect(-bw / 2 + 1, headY - (isKing ? 13 : 8) + 1, Math.max(0, (bw - 2) * pct), 2);
 
   ctx.restore();
 }
