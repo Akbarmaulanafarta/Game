@@ -286,31 +286,32 @@ export function drawWhiteMythicCreature(
   y: number,
   animTime: number,
   alpha: number,
-  showHint: boolean
+  showHint: boolean,
+  hasGivenItem = false
 ): void {
   const hover = Math.sin(animTime * 2.8) * 3;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
   // Pure white divine halo glow
-  const grad = ctx.createRadialGradient(x, y - 14 + hover, 2, x, y - 14 + hover, 36);
-  grad.addColorStop(0, 'rgba(255,255,255,0.88)');
-  grad.addColorStop(0.5, 'rgba(210,242,255,0.38)');
+  const grad = ctx.createRadialGradient(x, y - 14 + hover, 2, x, y - 14 + hover, 40);
+  grad.addColorStop(0, 'rgba(255,255,255,0.92)');
+  grad.addColorStop(0.5, 'rgba(200,242,255,0.44)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(x, y - 14 + hover, 36, 0, Math.PI * 2);
+  ctx.arc(x, y - 14 + hover, 40, 0, Math.PI * 2);
   ctx.fill();
 
   // Soft white ground shadow
-  ctx.fillStyle = 'rgba(210,235,255,0.45)';
+  ctx.fillStyle = 'rgba(186,230,253,0.48)';
   ctx.beginPath();
   ctx.ellipse(x, y + 4, 12, 4, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Ethereal wings
   const wingFlap = Math.sin(animTime * 5.2) * 5;
-  ctx.fillStyle = 'rgba(240,250,255,0.92)';
+  ctx.fillStyle = 'rgba(240,250,255,0.94)';
   ctx.beginPath();
   ctx.moveTo(x - 4, y - 16 + hover);
   ctx.lineTo(x - 22, y - 28 + wingFlap + hover);
@@ -341,16 +342,40 @@ export function drawWhiteMythicCreature(
   ctx.fillRect(x - 3, y - 23 + hover, 2, 2);
   ctx.fillRect(x + 2, y - 23 + hover, 2, 2);
 
-  // Label
-  ctx.font = 'bold 6px "Silkscreen", monospace';
+  // High-contrast label backdrop (never clipped or faint in any season)
+  ctx.font = 'bold 7.5px "Silkscreen", monospace';
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#0f172a';
-  ctx.fillText('Makhluk Mitos Putih', x + 1, y - 41 + hover);
-  ctx.fillStyle = '#f0f9ff';
-  ctx.fillText('Makhluk Mitos Putih', x, y - 42 + hover);
-  if (showHint) {
+  ctx.textBaseline = 'middle';
+  const titleText = 'Peri Mitos Putih';
+  const titleW = Math.ceil(ctx.measureText(titleText).width) + 10;
+  const titleY = y - 44 + hover;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+  ctx.fillRect(Math.round(x - titleW / 2), Math.round(titleY - 6), titleW, 11);
+  ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
+  ctx.lineWidth = 0.8;
+  ctx.strokeRect(Math.round(x - titleW / 2) + 0.5, Math.round(titleY - 6) + 0.5, titleW - 1, 10);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(titleText, x, titleY);
+
+  if (hasGivenItem) {
+    const byeText = 'Berkat diberikan...';
+    const byeW = Math.ceil(ctx.measureText(byeText).width) + 10;
+    const byeY = y - 57 + hover;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+    ctx.fillRect(Math.round(x - byeW / 2), Math.round(byeY - 5.5), byeW, 10);
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText(byeText, x, byeY);
+  } else if (showHint) {
+    const hintText = '[E / USE] Terima Hadiah';
+    const hintW = Math.ceil(ctx.measureText(hintText).width) + 10;
+    const hintY = y - 57 + hover;
+    ctx.fillStyle = 'rgba(30, 27, 75, 0.9)';
+    ctx.fillRect(Math.round(x - hintW / 2), Math.round(hintY - 5.5), hintW, 11);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(Math.round(x - hintW / 2) + 0.5, Math.round(hintY - 5.5) + 0.5, hintW - 1, 10);
     ctx.fillStyle = '#fde047';
-    ctx.fillText('[E] Terima Demension', x, y - 50 + hover);
+    ctx.fillText(hintText, x, hintY);
   }
   ctx.restore();
 }

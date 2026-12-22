@@ -90,17 +90,26 @@ export function LivestockBarnModal({
   hud,
   engine,
   onClose,
+  initialTab = 'barn',
 }: {
   barn: ActiveBarnSnapshot;
   hud: HudSnapshot;
   engine: ElariaEngine | null;
   onClose: () => void;
+  initialTab?: BarnTab;
 }) {
-  const [tab, setTab] = useState<BarnTab>('barn');
+  const [tab, setTab] = useState<BarnTab>(initialTab);
   const [channel, setChannel] = useState<BarnTradeChannel>('empire');
 
   const meta = barn.meta;
   const sickCount = barn.animals.filter((a) => a.sick).length;
+  const totalBagSeeds =
+    barn.seedCounts.chicken +
+    barn.seedCounts.cow +
+    barn.seedCounts.sheep +
+    barn.seedCounts.exoticChicken +
+    barn.seedCounts.exoticCow +
+    barn.seedCounts.exoticSheep;
   const guardNextCost = meta.guardLevel < 2 ? BARN_GUARD_COSTS[meta.guardLevel + 1] : 0;
 
   return (
@@ -152,7 +161,7 @@ export function LivestockBarnModal({
               tab === 'acquire' ? 'bg-[#6e472b] text-[#fff8e7] shadow-sm' : 'text-[#4a311f] hover:bg-[#e4cea0]'
             }`}
           >
-            Beli/Bibit
+            Beli/Bibit{totalBagSeeds > 0 ? ` (${totalBagSeeds})` : ''}
           </button>
           <button
             type="button"

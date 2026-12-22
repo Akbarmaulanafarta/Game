@@ -16,6 +16,7 @@ import type {
   ItemId,
   LivingWorldState,
   NpcQuestState,
+  RoadMerchantArchetype,
   Season,
   SettlementNpcEntity,
   VillagerShopEntry,
@@ -95,10 +96,29 @@ export function isSpecialtyItemForFaction(item: ItemId, faction: FactionId): boo
   return FACTION_SPECIALTY_ITEMS[faction]?.includes(item) ?? false;
 }
 
+export const ROAD_MERCHANT_TITLES: Record<RoadMerchantArchetype, string> = {
+  forest_herbs: 'Pedagang Hasil Hutan',
+  mine_tools: 'Pedagang Alat & Tambang',
+  village_food: 'Pedagang Bekal Desa',
+  desert_caravan: 'Kafilah Rempah',
+  winter_supply: 'Pedagang Musim Dingin',
+};
+
+export const ROAD_MERCHANT_POOLS: Record<RoadMerchantArchetype, ItemId[]> = {
+  forest_herbs: ['medicinal_herb', 'mushroom', 'rare_mushroom', 'healing_potion', 'honey', 'wood', 'berry_juice', 'swamp_moss'],
+  mine_tools: ['iron_pickaxe', 'iron_axe', 'repair_shovel', 'road_repair_kit', 'iron_ingot', 'coal', 'stone', 'torch_kit'],
+  village_food: ['corn_bread', 'vegetable_soup', 'cooked_meat', 'cooked_fish', 'apple', 'wheat', 'rope', 'lamp_kit'],
+  desert_caravan: ['desert_spice', 'smuggled_silk', 'sea_salt', 'pearl', 'sandstone', 'tonic', 'torch_kit', 'rowboat_kit'],
+  winter_supply: ['vegetable_soup', 'cooked_meat', 'coal', 'torch_kit', 'lamp_kit', 'leather', 'healing_potion', 'iron_ingot'],
+};
+
 export function generateNpcShopStock(npc: SettlementNpcEntity, day: number): VillagerShopEntry[] {
   if (!isTradableWorldRole(npc.role)) return [];
-  const basePool = ROLE_STOCK_POOLS[npc.role] ?? [];
-  const facSpecial = FACTION_SPECIALTY_ITEMS[npc.faction] ?? [];
+  const basePool =
+    npc.isRoadMerchant && npc.roadMerchantArchetype
+      ? ROAD_MERCHANT_POOLS[npc.roadMerchantArchetype]
+      : ROLE_STOCK_POOLS[npc.role] ?? [];
+  const facSpecial = npc.isRoadMerchant ? [] : FACTION_SPECIALTY_ITEMS[npc.faction] ?? [];
 
   // Combine profession items + 2 faction specialties (deduplicated)
   const picked = new Set<ItemId>();

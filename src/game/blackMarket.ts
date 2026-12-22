@@ -159,6 +159,20 @@ export function generateRotatingStock(
     const relicDef = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === 'relic_devil');
     if (relicDef) filteredPool.push(relicDef);
   }
+  // Guarantee at least 1 rotating exotic/rare livestock seed in every Black Market stock
+  const exoticSeedIds: ItemId[] = ['exotic_chicken_seed', 'exotic_cow_seed', 'exotic_sheep_seed'];
+  if (!filteredPool.some((p) => exoticSeedIds.includes(p.itemId))) {
+    const pickExoId = exoticSeedIds[(day + siteId.length + siteId.charCodeAt(siteId.length - 1)) % exoticSeedIds.length];
+    const exoDef = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === pickExoId);
+    if (exoDef) filteredPool.push(exoDef);
+  }
+  if (rng() < 0.45) {
+    const secondId = exoticSeedIds[(day + 1 + siteId.length) % exoticSeedIds.length];
+    if (!filteredPool.some((p) => p.itemId === secondId)) {
+      const exoDef2 = ILLEGAL_GOODS_CATALOG.find((p) => p.itemId === secondId);
+      if (exoDef2) filteredPool.push(exoDef2);
+    }
+  }
   return filteredPool.map((g, idx) => {
     const qty = g.minQty + Math.floor(rng() * (g.maxQty - g.minQty + 1));
     const demand = Math.round((0.88 + rng() * 0.36) * 100) / 100;
@@ -543,6 +557,23 @@ export function normalizeBlackMarketState(
               isStolen: def.isStolen,
             });
           }
+        }
+      }
+      const exoticIds: ItemId[] = ['exotic_chicken_seed', 'exotic_cow_seed', 'exotic_sheep_seed'];
+      if (!stock.some((st) => exoticIds.includes(st.itemId))) {
+        const pickId = exoticIds[idx % exoticIds.length];
+        const exoDef = ILLEGAL_GOODS_CATALOG.find((g) => g.itemId === pickId);
+        if (exoDef) {
+          stock.push({
+            id: `${s.id}_legacy_${pickId}`,
+            itemId: exoDef.itemId,
+            category: exoDef.category,
+            quantity: exoDef.minQty,
+            basePrice: exoDef.basePrice,
+            demandMultiplier: 1.0,
+            isIllegal: exoDef.isIllegal,
+            isStolen: exoDef.isStolen,
+          });
         }
       }
       return {

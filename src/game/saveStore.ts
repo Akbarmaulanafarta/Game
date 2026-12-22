@@ -301,6 +301,19 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
     emperorCycle: normalizeEmperorCycle(obj.emperorCycle, Math.max(1, Math.floor(clampFinite(obj.day, 1, 999999, 1)))),
     coalitionId: typeof obj.coalitionId === 'string' ? obj.coalitionId : null,
     hasDemension: Boolean(obj.hasDemension),
+    hasGivenWhiteMythicGift: Boolean(obj.hasGivenWhiteMythicGift),
+    whiteMythicCooldown:
+      typeof obj.whiteMythicCooldown === 'number' && Number.isFinite(obj.whiteMythicCooldown)
+        ? Math.max(0, obj.whiteMythicCooldown)
+        : 0,
+    whiteFairySpawnedDay:
+      typeof obj.whiteFairySpawnedDay === 'number' && Number.isFinite(obj.whiteFairySpawnedDay)
+        ? Math.max(0, Math.floor(obj.whiteFairySpawnedDay))
+        : 0,
+    whiteFairyClaimedDay:
+      typeof obj.whiteFairyClaimedDay === 'number' && Number.isFinite(obj.whiteFairyClaimedDay)
+        ? Math.max(0, Math.floor(obj.whiteFairyClaimedDay))
+        : 0,
     mountainTeleportUnlocked: Boolean(obj.mountainTeleportUnlocked),
     demonGodContractState: normalizeDemonGodContractState(obj.demonGodContractState),
     contractKillCount:
@@ -363,6 +376,12 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
     unlockedInteriorChests: Array.isArray(obj.unlockedInteriorChests)
       ? obj.unlockedInteriorChests.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 200)
       : undefined,
+    lootedToolRacks: Array.isArray(obj.lootedToolRacks)
+      ? obj.lootedToolRacks.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 200)
+      : undefined,
+    enteredAbandonedHouses: Array.isArray(obj.enteredAbandonedHouses)
+      ? obj.enteredAbandonedHouses.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 200)
+      : undefined,
     ranch: obj.ranch && typeof obj.ranch === 'object' ? obj.ranch : undefined,
     livestockBarns: obj.livestockBarns && typeof obj.livestockBarns === 'object' ? obj.livestockBarns : undefined,
     livestockBarnMeta:
@@ -375,6 +394,30 @@ export function validateAndMigrateSave(raw: unknown): SaveDataV5 | null {
     barnCapacityBonus:
       typeof obj.barnCapacityBonus === 'number' && Number.isFinite(obj.barnCapacityBonus)
         ? Math.max(0, Math.min(4, Math.floor(obj.barnCapacityBonus)))
+        : undefined,
+    roadSegments: Array.isArray(obj.roadSegments)
+      ? obj.roadSegments
+          .filter(
+            (r): r is { id: string; status: 'intact' | 'damaged' | 'buried'; repairProgress: number } =>
+              Boolean(r) &&
+              typeof r === 'object' &&
+              typeof r.id === 'string' &&
+              (r.status === 'intact' || r.status === 'damaged' || r.status === 'buried')
+          )
+          .slice(0, 300)
+          .map((r) => ({
+            id: r.id,
+            status: r.status,
+            repairProgress: clampFinite(r.repairProgress, 0, 1, r.status === 'intact' ? 1 : 0),
+          }))
+      : undefined,
+    floodIntensity:
+      typeof obj.floodIntensity === 'number' && Number.isFinite(obj.floodIntensity)
+        ? Math.max(0, Math.min(1, obj.floodIntensity))
+        : undefined,
+    tornadoCooldown:
+      typeof obj.tornadoCooldown === 'number' && Number.isFinite(obj.tornadoCooldown)
+        ? Math.max(0, obj.tornadoCooldown)
         : undefined,
   };
 }

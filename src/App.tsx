@@ -3,6 +3,7 @@ import {
   Anchor,
   Backpack,
   BedDouble,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
@@ -52,6 +53,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CustomizeModal } from './components/CustomizeModal';
+import { CatalogModal } from './components/CatalogModal';
 import { HudSettingsModal } from './components/HudSettingsModal';
 import { LivestockBarnModal } from './components/LivestockBarnModal';
 import { MagicModal } from './components/MagicModal';
@@ -306,6 +308,7 @@ export default function App() {
   const [showMagicModal, setShowMagicModal] = useState(false);
   const [showTeleportModal, setShowTeleportModal] = useState(false);
   const [showBarnModal, setShowBarnModal] = useState(false);
+  const [barnModalTab, setBarnModalTab] = useState<'barn' | 'acquire'>('barn');
   const [barnMinimapExpanded, setBarnMinimapExpanded] = useState(false);
   const [tpX, setTpX] = useState('72');
   const [tpY, setTpY] = useState('72');
@@ -331,6 +334,7 @@ export default function App() {
     };
   }, []);
   const [showHudSettings, setShowHudSettings] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
   const [childNameDraft, setChildNameDraft] = useState('');
   const { settings: hudSettings, updateSettings: updateHudSettings, resetSettings: resetHudSettings } =
     useHudSettings();
@@ -439,6 +443,7 @@ export default function App() {
     saveModalMode !== null ||
     showMagicModal ||
     showHudSettings ||
+    showCatalog ||
     barnModalOpen ||
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.pendingTrade);
@@ -1684,6 +1689,14 @@ export default function App() {
               </div>
               <button
                 type="button"
+                onClick={() => setShowCatalog(true)}
+                className="wood-button flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Katalog (Item &amp; Mob)
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   engineRef.current?.setMode('PLAYING');
                   setShowHudSettings(true);
@@ -1744,10 +1757,24 @@ export default function App() {
           <div className="wood-panel no-scrollbar pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain rounded-lg px-1.5 py-1 touch-pan-x whitespace-nowrap">
             <button
               type="button"
-              onClick={() => setShowBarnModal(true)}
+              onClick={() => {
+                setBarnModalTab('barn');
+                setShowBarnModal(true);
+              }}
               className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#d9a441] bg-[#f3e2b8] px-2.5 py-1 text-[10.5px] font-bold text-[#3b210e] shadow-sm transition hover:bg-[#faeac4] active:scale-95"
             >
               <span>Kelola Ternak ({hud.activeBarn.animals.length})</span>
+            </button>
+            <span className="shrink-0 text-[#d9bd8c]/45">|</span>
+            <button
+              type="button"
+              onClick={() => {
+                setBarnModalTab('acquire');
+                setShowBarnModal(true);
+              }}
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#7c3aed]/60 bg-[#ede9fe] px-2.5 py-1 text-[10.5px] font-bold text-[#3b1d5e] shadow-sm transition hover:bg-[#ddd6fe] active:scale-95"
+            >
+              <span>Beli Bibit</span>
             </button>
             <span className="shrink-0 text-[#d9bd8c]/45">|</span>
             <button
@@ -2450,6 +2477,7 @@ export default function App() {
           barn={hud.activeBarn}
           hud={hud}
           engine={engineRef.current}
+          initialTab={barnModalTab}
           onClose={() => setShowBarnModal(false)}
         />
       )}
@@ -2507,6 +2535,7 @@ export default function App() {
           onSetTimeSpeed={(sp) => engineRef.current?.setTimeSpeed(sp)}
           onOpenPanel={(tab) => setModal(tab)}
           onOpenMagic={() => setShowMagicModal(true)}
+          onOpenCatalog={() => setShowCatalog(true)}
           onOpenSave={(mode) => {
             void engineRef.current?.refreshSaveSlots();
             setSaveModalMode(mode);
@@ -2519,6 +2548,14 @@ export default function App() {
           ghostCount={hud.activeGhosts.length}
           maxGhosts={hud.maxActiveGhosts}
           hasWorldAlert={hasWorldAlert}
+        />
+      )}
+
+      {/* Lazy-rendered Catalog Modal (Items, Tools & Mobs) */}
+      {showCatalog && hud.mode !== 'TITLE' && (
+        <CatalogModal
+          atlas={engineRef.current?.atlas ?? null}
+          onClose={() => setShowCatalog(false)}
         />
       )}
 

@@ -117,6 +117,8 @@ export function getFurnitureLabel(kind: FurnitureKind): string {
       return 'Lampu / Obor';
     case 'banner':
       return 'Spanduk Budaya';
+    case 'tool_rack':
+      return 'Rak Alat Tua';
   }
 }
 
@@ -408,6 +410,7 @@ export function createAbandonedHouseInterior(
     { id: `${id}_tbl`, kind: 'table', tx: 5, ty: 4, ownedByVillage: true },
     { id: `${id}_ch1`, kind: 'chair', tx: 4, ty: 4, ownedByVillage: true },
     { id: `${id}_bs`, kind: 'bookshelf', tx: 1, ty: 1, ownedByVillage: true },
+    { id: `${id}_rack`, kind: 'tool_rack', tx: 3, ty: 2, ownedByVillage: true, looted: false },
     { id: `${id}_fp`, kind: 'fireplace', tx: 5, ty: 1, ownedByVillage: true, lit: false },
     { id: `${id}_lamp`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: false },
     { id: `${id}_dec`, kind: 'decoration', tx: roomW - 3, ty: 5, ownedByVillage: true },
@@ -697,6 +700,48 @@ function drawFurniturePiece(
       ctx.fillRect(x + 19, y + 21, 6, 4);
       break;
     }
+    case 'tool_rack': {
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(x + 2, y + 24, 28, 6);
+      // Weathered wooden rack frame
+      ctx.fillStyle = '#3b2618';
+      ctx.fillRect(x + 3, y + 2, 26, 24);
+      ctx.fillStyle = '#5c3c24';
+      ctx.fillRect(x + 5, y + 4, 22, 20);
+      // Horizontal crossbar & pegs
+      ctx.fillStyle = '#3b2618';
+      ctx.fillRect(x + 5, y + 9, 22, 3);
+      ctx.fillRect(x + 5, y + 17, 22, 3);
+      ctx.fillStyle = '#7c5c3e';
+      ctx.fillRect(x + 8, y + 9, 2, 2);
+      ctx.fillRect(x + 15, y + 9, 2, 2);
+      ctx.fillRect(x + 22, y + 9, 2, 2);
+      if (!f.looted) {
+        // Hanging rusty iron tools & coiled strap (gleam cue)
+        ctx.fillStyle = '#8b4a2b';
+        ctx.fillRect(x + 7, y + 11, 3, 12);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x + 6, y + 11, 6, 4);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(x + 14, y + 11, 4, 10);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(x + 21, y + 11, 3, 9);
+        // Subtle glint dot so players notice unlooted rack
+        const pulse = Math.sin(animTime * 4) > 0.25;
+        if (pulse) {
+          ctx.fillStyle = '#fde68a';
+          ctx.fillRect(x + 9, y + 11, 2, 2);
+          ctx.fillRect(x + 21, y + 12, 2, 2);
+        }
+      } else {
+        // Dusty cobweb / empty rack indicator
+        ctx.fillStyle = 'rgba(203,213,225,0.28)';
+        ctx.fillRect(x + 6, y + 5, 5, 2);
+        ctx.fillRect(x + 6, y + 7, 3, 2);
+      }
+      break;
+    }
   }
   ctx.restore();
 }
@@ -934,6 +979,21 @@ export function renderHouseInterior(
   } else if (!lampLit) {
     ctx.fillStyle = 'rgba(16, 18, 28, 0.08)';
     ctx.fillRect(0, 0, roomWpx, roomHpx);
+  }
+
+  // Lightweight cracked wood accents & floating dust motes for abandoned interiors (zero blur)
+  if (culture === 'abandoned') {
+    ctx.fillStyle = 'rgba(15, 12, 10, 0.35)';
+    ctx.fillRect(2 * TILE_SIZE + 8, 5 * TILE_SIZE + 12, 14, 1);
+    ctx.fillRect(2 * TILE_SIZE + 18, 5 * TILE_SIZE + 13, 8, 1);
+    ctx.fillRect(7 * TILE_SIZE + 4, 3 * TILE_SIZE + 19, 16, 1);
+    ctx.fillRect(6 * TILE_SIZE + 10, 6 * TILE_SIZE + 6, 11, 1);
+    ctx.fillStyle = 'rgba(226, 214, 190, 0.38)';
+    for (let i = 0; i < 6; i++) {
+      const mx = ((i * 53 + animTime * (4 + (i % 3))) % (roomWpx - 40)) + 20;
+      const my = ((i * 37 + Math.sin(animTime * 0.9 + i) * 14 + roomHpx) % (roomHpx - 44)) + 24;
+      ctx.fillRect(Math.round(mx), Math.round(my), 2, 2);
+    }
   }
 
   ctx.restore();

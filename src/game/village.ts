@@ -679,6 +679,42 @@ export function normalizeVillageState(village: VillageState): void {
     }
     if (typeof v.surrendered !== 'boolean') v.surrendered = false;
     if (typeof v.surrenderTimer !== 'number') v.surrenderTimer = 0;
+    if (prof === 'farmer' || prof === 'merchant') {
+      if (!Array.isArray(v.shopStock)) v.shopStock = makeStock(prof);
+      const livestockItems: ItemId[] = [
+        'livestock_snare',
+        'livestock_chicken_seed',
+        'livestock_cow_seed',
+        'livestock_sheep_seed',
+      ];
+      for (const li of livestockItems) {
+        if (!v.shopStock.some((s) => s.item === li)) {
+          const def = ITEMS[li];
+          const basePrice = def.buyPrice ?? Math.max(8, Math.round(def.sellPrice * 2.1));
+          const count = li === 'livestock_snare' ? 5 : li === 'livestock_cow_seed' ? 2 : 4;
+          v.shopStock.push({ item: li, count, basePrice });
+        }
+      }
+    }
+    const roadStormByProf: Partial<Record<VillagerProfession, ItemId[]>> = {
+      merchant: ['repair_shovel', 'road_repair_kit', 'mud_boots', 'storm_cloak', 'mini_raft', 'empire_flare'],
+      blacksmith: ['repair_shovel'],
+      builder: ['repair_shovel', 'road_repair_kit'],
+      farmer: ['mud_boots'],
+      fisherman: ['mini_raft'],
+      guard: ['storm_cloak', 'empire_flare'],
+    };
+    const extraRoadStorm = roadStormByProf[prof];
+    if (extraRoadStorm && Array.isArray(v.shopStock)) {
+      for (const ri of extraRoadStorm) {
+        if (!v.shopStock.some((s) => s.item === ri)) {
+          const def = ITEMS[ri];
+          const basePrice = def.buyPrice ?? Math.max(12, Math.round(def.sellPrice * 2.0));
+          const count = ri === 'road_repair_kit' ? 5 : ri === 'empire_flare' ? 3 : 2;
+          v.shopStock.push({ item: ri, count, basePrice });
+        }
+      }
+    }
   }
 
   // Ensure village has at least one builder if loaded from an older save
@@ -1707,6 +1743,7 @@ export function updateVillageSimulation(
       v.targetY = v.homeY;
     } else if (isNight || (earlyEvacuation && v.profession !== 'guard' && v.lifeStage !== 'adult')) {
       if (v.profession === 'guard') {
+        v.isIndoors = false;
         v.activity = 'patrolling';
         if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {
           aiBudgetRemaining--;
@@ -1716,13 +1753,51 @@ export function updateVillageSimulation(
           v.targetY = (village.centerTy + Math.sin(a) * 4.5) * TILE_SIZE;
         }
       } else {
+        const motNight = getVillagerMotion(v);
         const dxh = v.homeX - v.x;
         const dyh = v.homeY - v.y;
-        v.activity = dxh * dxh + dyh * dyh < 28 * 28 ? 'sleeping' : 'heading_home';
+        const distHomeSq = dxh * dxh + dyh * dyh;
+        if (v.isIndoors || distHomeSq <= 32 * 32) {
+          v.activity = 'sleeping';
+          v.isIndoors = true;
+          v.x = v.homeX;
+          v.y = v.homeY;
+          v.targetX = v.homeX;
+          v.targetY = v.homeY;
+          motNight.nightWalkTimer = 0;
+          motNight.stuckTimer = 0;
+          motNight.moving = false;
+          motNight.wantsMove = false;
+          continue;
+        }
+        v.activity = 'heading_home';
         v.targetX = v.homeX;
         v.targetY = v.homeY;
+        motNight.nightWalkTimer += dt;
+        // Fallback teleport inside home if blocked by collisions or taking too long at night
+        if (motNight.nightWalkTimer >= 9 || motNight.stuckTimer >= 1.6) {
+          v.x = v.homeX;
+          v.y = v.homeY;
+          v.activity = 'sleeping';
+          v.isIndoors = true;
+          motNight.nightWalkTimer = 0;
+          motNight.stuckTimer = 0;
+          motNight.moving = false;
+          motNight.wantsMove = false;
+          continue;
+        }
       }
     } else {
+      if (v.isIndoors) {
+        v.isIndoors = false;
+        const motMorning = getVillagerMotion(v);
+        motMorning.nightWalkTimer = 0;
+        motMorning.stuckTimer = 0;
+        v.activity = 'working';
+        v.targetX = v.workX;
+        v.targetY = v.workY;
+        v.aiTimer = 0.6;
+      }
       // Daytime: Builder & Carpenter repair damaged buildings FIRST, then build new ones (using hoisted references!)
       if ((v.profession === 'builder' || v.profession === 'carpenter') && damagedBuilding) {
         v.activity = 'repairing';
@@ -1860,6 +1935,7 @@ export function updateVillageSimulation(
   const vCount = village.villagers.length;
   for (let i = 0; i < vCount; i++) {
     const a = village.villagers[i];
+    if (a.isIndoors) continue;
     if (a.marriedToPlayer && a.livesAtPlayerHome !== false) continue;
     const dxp = a.x - playerX;
     const dyp = a.y - playerY;
@@ -1867,6 +1943,7 @@ export function updateVillageSimulation(
     const ma = getVillagerMotion(a);
     for (let j = i + 1; j < vCount; j++) {
       const b = village.villagers[j];
+      if (b.isIndoors) continue;
       if (b.marriedToPlayer && b.livesAtPlayerHome !== false) continue;
       let sx = a.x - b.x;
       let sy = a.y - b.y;
@@ -1897,6 +1974,7 @@ export function updateVillageSimulation(
   const idleAnimDt = Math.max(0.001, dt);
   for (let i = 0; i < vCount; i++) {
     const v = village.villagers[i];
+    if (v.isIndoors) continue;
     if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue;
     const mot = getVillagerMotion(v);
     if (mot.lodTier === 3 && !village.raidActive && !panicMode) continue;
@@ -1945,6 +2023,7 @@ interface VillagerMotionState {
   prevX: number;
   prevY: number;
   stuckTimer: number;
+  nightWalkTimer: number;
   yieldTimer: number;
   wantsMove: boolean;
   moving: boolean;
@@ -1962,7 +2041,7 @@ const _villagerMotionMap = new WeakMap<Villager, VillagerMotionState>();
 function getVillagerMotion(v: Villager): VillagerMotionState {
   let m = _villagerMotionMap.get(v);
   if (!m) {
-    m = { prevX: v.x, prevY: v.y, stuckTimer: 0, yieldTimer: 0, wantsMove: false, moving: false, lodTier: 3, lodCooldown: 0 };
+    m = { prevX: v.x, prevY: v.y, stuckTimer: 0, nightWalkTimer: 0, yieldTimer: 0, wantsMove: false, moving: false, lodTier: 3, lodCooldown: 0 };
     _villagerMotionMap.set(v, m);
   }
   return m;

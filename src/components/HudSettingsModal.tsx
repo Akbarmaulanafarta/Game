@@ -1,5 +1,6 @@
 import {
   Backpack,
+  BookOpen,
   Eye,
   EyeOff,
   Gamepad2,
@@ -39,6 +40,7 @@ interface HudSettingsModalProps {
   onSetTimeSpeed: (speed: number) => void;
   onOpenPanel: (tab: Exclude<ModalTab, 'none'>) => void;
   onOpenMagic: () => void;
+  onOpenCatalog?: () => void;
   onOpenSave: (mode: 'save' | 'load') => void;
   onPause: () => void;
   interactionMode: 'normal' | 'move' | 'demolish';
@@ -71,6 +73,7 @@ export function HudSettingsModal({
   onSetTimeSpeed,
   onOpenPanel,
   onOpenMagic,
+  onOpenCatalog,
   onOpenSave,
   onPause,
   interactionMode,
@@ -112,6 +115,9 @@ export function HudSettingsModal({
       badge: ghostCount > 0 ? `${ghostCount}/${maxGhosts}` : undefined,
     },
     { label: 'Outfit', icon: <Shirt className="h-4 w-4" />, onClick: () => onOpenPanel('customize') },
+    ...(onOpenCatalog
+      ? [{ label: 'Katalog', icon: <BookOpen className="h-4 w-4 text-[#3b6e35]" />, onClick: onOpenCatalog }]
+      : []),
   ];
 
   return (

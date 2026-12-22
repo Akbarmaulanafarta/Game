@@ -865,8 +865,19 @@ export function stepWorldPopulation(
     // Tier 3: Far/offscreen NPCs sleep (only toggle lamp flag on hour boundary)
     if (tier === 3) {
       if (hourChanged) {
+        const isRoadMerch = Boolean(npc.isRoadMerchant);
+        const isGuardRole = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior';
         npc.homeLampLit = shouldLightNight;
-        npc.carryingTorch = false;
+        npc.carryingTorch = shouldLightNight && (isGuardRole || isRoadMerch);
+        if (isNight && !isGuardRole && !isRoadMerch) {
+          npc.isIndoors = true;
+          npc.activity = 'sleeping';
+          npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
+          npc.y = (npc.homeTy + 0.5) * TILE_SIZE;
+        } else if (!isNight && npc.isIndoors) {
+          npc.isIndoors = false;
+          npc.activity = 'working';
+        }
       }
       continue;
     }
@@ -1008,13 +1019,68 @@ export function stepWorldPopulation(
     }
 
     if (npc.activity !== 'fleeing' && npc.activity !== 'defending') {
-      if ((isNight || (isBadWeather && !isFighter)) && !isFighter && !isNomad) {
-        npc.targetX = (npc.homeTx + 0.5) * TILE_SIZE;
-        npc.targetY = (npc.homeTy + 0.5) * TILE_SIZE;
-        const hdx = npc.targetX - npc.x;
-        const hdy = npc.targetY - npc.y;
-        npc.activity = hdx * hdx + hdy * hdy < 256 ? (isNight ? 'sleeping' : 'resting') : 'walking';
+      if (npc.isRoadMerchant) {
+        // Road merchants remain stationed at their roadside post (with torch at night!)
+        const postX = (npc.homeTx + 0.5) * TILE_SIZE;
+        const postY = (npc.homeTy + 0.5) * TILE_SIZE;
+        npc.isIndoors = false;
+        npc.carryingTorch = isNight;
+        npc.targetX = postX;
+        npc.targetY = postY;
+        const pdx = postX - npc.x;
+        const pdy = postY - npc.y;
+        if (pdx * pdx + pdy * pdy > 20 * 20) {
+          npc.activity = 'walking';
+        } else {
+          npc.activity = 'trading';
+          if (Math.hypot(playerX - npc.x, playerY - npc.y) <= 92) {
+            npc.facingLeft = playerX < npc.x;
+          }
+        }
+      } else if ((isNight || (isBadWeather && !isFighter)) && !isFighter && !isNomad) {
+        const homeX = (npc.homeTx + 0.5) * TILE_SIZE;
+        const homeY = (npc.homeTy + 0.5) * TILE_SIZE;
+        npc.targetX = homeX;
+        npc.targetY = homeY;
+        const hdx = homeX - npc.x;
+        const hdy = homeY - npc.y;
+        const homeDistSq = hdx * hdx + hdy * hdy;
+        if (isNight && (npc.isIndoors || homeDistSq <= 24 * 24)) {
+          npc.x = homeX;
+          npc.y = homeY;
+          npc.activity = 'sleeping';
+          npc.isIndoors = true;
+          mot.nightWalkTimer = 0;
+          mot.stuckTimer = 0;
+          mot.moving = false;
+          mot.wantsMove = false;
+          continue;
+        }
+        if (isNight) {
+          mot.nightWalkTimer += dt;
+          if (mot.nightWalkTimer >= 9 || mot.stuckTimer >= 1.6) {
+            npc.x = homeX;
+            npc.y = homeY;
+            npc.activity = 'sleeping';
+            npc.isIndoors = true;
+            mot.nightWalkTimer = 0;
+            mot.stuckTimer = 0;
+            mot.moving = false;
+            mot.wantsMove = false;
+            continue;
+          }
+          npc.activity = 'walking';
+        } else {
+          npc.activity = homeDistSq < 256 ? 'resting' : 'walking';
+        }
       } else {
+        if (npc.isIndoors) {
+          npc.isIndoors = false;
+          mot.nightWalkTimer = 0;
+          mot.stuckTimer = 0;
+          npc.activity = 'working';
+          npc.activityTimer = 0;
+        }
         npc.activityTimer -= dt;
         if (npc.activityTimer <= 0 && decisionBudget > 0) {
           decisionBudget--;
@@ -1131,7 +1197,7 @@ export function stepWorldPopulation(
   _nearIndices.length = 0;
   for (let i = 0; i < pop.npcs.length; i++) {
     const n = pop.npcs[i];
-    if (!n.alive) continue;
+    if (!n.alive || n.isIndoors) continue;
     const dxp = n.x - playerX;
     const dyp = n.y - playerY;
     if (dxp * dxp + dyp * dyp <= SEP_ACTIVE_SQ) {
@@ -1209,6 +1275,7 @@ interface SettlementNpcMotionState {
   prevX: number;
   prevY: number;
   stuckTimer: number;
+  nightWalkTimer: number;
   yieldTimer: number;
   wantsMove: boolean;
   moving: boolean;
@@ -1228,6 +1295,7 @@ function getNpcMotion(npc: SettlementNpcEntity): SettlementNpcMotionState {
       prevX: npc.x,
       prevY: npc.y,
       stuckTimer: 0,
+      nightWalkTimer: 0,
       yieldTimer: 0,
       wantsMove: false,
       moving: false,

@@ -571,25 +571,33 @@ function drawRock(variant: number, kind: 'stone' | 'crystal' | 'iron' | 'coal'):
 
 function drawBerryBush(full: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 4, 23, 24, 6, 'rgba(18, 35, 20, 0.34)');
-  drawOval(ctx, 16, 19, 12, 9, '#1f4929');
-  drawOval(ctx, 11, 20, 7, 6, '#1f4929');
-  drawOval(ctx, 21, 20, 7, 6, '#1f4929');
-  drawOval(ctx, 16, 17, 10, 7, '#2f6e39');
-  drawOval(ctx, 12, 16, 6, 5, '#468f44');
-  drawOval(ctx, 15, 13, 6, 3, '#72b557');
+  drawOval(ctx, 16.8, 24.5, 11.5, 4.4, 'rgba(30, 44, 34, 0.28)');
+  // Soft rounded lobes with warm foliage outline
+  const lobes: [number, number, number, number][] = [
+    [11, 19.5, 6.8, 5.6],
+    [21, 19.5, 6.8, 5.6],
+    [16, 17, 9.8, 7.6],
+  ];
+  for (const [lx, ly, rx, ry] of lobes) {
+    drawOval(ctx, lx, ly, rx + 1.1, ry + 1.1, OUTLINE_FOLIAGE);
+  }
+  for (const [lx, ly, rx, ry] of lobes) {
+    drawOval(ctx, lx, ly, rx, ry, '#3c6e43');
+  }
+  drawOval(ctx, 15.2, 15.4, 8.2, 5.8, '#528e52');
+  drawOval(ctx, 13.5, 13.2, 5.6, 3.2, '#78b566');
   if (full) {
     for (const [bx, by] of [
-      [10, 16],
-      [15, 20],
-      [21, 16],
-      [17, 12],
-      [12, 22],
-      [22, 21],
+      [10.5, 16.5],
+      [15.5, 20],
+      [21, 16.5],
+      [17, 12.8],
+      [12.5, 21.2],
+      [21.8, 20.8],
     ]) {
-      px(ctx, bx, by, 3, 3, '#961e34');
-      px(ctx, bx, by, 2, 2, '#e33b54');
-      px(ctx, bx, by, 1, 1, '#ff9aa8');
+      drawOval(ctx, bx, by, 2.2, 2.2, '#7a2232');
+      drawOval(ctx, bx - 0.2, by - 0.2, 1.65, 1.65, '#d64758');
+      drawOval(ctx, bx - 0.65, by - 0.65, 0.6, 0.55, '#ffc4cc');
     }
   }
   return c;
@@ -794,171 +802,249 @@ function drawFence(): HTMLCanvasElement {
 
 function drawStoneWall(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 1, 5, 30, 24, '#3d454a');
-  px(ctx, 2, 6, 28, 22, '#7c878d');
-  px(ctx, 2, 6, 28, 4, '#b5bfc4');
-  // Battlement notches
-  px(ctx, 2, 2, 8, 5, '#7c878d');
-  px(ctx, 2, 2, 8, 2, '#c5cfd4');
-  px(ctx, 22, 2, 8, 5, '#7c878d');
-  px(ctx, 22, 2, 8, 2, '#c5cfd4');
-  px(ctx, 2, 16, 28, 2, '#4d575c');
-  px(ctx, 14, 7, 2, 9, '#4d575c');
-  px(ctx, 21, 18, 2, 9, '#4d575c');
+  drawOval(ctx, 16.5, 28, 14, 3.8, 'rgba(30, 36, 38, 0.28)');
+  fillRoundRect(ctx, 1.5, 5.5, 29, 22.5, 3, '#7e888d', OUTLINE_STONE, 1.15);
+  fillRoundRect(ctx, 2.5, 2.5, 7.5, 5.5, 1.8, '#879196', OUTLINE_STONE, 1);
+  fillRoundRect(ctx, 22, 2.5, 7.5, 5.5, 1.8, '#879196', OUTLINE_STONE, 1);
+  fillRoundRect(ctx, 2.8, 6.8, 26.4, 3.6, 1.4, '#b0babf');
+  ctx.strokeStyle = 'rgba(54, 64, 68, 0.45)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(2.5, 16);
+  ctx.lineTo(29.5, 16);
+  ctx.moveTo(14.5, 7);
+  ctx.lineTo(14.5, 16);
+  ctx.moveTo(21, 16);
+  ctx.lineTo(21, 27);
+  ctx.stroke();
   return c;
 }
 
 function drawWoodenWall(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 34);
-  px(ctx, 2, 27, 28, 5, 'rgba(18, 26, 18, 0.34)');
+  drawOval(ctx, 16.5, 30, 14, 3.8, 'rgba(34, 28, 20, 0.28)');
   for (let i = 0; i < 4; i++) {
-    const x = 2 + i * 7;
-    px(ctx, x, 5 + (i % 2), 6, 25, '#4f321c');
-    px(ctx, x + 1, 6 + (i % 2), 4, 23, i % 2 === 0 ? '#8c5d36' : '#9c6a3e');
-    px(ctx, x + 1, 6 + (i % 2), 2, 4, '#bd8955');
+    const x = 2.2 + i * 7;
+    const hOff = i % 2;
+    fillRoundRect(ctx, x, 5 + hOff, 6.2, 25 - hOff, 2.2, i % 2 === 0 ? '#8c5e3a' : '#9c6c43', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, x + 1, 6.2 + hOff, 2.2, 21 - hOff, 1, '#bc8b5c');
   }
-  px(ctx, 2, 13, 28, 3, '#5c3a20');
-  px(ctx, 2, 22, 28, 3, '#5c3a20');
+  fillRoundRect(ctx, 1.5, 12.5, 29, 3.4, 1.2, '#694326', OUTLINE_WARM, 0.85);
+  fillRoundRect(ctx, 1.5, 21.5, 29, 3.4, 1.2, '#694326', OUTLINE_WARM, 0.85);
   return c;
 }
 
 function drawGate(stone: boolean, open: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  const post = stone ? '#5c666b' : '#5e3c20';
-  const postHi = stone ? '#9aa5ab' : '#9c6a3e';
-  const bar = stone ? '#7c878d' : '#a87444';
-  // Left & right gateposts always visible
-  px(ctx, 1, 6, 6, 24, post);
-  px(ctx, 2, 7, 4, 22, postHi);
-  px(ctx, 25, 6, 6, 24, post);
-  px(ctx, 26, 7, 4, 22, postHi);
+  const stroke = stone ? OUTLINE_STONE : OUTLINE_WARM;
+  const post = stone ? '#768287' : '#855936';
+  const postHi = stone ? '#aab5ba' : '#b28256';
+  const bar = stone ? '#8c969b' : '#a8784c';
+  fillRoundRect(ctx, 1.5, 5.5, 6, 24, 2, post, stroke, 1);
+  fillRoundRect(ctx, 2.5, 7, 2.2, 20, 1, postHi);
+  fillRoundRect(ctx, 24.5, 5.5, 6, 24, 2, post, stroke, 1);
+  fillRoundRect(ctx, 25.5, 7, 2.2, 20, 1, postHi);
   if (open) {
-    // Doors swung open along sides
-    px(ctx, 5, 10, 4, 18, bar);
-    px(ctx, 23, 10, 4, 18, bar);
+    fillRoundRect(ctx, 5.5, 10, 4, 18, 1.2, bar, stroke, 0.9);
+    fillRoundRect(ctx, 22.5, 10, 4, 18, 1.2, bar, stroke, 0.9);
   } else {
-    // Closed double gate panels
-    px(ctx, 6, 10, 20, 17, post);
-    px(ctx, 7, 11, 8, 15, bar);
-    px(ctx, 17, 11, 8, 15, bar);
-    px(ctx, 7, 11, 18, 2, stone ? '#bcc7cc' : '#cf9a61');
-    px(ctx, 14, 17, 4, 3, '#e3be5d');
+    fillRoundRect(ctx, 7, 10, 8.6, 17, 1.5, bar, stroke, 0.95);
+    fillRoundRect(ctx, 16.4, 10, 8.6, 17, 1.5, bar, stroke, 0.95);
+    fillRoundRect(ctx, 8, 11, 16, 2.4, 1, stone ? '#bcc7cc' : '#cc9963');
+    drawOval(ctx, 16, 18.5, 2.2, 2.2, '#e3be5d');
   }
   return c;
 }
 
 function drawWatchtower(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(56, 76);
-  px(ctx, 8, 62, 40, 10, 'rgba(18, 26, 18, 0.38)');
-  // Support legs
-  px(ctx, 12, 34, 6, 36, '#4f311b');
-  px(ctx, 13, 34, 3, 35, '#8c5d36');
-  px(ctx, 38, 34, 6, 36, '#4f311b');
-  px(ctx, 39, 34, 3, 35, '#8c5d36');
+  drawOval(ctx, 29, 67, 19.5, 5.6, 'rgba(30, 34, 28, 0.3)');
+  fillRoundRect(ctx, 12, 33, 6, 36, 2, '#7d5232', OUTLINE_WARM, 1.1);
+  fillRoundRect(ctx, 13.2, 34, 2.4, 33, 1, '#a6744c');
+  fillRoundRect(ctx, 38, 33, 6, 36, 2, '#7d5232', OUTLINE_WARM, 1.1);
+  fillRoundRect(ctx, 39.2, 34, 2.4, 33, 1, '#a6744c');
   // Cross braces
-  px(ctx, 14, 48, 28, 3, '#6e4526');
-  px(ctx, 14, 58, 28, 3, '#5e3a1f');
-  // Lookout platform
-  px(ctx, 6, 26, 44, 10, '#4f311b');
-  px(ctx, 8, 27, 40, 8, '#a87444');
-  px(ctx, 8, 24, 40, 4, '#c48f58');
-  // Roof posts & canopy
-  px(ctx, 10, 10, 3, 18, '#5e3c20');
-  px(ctx, 43, 10, 3, 18, '#5e3c20');
-  for (let i = 0; i < 10; i++) {
-    px(ctx, 18 - i * 1.4, 2 + i, 20 + i * 2.8, 1, i % 3 === 0 ? '#6e2821' : '#9e3e34');
-  }
+  ctx.strokeStyle = '#6d4528';
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(15, 45);
+  ctx.lineTo(41, 61);
+  ctx.moveTo(41, 45);
+  ctx.lineTo(15, 61);
+  ctx.stroke();
+  // Rounded lookout platform
+  fillRoundRect(ctx, 7, 24.5, 42, 11, 2.5, '#9e6c42', OUTLINE_WARM, 1.2);
+  fillRoundRect(ctx, 8.5, 25.5, 39, 3.6, 1.2, '#c4915e');
+  fillRoundRect(ctx, 10.5, 10, 3.2, 16, 1, '#6f482b', OUTLINE_WARM, 0.9);
+  fillRoundRect(ctx, 42.3, 10, 3.2, 16, 1, '#6f482b', OUTLINE_WARM, 0.9);
+  // Smooth pitched crimson roof
+  ctx.beginPath();
+  ctx.moveTo(28, 2);
+  ctx.lineTo(50, 15.5);
+  ctx.quadraticCurveTo(28, 18.2, 6, 15.5);
+  ctx.closePath();
+  ctx.fillStyle = '#9c3e34';
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE_WARM;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(28, 3.5);
+  ctx.lineTo(11, 14.5);
+  ctx.quadraticCurveTo(20, 14, 28, 8);
+  ctx.closePath();
+  ctx.fillStyle = '#be594b';
+  ctx.fill();
   return c;
 }
 
 function drawDefensiveSpikes(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 3, 21, 26, 6, '#52341c');
-  for (const sx of [5, 11, 17, 23]) {
-    px(ctx, sx, 14, 4, 10, '#6e4526');
-    px(ctx, sx + 1, 9, 2, 10, '#a87444');
-    px(ctx, sx + 1, 7, 2, 3, '#cfd8dc');
+  drawOval(ctx, 16, 25, 13, 3.5, 'rgba(30, 34, 24, 0.25)');
+  fillRoundRect(ctx, 3, 21, 26, 5.5, 2, '#694426', OUTLINE_WARM, 0.9);
+  for (const sx of [6, 12, 18, 24]) {
+    ctx.beginPath();
+    ctx.moveTo(sx - 2.2, 23);
+    ctx.lineTo(sx, 7.5);
+    ctx.lineTo(sx + 2.2, 23);
+    ctx.closePath();
+    ctx.fillStyle = '#a07044';
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE_WARM;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(sx - 1, 12);
+    ctx.lineTo(sx, 7.5);
+    ctx.lineTo(sx + 1, 12);
+    ctx.closePath();
+    ctx.fillStyle = '#ced8dc';
+    ctx.fill();
   }
   return c;
 }
 
 function drawBench(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  px(ctx, 3, 22, 26, 5, 'rgba(18, 26, 18, 0.28)');
-  px(ctx, 6, 18, 3, 8, '#4f311b');
-  px(ctx, 23, 18, 3, 8, '#4f311b');
-  px(ctx, 3, 11, 26, 5, '#6e4526');
-  px(ctx, 4, 12, 24, 3, '#a87444');
-  px(ctx, 2, 16, 28, 5, '#5e3a1f');
-  px(ctx, 3, 17, 26, 3, '#c48f58');
+  drawOval(ctx, 16.5, 24.5, 13.5, 3.6, 'rgba(34, 30, 22, 0.28)');
+  fillRoundRect(ctx, 5.5, 18, 3.6, 8, 1.4, '#6b4528', OUTLINE_WARM, 0.95);
+  fillRoundRect(ctx, 22.9, 18, 3.6, 8, 1.4, '#6b4528', OUTLINE_WARM, 0.95);
+  // Backrest plank with gentle curve
+  fillRoundRect(ctx, 2.5, 10.5, 27, 5.2, 2, '#8d5f38', OUTLINE_WARM, 1.05);
+  fillRoundRect(ctx, 4, 11.4, 24, 1.8, 0.9, '#b8885a');
+  // Seat plank with grain line
+  fillRoundRect(ctx, 1.8, 16, 28.4, 5.4, 2, '#a37145', OUTLINE_WARM, 1.05);
+  fillRoundRect(ctx, 3.2, 16.9, 25.6, 2.0, 0.9, '#cc9d6c');
+  ctx.strokeStyle = 'rgba(71, 46, 33, 0.22)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(5, 19.6);
+  ctx.lineTo(27, 19.6);
+  ctx.stroke();
   return c;
 }
 
 function drawBonfireFrame(frame: number, lit: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(44, 44);
-  px(ctx, 6, 22, 32, 16, '#362a22');
-  for (const [sx, sy] of [
-    [6, 24],
-    [12, 32],
-    [22, 33],
-    [30, 30],
-    [33, 22],
-    [26, 16],
-    [14, 16],
-  ]) {
-    px(ctx, sx, sy, 6, 5, '#596166');
-    px(ctx, sx, sy, 4, 3, '#9aa5ab');
+  drawOval(ctx, 22.5, 29, 16.5, 8.2, 'rgba(30, 26, 22, 0.34)');
+  drawOval(ctx, 22, 27.5, 13.5, 6.8, '#46382f');
+  // Circular ring of rounded river stones
+  const stones: [number, number, number, number][] = [
+    [9.5, 26.5, 4.4, 3.4],
+    [14.5, 32.5, 4.6, 3.5],
+    [22, 34.2, 4.8, 3.6],
+    [29.5, 32.2, 4.6, 3.5],
+    [34.5, 26.5, 4.4, 3.4],
+    [30.5, 21.2, 4.2, 3.1],
+    [22, 19.8, 4.4, 3.2],
+    [13.5, 21.2, 4.2, 3.1],
+  ];
+  for (const [sx, sy, rx, ry] of stones) {
+    drawOval(ctx, sx, sy, rx + 0.8, ry + 0.8, OUTLINE_STONE);
+    drawOval(ctx, sx, sy, rx, ry, '#737d82');
+    drawOval(ctx, sx - 0.8, sy - 0.8, rx * 0.56, ry * 0.52, '#a3aeb3');
   }
-  px(ctx, 11, 24, 22, 5, lit ? '#694123' : '#4a4542');
-  px(ctx, 14, 20, 16, 4, lit ? '#804f2a' : '#3d3936');
+  // Crossed timber logs
+  ctx.save();
+  ctx.translate(22, 27);
+  for (const ang of [-0.42, 0.42]) {
+    ctx.save();
+    ctx.rotate(ang);
+    fillRoundRect(ctx, -10.5, -2.5, 21, 5, 2, lit ? '#784b2a' : '#534d4a', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, -9, -1.6, 18, 1.8, 0.8, lit ? '#a36e42' : '#706a66');
+    ctx.restore();
+  }
+  ctx.restore();
   if (lit) {
-    const sway = frame % 2 === 0 ? -1 : 1;
-    px(ctx, 12, 12, 20, 14, '#d9481a');
-    px(ctx, 14 + sway, 6, 16, 18, '#f58220');
-    px(ctx, 16, 10, 12, 12, '#ffd24c');
-    px(ctx, 18 + sway, 6, 7, 8, '#fff7b8');
+    const sway = (frame - 1) * 1.4;
+    // Outer ember flame
+    ctx.beginPath();
+    ctx.moveTo(13, 27);
+    ctx.quadraticCurveTo(10, 17, 22 + sway, 5.5);
+    ctx.quadraticCurveTo(34, 17, 31, 27);
+    ctx.quadraticCurveTo(22, 31, 13, 27);
+    ctx.closePath();
+    ctx.fillStyle = '#d95826';
+    ctx.fill();
+    // Mid warm orange flame
+    ctx.beginPath();
+    ctx.moveTo(15.5, 26.8);
+    ctx.quadraticCurveTo(14.5, 18, 22 + sway * 1.2, 10);
+    ctx.quadraticCurveTo(29.5, 18, 28.5, 26.8);
+    ctx.quadraticCurveTo(22, 29.5, 15.5, 26.8);
+    ctx.closePath();
+    ctx.fillStyle = '#f2932b';
+    ctx.fill();
+    // Golden core
+    drawOval(ctx, 22 + sway * 0.5, 23.2, 5.2, 6.2, '#ffd666');
+    drawOval(ctx, 22 + sway * 0.3, 24.4, 2.8, 3.6, '#fff4bf');
   } else {
-    px(ctx, 16, 22, 12, 4, '#6d6b68');
+    drawOval(ctx, 22, 26.5, 6.8, 3.4, '#5e5a57');
+    drawOval(ctx, 21.5, 25.8, 3.8, 1.8, '#827e7b');
   }
   return c;
 }
 
 function drawTorchFrame(frame: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 36);
-  px(ctx, 12, 28, 8, 4, 'rgba(18, 22, 22, 0.3)');
-  px(ctx, 14, 14, 4, 16, '#5c3a20');
-  px(ctx, 15, 15, 2, 14, '#8a5b32');
-  const s = frame % 2;
-  px(ctx, 12, 8, 8, 7, '#e65a1e');
-  px(ctx, 13 + s, 5, 6, 8, '#ffb62b');
-  px(ctx, 14, 8, 4, 4, '#fff7b8');
+  drawOval(ctx, 16, 30, 5.5, 2.4, 'rgba(28, 26, 22, 0.28)');
+  fillRoundRect(ctx, 14, 14, 4, 16.5, 1.6, '#754b2c', OUTLINE_WARM, 0.9);
+  fillRoundRect(ctx, 15, 15, 1.5, 13, 0.8, '#a8764b');
+  const s = (frame % 2) * 1.2 - 0.6;
+  ctx.beginPath();
+  ctx.moveTo(12, 15);
+  ctx.quadraticCurveTo(11, 9, 16 + s, 4.5);
+  ctx.quadraticCurveTo(21, 9, 20, 15);
+  ctx.closePath();
+  ctx.fillStyle = '#e66326';
+  ctx.fill();
+  drawOval(ctx, 16 + s * 0.5, 12.2, 3, 4, '#ffca4d');
+  drawOval(ctx, 16 + s * 0.3, 12.8, 1.5, 2.1, '#fff6c2');
   return c;
 }
 
 function drawLamp(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 44);
-  px(ctx, 11, 37, 10, 5, 'rgba(18, 22, 24, 0.34)');
-  px(ctx, 14, 14, 4, 25, '#3b3d42');
-  px(ctx, 11, 35, 10, 4, '#50555c');
-  // Lantern glass glowing warm gold
-  px(ctx, 11, 5, 10, 10, '#2e3136');
-  px(ctx, 12, 6, 8, 8, '#ffda66');
-  px(ctx, 14, 8, 4, 4, '#fff8cf');
-  px(ctx, 10, 4, 12, 2, '#3b3d42');
+  drawOval(ctx, 16.5, 39, 6.8, 2.8, 'rgba(24, 28, 30, 0.3)');
+  fillRoundRect(ctx, 11.2, 34.8, 9.6, 4.5, 1.8, '#555d66', OUTLINE_STONE, 1);
+  fillRoundRect(ctx, 14.2, 14, 3.6, 22, 1.5, '#464d54', OUTLINE_STONE, 0.95);
+  fillRoundRect(ctx, 11, 5.5, 10, 9.8, 3, '#f7d572', OUTLINE_STONE, 1.15);
+  fillRoundRect(ctx, 13, 7.2, 6, 6.2, 1.8, '#fff7cf');
+  fillRoundRect(ctx, 9.5, 3.6, 13, 2.8, 1.4, '#4b535c', OUTLINE_STONE, 0.9);
   return c;
 }
 
 function drawRuinPillar(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(36, 48);
-  px(ctx, 6, 38, 24, 8, 'rgba(18, 28, 24, 0.36)');
-  px(ctx, 9, 10, 18, 32, '#4a5754');
-  px(ctx, 10, 11, 16, 30, '#81918c');
-  px(ctx, 11, 11, 5, 30, '#9fb0aa');
-  px(ctx, 7, 36, 22, 6, '#697873');
-  px(ctx, 7, 8, 22, 5, '#697873');
-  px(ctx, 15, 18, 6, 8, '#38c7cf');
-  px(ctx, 17, 19, 2, 6, '#c7feff');
-  px(ctx, 9, 28, 7, 4, '#447a40');
+  drawOval(ctx, 18.8, 41.5, 12, 4.2, 'rgba(24, 32, 30, 0.3)');
+  fillRoundRect(ctx, 9, 10, 18, 31, 2.8, '#7e8e8a', OUTLINE_STONE, 1.15);
+  fillRoundRect(ctx, 10.6, 11.5, 5.2, 28, 1.5, '#a2b2ad');
+  fillRoundRect(ctx, 7, 35.5, 22, 6.2, 2, '#697873', OUTLINE_STONE, 1.05);
+  fillRoundRect(ctx, 7, 7.5, 22, 5.6, 2, '#697873', OUTLINE_STONE, 1.05);
+  fillRoundRect(ctx, 15.2, 18.2, 5.6, 8.2, 2, '#3fc9cf', '#255254', 0.8);
+  drawOval(ctx, 18, 22, 1.5, 2.8, '#d4ffff');
+  drawOval(ctx, 11.5, 30, 4.5, 2.6, '#588a54');
   return c;
 }
 
@@ -2034,9 +2120,136 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 11, 6, 2, 12, '#d97706');
       px(ctx, 16, 15, 4, 2, '#fbbf24');
       break;
+    case 'repair_shovel':
+      px(ctx, 6, 17, 3, 3, '#784824');
+      px(ctx, 8, 14, 3, 3, '#8f5931');
+      px(ctx, 10, 11, 3, 3, '#8f5931');
+      px(ctx, 12, 8, 3, 3, '#8f5931');
+      px(ctx, 14, 5, 5, 6, '#64748b');
+      px(ctx, 15, 4, 4, 4, '#cbd5e1');
+      px(ctx, 18, 3, 2, 2, '#f1f5f9');
+      break;
+    case 'road_repair_kit':
+      px(ctx, 4, 8, 16, 11, '#7c5333');
+      px(ctx, 5, 9, 14, 9, '#a67449');
+      px(ctx, 6, 11, 5, 4, '#94a3b8');
+      px(ctx, 12, 11, 6, 4, '#cbd5e1');
+      px(ctx, 7, 15, 10, 2, '#64748b');
+      px(ctx, 10, 6, 4, 3, '#d97706');
+      break;
+    case 'mud_boots':
+      px(ctx, 5, 6, 6, 11, '#1f4f5c');
+      px(ctx, 6, 7, 4, 9, '#2b7a8c');
+      px(ctx, 5, 14, 10, 5, '#3b2b1d');
+      px(ctx, 6, 15, 8, 3, '#f59e0b');
+      px(ctx, 13, 8, 5, 9, '#1f4f5c');
+      px(ctx, 14, 9, 3, 7, '#2b7a8c');
+      px(ctx, 12, 15, 8, 4, '#3b2b1d');
+      px(ctx, 5, 6, 6, 2, '#67e8f9');
+      break;
+    case 'storm_cloak':
+      px(ctx, 9, 4, 6, 4, '#334155');
+      px(ctx, 6, 7, 12, 12, '#1e3a5f');
+      px(ctx, 8, 8, 8, 11, '#2d5a88');
+      px(ctx, 10, 9, 4, 8, '#38bdf8');
+      px(ctx, 5, 16, 14, 3, '#0f172a');
+      px(ctx, 10, 6, 4, 2, '#fbbf24');
+      break;
+    case 'mini_raft':
+      px(ctx, 3, 10, 18, 8, '#784824');
+      px(ctx, 4, 11, 16, 2, '#b07842');
+      px(ctx, 4, 14, 16, 2, '#9a6535');
+      px(ctx, 6, 9, 2, 10, '#d6b47c');
+      px(ctx, 16, 9, 2, 10, '#d6b47c');
+      px(ctx, 11, 5, 2, 11, '#cbd5e1');
+      px(ctx, 12, 5, 6, 4, '#38bdf8');
+      break;
+    case 'empire_flare':
+      px(ctx, 10, 10, 4, 10, '#991b1b');
+      px(ctx, 11, 11, 2, 8, '#ef4444');
+      px(ctx, 9, 13, 6, 2, '#fbbf24');
+      px(ctx, 9, 5, 6, 5, '#f59e0b');
+      drawOval(ctx, 12, 6, 4.5, 4.5, '#fde047');
+      px(ctx, 11, 3, 2, 2, '#ffffff');
+      break;
+    case 'spirit_lantern':
+      px(ctx, 9, 3, 6, 2, '#cbd5e1');
+      px(ctx, 10, 5, 4, 2, '#94a3b8');
+      px(ctx, 7, 7, 10, 11, '#475569');
+      drawOval(ctx, 12, 12.5, 4.5, 4.8, '#e0f2fe');
+      drawOval(ctx, 12, 12.5, 2.8, 3.2, '#ffffff');
+      px(ctx, 6, 17, 12, 2, '#cbd5e1');
+      px(ctx, 11, 10, 2, 4, '#7dd3fc');
+      break;
+    case 'mythic_dew_blade':
+      px(ctx, 5, 17, 3, 3, '#1e3a5f');
+      px(ctx, 7, 15, 3, 3, '#38bdf8');
+      px(ctx, 6, 12, 7, 2, '#cbd5e1');
+      px(ctx, 10, 11, 3, 3, '#e0f2fe');
+      px(ctx, 12, 9, 3, 3, '#7dd3fc');
+      px(ctx, 14, 7, 3, 3, '#e0f2fe');
+      px(ctx, 16, 5, 3, 3, '#ffffff');
+      px(ctx, 18, 3, 2, 3, '#bae6fd');
+      break;
+    case 'dimension_charm':
+      px(ctx, 10, 3, 4, 4, '#7dd3fc');
+      drawOval(ctx, 12, 13, 6.5, 7, '#312e81');
+      drawOval(ctx, 12, 13, 5, 5.5, '#6366f1');
+      drawOval(ctx, 12, 13, 3.2, 3.6, '#bae6fd');
+      px(ctx, 11, 11, 2, 4, '#ffffff');
+      px(ctx, 9, 12, 6, 2, '#e0f2fe');
+      break;
+    case 'mythic_seed':
+      drawOval(ctx, 12, 13, 5.8, 6.8, '#0f766e');
+      drawOval(ctx, 12, 13, 4.2, 5.2, '#5eead4');
+      drawOval(ctx, 11.5, 11.5, 2.2, 2.8, '#ecfeff');
+      px(ctx, 11, 4, 3, 3, '#bef264');
+      px(ctx, 14, 5, 3, 2, '#4ade80');
+      break;
+    case 'rusty_key':
+      drawOval(ctx, 7.5, 12, 4.2, 4.2, '#92400e');
+      drawOval(ctx, 7.5, 12, 2, 2, '#3b2416');
+      px(ctx, 11, 11, 9, 2.5, '#b45309');
+      px(ctx, 16, 13, 2, 3, '#92400e');
+      px(ctx, 19, 13, 2, 2, '#d97706');
+      px(ctx, 6, 9, 3, 1.5, '#f59e0b');
+      break;
+    case 'old_explorer_compass':
+      drawOval(ctx, 12, 12.5, 7.2, 7.2, '#78350f');
+      drawOval(ctx, 12, 12.5, 5.6, 5.6, '#fef3c7');
+      px(ctx, 11, 3, 2, 3, '#d97706');
+      px(ctx, 11.5, 8, 1.5, 4.5, '#dc2626');
+      px(ctx, 11.5, 12.5, 1.5, 4.5, '#334155');
+      px(ctx, 11, 11.5, 2.5, 2.5, '#f59e0b');
+      break;
+    case 'relic_iron_axe':
+      px(ctx, 7, 17, 3, 3, '#5c3b24');
+      px(ctx, 9, 14, 3, 3, '#784824');
+      px(ctx, 11, 11, 3, 3, '#784824');
+      px(ctx, 13, 8, 3, 3, '#5c3b24');
+      px(ctx, 13, 4, 6, 6, '#64748b');
+      px(ctx, 16, 3, 4, 7, '#cbd5e1');
+      px(ctx, 18, 4, 2, 5, '#b45309');
+      break;
+    case 'ancient_mason_belt':
+      px(ctx, 3, 10, 18, 6, '#5c3b24');
+      px(ctx, 4, 11, 16, 4, '#92400e');
+      px(ctx, 9, 9, 6, 8, '#d97706');
+      px(ctx, 10.5, 10.5, 3, 5, '#451a03');
+      px(ctx, 6, 12, 2, 2, '#cbd5e1');
+      px(ctx, 16, 12, 2, 2, '#cbd5e1');
+      break;
+    case 'aged_stamina_elixir':
+      px(ctx, 9, 4, 6, 3, '#784824');
+      px(ctx, 10, 7, 4, 3, '#cbd5e1');
+      drawOval(ctx, 12, 15, 6.2, 5.8, '#0e7490');
+      drawOval(ctx, 12, 15.5, 4.8, 4.2, '#22d3ee');
+      px(ctx, 9.5, 12.5, 2, 3, '#ecfeff');
+      px(ctx, 13, 14, 2, 2, '#a7f3d0');
+      break;
     case 'livestock_chicken_seed':
     case 'exotic_chicken_seed': {
-      const exo = id === 'exotic_chicken_seed';
+      const exo = item === 'exotic_chicken_seed';
       drawOval(ctx, 12, 13, 6.5, 5.5, exo ? '#facc15' : '#f8f0dc');
       px(ctx, 14, 7, 3, 3, exo ? '#f97316' : '#dc2626');
       px(ctx, 17, 10, 3, 2, '#f59e0b');
@@ -2046,7 +2259,7 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
     }
     case 'livestock_cow_seed':
     case 'exotic_cow_seed': {
-      const exo = id === 'exotic_cow_seed';
+      const exo = item === 'exotic_cow_seed';
       px(ctx, 5, 9, 13, 9, exo ? '#334155' : '#f5f5f4');
       px(ctx, 7, 11, 4, 4, exo ? '#fbbf24' : '#475569');
       px(ctx, 15, 10, 5, 6, exo ? '#475569' : '#f5a9a9');
@@ -2055,7 +2268,7 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
     }
     case 'livestock_sheep_seed':
     case 'exotic_sheep_seed': {
-      const exo = id === 'exotic_sheep_seed';
+      const exo = item === 'exotic_sheep_seed';
       drawOval(ctx, 11, 13, 7, 5.5, exo ? '#cbd5e1' : '#f5f2ea');
       drawOval(ctx, 17, 12, 3.5, 3, exo ? '#475569' : '#64748b');
       px(ctx, 17, 11, 1.5, 1.5, '#f8fafc');
@@ -2442,35 +2655,73 @@ export function createSpriteAtlas(): SpriteAtlas {
     })(),
     campfireFrames: [0, 1, 2].map((frame) => {
       const [c, ctx] = makeCanvas(32, 32);
-      px(ctx, 5, 14, 22, 14, '#3d3028');
-      for (const [sx, sy] of [
-        [6, 17],
-        [10, 23],
-        [18, 23],
-        [22, 18],
-        [19, 13],
-        [9, 13],
-      ]) {
-        px(ctx, sx, sy, 5, 4, '#596166');
-        px(ctx, sx, sy, 4, 2, '#909aa1');
+      drawOval(ctx, 16.5, 22.5, 12.2, 6.2, 'rgba(30, 26, 22, 0.32)');
+      drawOval(ctx, 16, 21, 9.8, 5.2, '#4a3b30');
+      const stones: [number, number][] = [
+        [7.6, 20.4],
+        [11.4, 25],
+        [16.2, 26.2],
+        [21.2, 24.8],
+        [24.4, 20.4],
+        [21, 16.2],
+        [16, 15.2],
+        [11, 16.2],
+      ];
+      for (const [sx, sy] of stones) {
+        drawOval(ctx, sx, sy, 3.6, 2.8, OUTLINE_STONE);
+        drawOval(ctx, sx, sy, 2.9, 2.2, '#757f84');
+        drawOval(ctx, sx - 0.6, sy - 0.6, 1.6, 1.1, '#a6b1b6');
       }
-      px(ctx, 9, 18, 14, 3, '#694123');
-      const sway = frame % 2 === 0 ? 0 : 1;
-      px(ctx, 11, 12, 10, 9, '#d9531e');
-      px(ctx, 12 + sway, 9, 8, 9, '#f58220');
-      px(ctx, 13, 12, 6, 7, '#ffd24c');
-      px(ctx, 14 + sway, 10, 3, 4, '#fff4b0');
+      ctx.save();
+      ctx.translate(16, 21);
+      for (const ang of [-0.45, 0.45]) {
+        ctx.save();
+        ctx.rotate(ang);
+        fillRoundRect(ctx, -7.2, -1.7, 14.4, 3.4, 1.4, '#7a4d2c', OUTLINE_WARM, 0.85);
+        ctx.restore();
+      }
+      ctx.restore();
+      const sway = (frame - 1) * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(10.5, 21);
+      ctx.quadraticCurveTo(8.8, 13.5, 16 + sway, 6.2);
+      ctx.quadraticCurveTo(23.2, 13.5, 21.5, 21);
+      ctx.quadraticCurveTo(16, 23.8, 10.5, 21);
+      ctx.closePath();
+      ctx.fillStyle = '#dc5b28';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(12.2, 20.8);
+      ctx.quadraticCurveTo(11.4, 14.5, 16 + sway * 1.15, 9.5);
+      ctx.quadraticCurveTo(20.6, 14.5, 19.8, 20.8);
+      ctx.closePath();
+      ctx.fillStyle = '#f59c2e';
+      ctx.fill();
+      drawOval(ctx, 16 + sway * 0.4, 18.2, 3.2, 4.1, '#ffd96a');
+      drawOval(ctx, 16 + sway * 0.25, 19, 1.7, 2.3, '#fff6c4');
       return c;
     }),
     campfireOut: (() => {
       const [c, ctx] = makeCanvas(32, 32);
-      px(ctx, 5, 14, 22, 14, '#3d3028');
-      for (const [sx, sy] of [[6, 17], [10, 23], [18, 23], [22, 18], [19, 13], [9, 13]]) {
-        px(ctx, sx, sy, 5, 4, '#596166');
-        px(ctx, sx, sy, 4, 2, '#808a91');
+      drawOval(ctx, 16.5, 22.5, 12.2, 6.2, 'rgba(30, 26, 22, 0.28)');
+      drawOval(ctx, 16, 21, 9.8, 5.2, '#4a3b30');
+      const stones: [number, number][] = [
+        [7.6, 20.4],
+        [11.4, 25],
+        [16.2, 26.2],
+        [21.2, 24.8],
+        [24.4, 20.4],
+        [21, 16.2],
+        [16, 15.2],
+        [11, 16.2],
+      ];
+      for (const [sx, sy] of stones) {
+        drawOval(ctx, sx, sy, 3.6, 2.8, OUTLINE_STONE);
+        drawOval(ctx, sx, sy, 2.9, 2.2, '#707a7f');
+        drawOval(ctx, sx - 0.6, sy - 0.6, 1.6, 1.1, '#9ca7ac');
       }
-      px(ctx, 9, 18, 14, 3, '#4d4845');
-      px(ctx, 12, 17, 8, 3, '#6e6a67');
+      drawOval(ctx, 16, 20.6, 5.2, 2.5, '#595552');
+      drawOval(ctx, 15.5, 20.2, 3, 1.3, '#807c79');
       return c;
     })(),
     bonfireFrames: [0, 1, 2].map((f) => drawBonfireFrame(f, true)),
@@ -2479,21 +2730,28 @@ export function createSpriteAtlas(): SpriteAtlas {
     furnaceFrames: [0, 1].map((f) => drawFurnaceFrame(f)),
     shrine: (() => {
       const [c, ctx] = makeCanvas(44, 52);
-      px(ctx, 6, 39, 32, 10, 'rgba(18, 32, 24, 0.36)');
-      px(ctx, 8, 33, 28, 7, '#7e8c8f');
-      px(ctx, 12, 10, 20, 25, '#465254');
-      px(ctx, 13, 10, 18, 24, '#778587');
-      px(ctx, 20, 14, 4, 12, '#4ee2e8');
-      px(ctx, 21, 16, 2, 7, '#dbffff');
+      drawOval(ctx, 22.5, 43.5, 16.5, 5.2, 'rgba(22, 34, 30, 0.3)');
+      fillRoundRect(ctx, 8, 33.5, 28, 8.2, 2.8, '#7e8c8f', OUTLINE_STONE, 1.15);
+      fillRoundRect(ctx, 12.2, 10, 19.6, 25.5, 4, '#778587', OUTLINE_STONE, 1.2);
+      fillRoundRect(ctx, 13.8, 11.5, 6.2, 22, 1.8, '#9aa8aa');
+      fillRoundRect(ctx, 19.5, 14.5, 5, 12.5, 2.2, '#4ad6dc', '#265456', 0.9);
+      drawOval(ctx, 22, 20, 1.6, 4.2, '#dcffff');
       return c;
     })(),
     signpost: (() => {
       const [c, ctx] = makeCanvas(32, 32);
-      px(ctx, 14, 13, 4, 14, '#694022');
-      px(ctx, 5, 7, 22, 11, '#52341c');
-      px(ctx, 6, 8, 20, 9, '#9e6d3e');
-      px(ctx, 8, 11, 12, 1, '#52341c');
-      px(ctx, 8, 14, 16, 1, '#52341c');
+      drawOval(ctx, 16.5, 26.5, 6.8, 2.4, 'rgba(30, 28, 22, 0.25)');
+      fillRoundRect(ctx, 14, 13.5, 4, 14, 1.5, '#734b2c', OUTLINE_WARM, 0.95);
+      fillRoundRect(ctx, 5, 7, 22, 11, 2.6, '#a37245', OUTLINE_WARM, 1.1);
+      fillRoundRect(ctx, 6.5, 8.2, 19, 2.4, 1, '#c99a69');
+      ctx.strokeStyle = 'rgba(71, 46, 33, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(8.5, 12.2);
+      ctx.lineTo(20, 12.2);
+      ctx.moveTo(8.5, 15.1);
+      ctx.lineTo(23.5, 15.1);
+      ctx.stroke();
       return c;
     })(),
     lilypad: [0, 1].map((v) => {

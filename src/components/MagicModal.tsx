@@ -319,65 +319,43 @@ export function MagicModal({ hud, engine, onClose }: MagicModalProps) {
                 </span>
               </div>
             </div>
-            {(hud.hasDemonGodContract || hud.isContractedWithDemonGod) && (
-              <p className="mb-1.5 text-[9.5px] font-semibold text-[#7f1d1d]">
-                Tombol cepat &quot;Tembak Sihir&quot; &amp; &quot;Laser Iblis&quot; (1x tembak instan ke semua NPC &amp; mob; 20 korban memanggil 5 Dewa Cahaya) aktif di HUD utama dekat tombol ATK/USE.
-              </p>
-            )}
-            {!(hud.hasDemonGodContract || hud.isContractedWithDemonGod) &&
-              hud.demonAbductionState === 'post_cancel_recovery' &&
-              hud.demonGodContractState?.bossActive && (
-                <p className="mb-1.5 text-[9.5px] font-semibold text-[#991b1b]">
+            <div className="mb-1.5 space-y-1 text-[9.5px] leading-snug text-[#4b1f1f]">
+              {hud.hasDemonGodContract || hud.isContractedWithDemonGod ? (
+                <p className="font-semibold text-[#7f1d1d]">
+                  Kontrak aktif: tombol cepat &quot;Tembak Sihir&quot; &amp; &quot;Laser Iblis&quot; (20 korban memanggil 5 Dewa Cahaya) aktif di HUD utama dekat tombol ATK/USE.
+                </p>
+              ) : hud.demonAbductionState === 'post_cancel_recovery' && hud.demonGodContractState?.bossActive ? (
+                <p className="font-semibold text-[#991b1b]">
                   Kontrak telah dicabut! Kalahkan Dewa Iblis Manusia di arena untuk menebus dirimu.
                 </p>
+              ) : (
+                <p className="text-[#5c2b2b]">
+                  Pemanggilan hanya melalui item <span className="font-bold">Relic Devil</span> (langka di <span className="font-bold">Pasar Gelap</span>) → temui <span className="font-bold">Ghost Iblis</span> → pilih &quot;Ya&quot;.
+                </p>
               )}
-            <div className="flex flex-wrap gap-1.5">
-              {(!hud.demonGodContractState || hud.demonGodContractState.status === 'none' || hud.demonGodContractState.status === 'encountered') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    engine?.summonDemonGodBoss();
-                    onClose();
-                  }}
-                  className="rounded bg-[#991b1b] px-2.5 py-1 text-[9px] font-bold text-white"
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                <span className="rounded border border-[#1d4ed8]/35 bg-[#dbeafe] px-2 py-0.5 text-[9px] font-bold text-[#1e3a8a]">
+                  Tembak Sihir: {hud.hasDemonGodContract || hud.isContractedWithDemonGod ? 'Aktif di HUD' : 'Standar'}
+                </span>
+                <span
+                  className={`rounded border px-2 py-0.5 text-[9px] font-bold ${
+                    hud.hasDemonGodContract || hud.isContractedWithDemonGod
+                      ? 'border-[#dc2626]/40 bg-[#fee2e2] text-[#991b1b]'
+                      : 'border-[#6b7280]/40 bg-[#e5e7eb] text-[#374151]'
+                  }`}
                 >
-                  {hud.demonGodContractState?.bossActive
-                    ? hud.demonGodContractState.state === 'combat'
-                      ? 'Pertarungan Aktif'
-                      : 'Buka Pilihan'
-                    : 'Tantang / Panggil'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  engine?.shootMagicBolt(false);
-                  onClose();
-                }}
-                className="rounded bg-[#1d4ed8] px-2.5 py-1 text-[9px] font-bold text-white"
-              >
-                Tembak Sihir
-              </button>
-              <button
-                type="button"
-                onClick={() => engine?.shootMagicBolt(true)}
-                className={`rounded px-2.5 py-1 text-[9px] font-bold text-white ${
-                  hud.hasDemonGodContract || hud.isContractedWithDemonGod ? 'bg-[#dc2626]' : 'bg-[#6b7280]'
-                }`}
-              >
-                {hud.hasDemonGodContract || hud.isContractedWithDemonGod
-                  ? 'Laser Iblis Instan (Terbuka)'
-                  : 'Laser Iblis Instan (Terkunci)'}
-              </button>
-              {(hud.hasDemonGodContract || hud.isContractedWithDemonGod) && !confirmCancelContract && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmCancelContract(true)}
-                  className="rounded border border-[#7f1d1d] bg-[#450a0a] px-2.5 py-1 text-[9px] font-bold text-[#fecaca] hover:bg-[#7f1d1d]"
-                >
-                  Batalkan Kontrak
-                </button>
-              )}
+                  Laser Iblis Instan: {hud.hasDemonGodContract || hud.isContractedWithDemonGod ? 'Aktif' : 'Terkunci'}
+                </span>
+                {(hud.hasDemonGodContract || hud.isContractedWithDemonGod) && !confirmCancelContract && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancelContract(true)}
+                    className="rounded border border-[#7f1d1d] bg-[#450a0a] px-2 py-0.5 text-[9px] font-bold text-[#fecaca] hover:bg-[#7f1d1d]"
+                  >
+                    Batalkan Kontrak
+                  </button>
+                )}
+              </div>
             </div>
             {(hud.hasDemonGodContract || hud.isContractedWithDemonGod) && confirmCancelContract && (
               <div className="mt-2 rounded-lg border-2 border-[#dc2626] bg-[#450a0a] p-2.5 text-[#fef2f2]">

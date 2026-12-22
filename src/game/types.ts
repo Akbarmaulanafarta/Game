@@ -372,7 +372,25 @@ export type ItemId =
   | 'exotic_chicken_seed'
   | 'exotic_cow_seed'
   | 'exotic_sheep_seed'
-  | 'livestock_barn_kit';
+  | 'livestock_barn_kit'
+  // Jaringan Jalan Kekaisaran & Bencana Badai
+  | 'repair_shovel'
+  | 'road_repair_kit'
+  | 'mud_boots'
+  | 'storm_cloak'
+  | 'mini_raft'
+  | 'empire_flare'
+  // Hadiah Makhluk Mitos Putih
+  | 'spirit_lantern'
+  | 'mythic_dew_blade'
+  | 'dimension_charm'
+  | 'mythic_seed'
+  // Rumah Kosong / Bangunan Terbengkalai
+  | 'rusty_key'
+  | 'old_explorer_compass'
+  | 'relic_iron_axe'
+  | 'ancient_mason_belt'
+  | 'aged_stamina_elixir';
 
 export interface ItemDef {
   id: ItemId;
@@ -773,7 +791,8 @@ export type FurnitureKind =
   | 'workbench'
   | 'cooking_station'
   | 'lamp'
-  | 'banner';
+  | 'banner'
+  | 'tool_rack';
 
 export type InteriorCulture = 'villager' | 'high_elf' | 'dark_elf' | 'goblin' | 'imperial' | 'kingdom' | 'abandoned';
 export type InteriorSocialTier = 'common' | 'artisan' | 'merchant' | 'noble' | 'royal';
@@ -1037,6 +1056,7 @@ export interface Villager {
   villageId?: string;
   homeBuildingId: number | null;
   shopStock: VillagerShopEntry[];
+  isIndoors?: boolean;
   hp: number;
   maxHp: number;
   attackCooldown: number;
@@ -1536,6 +1556,10 @@ export interface CivilizationState {
   lastCenturySummary?: CenturySkipSummary | null;
   royalGuards?: RoyalGuardSaveRecord[];
   hasDemension?: boolean;
+  hasGivenWhiteMythicGift?: boolean;
+  whiteMythicCooldown?: number;
+  whiteFairySpawnedDay?: number;
+  whiteFairyClaimedDay?: number;
   mountainTeleportUnlocked?: boolean;
   demonGodContractState?: DemonGodContractState;
   contractKillCount?: number;
@@ -2733,7 +2757,9 @@ export interface TargetInfo {
     | 'interior_chest'
     | 'toggle_lamp'
     | 'repair_building'
-    | 'world_npc';
+    | 'world_npc'
+    | 'white_mythic'
+    | 'loot_tool_rack';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
@@ -3006,6 +3032,22 @@ export interface HudSnapshot {
   ghostDemonMaxHp?: number;
   demonEndingState?: DemonEndingState;
   activeBarn?: ActiveBarnSnapshot | null;
+  roadNetwork?: {
+    totalSegments: number;
+    intactSegments: number;
+    damagedSegments: number;
+    buriedSegments: number;
+    disconnectedVillages: string[];
+    homeConnected: boolean;
+    activeWorkers: number;
+    flareBoostRemaining: number;
+    tornadoActive: boolean;
+    floodIntensity: number;
+    inFloodZone: boolean;
+    hasMudBoots: boolean;
+    hasStormCloak: boolean;
+    hasMiniRaft: boolean;
+  };
 }
 
 export interface PerfSnapshot {
@@ -3260,6 +3302,10 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   emperorCycle?: EmperorCycleState;
   coalitionId?: string | null;
   hasDemension?: boolean;
+  hasGivenWhiteMythicGift?: boolean;
+  whiteMythicCooldown?: number;
+  whiteFairySpawnedDay?: number;
+  whiteFairyClaimedDay?: number;
   mountainTeleportUnlocked?: boolean;
   demonGodContractState?: DemonGodContractState;
   contractKillCount?: number;
@@ -3279,12 +3325,17 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   elderDead?: boolean;
   buildingDamages?: { tx: number; ty: number; hp: number; maxHp: number; burningTimer?: number }[];
   unlockedInteriorChests?: string[];
+  lootedToolRacks?: string[];
+  enteredAbandonedHouses?: string[];
   ranch?: unknown; // kept optional for backward compatibility with old saves
   livestockBarns?: Record<string, BarnAnimal[]>;
   livestockBarnMeta?: Record<string, BarnMetaState>;
   wildCaptureCooldown?: number;
   livestockStock?: BarnLivestockStock;
   barnCapacityBonus?: number;
+  roadSegments?: { id: string; status: 'intact' | 'damaged' | 'buried'; repairProgress: number }[];
+  floodIntensity?: number;
+  tornadoCooldown?: number;
 }
 
 // ============================================================
@@ -3556,6 +3607,13 @@ export interface ActiveWorldNpcSnapshot {
   slaveLockReason?: string | null;
 }
 
+export type RoadMerchantArchetype =
+  | 'forest_herbs'
+  | 'mine_tools'
+  | 'village_food'
+  | 'desert_caravan'
+  | 'winter_supply';
+
 export interface SettlementNpcEntity {
   id: string;
   name: string;
@@ -3608,6 +3666,9 @@ export interface SettlementNpcEntity {
   activeQuest?: NpcQuestState | null;
   disposition?: GoblinDisposition;
   grudgeAgainstPlayer?: number;
+  isIndoors?: boolean;
+  isRoadMerchant?: boolean;
+  roadMerchantArchetype?: RoadMerchantArchetype;
   supplyRunTargetId?: string;
   supplyRunItem?: ItemId;
 }

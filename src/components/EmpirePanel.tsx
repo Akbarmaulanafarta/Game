@@ -507,6 +507,53 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
               ))}
             </div>
           </div>
+
+          {hud.roadNetwork && (
+            <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <div className="text-[10px] font-bold">Jaringan Jalan Kekaisaran &amp; Cuaca</div>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[8.5px] font-bold text-white ${
+                    hud.roadNetwork.homeConnected ? 'bg-[#2e6f2c]' : 'bg-[#b3392f]'
+                  }`}
+                >
+                  {hud.roadNetwork.homeConnected ? 'Terhubung' : 'Terputus'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[9px] text-[#5c4028] sm:grid-cols-4">
+                <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                  Segmen Utuh: <b>{hud.roadNetwork.intactSegments}/{hud.roadNetwork.totalSegments}</b>
+                </div>
+                <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                  Rusak/Tertutup: <b>{hud.roadNetwork.damagedSegments} / {hud.roadNetwork.buriedSegments}</b>
+                </div>
+                <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                  Pekerja Jalan: <b>{hud.roadNetwork.activeWorkers}</b>
+                  {hud.roadNetwork.flareBoostRemaining > 0 && (
+                    <span className="ml-1 font-bold text-[#b45309]">(Suar {hud.roadNetwork.flareBoostRemaining}d)</span>
+                  )}
+                </div>
+                <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                  Bencana: <b>{hud.roadNetwork.tornadoActive ? 'Puting Beliung!' : hud.roadNetwork.floodIntensity >= 0.28 ? `Banjir ${Math.round(hud.roadNetwork.floodIntensity * 100)}%` : 'Aman'}</b>
+                </div>
+              </div>
+              {hud.roadNetwork.disconnectedVillages.length > 0 && (
+                <div className="mt-1.5 rounded border border-[#c4453c]/40 bg-[#fde8e6] px-2 py-1 text-[9px] text-[#7a1b16]">
+                  Desa Terputus: <b>{hud.roadNetwork.disconnectedVillages.join(', ')}</b> — Perdagangan &amp; pendapatan tertahan hingga jalan diperbaiki.
+                </div>
+              )}
+              {hud.roadNetwork.inFloodZone && (
+                <div className="mt-1.5 rounded border border-[#2b7a8c]/40 bg-[#e0f2fe] px-2 py-1 text-[9px] text-[#0c4a6e]">
+                  Kamu berada di zona banjir!{' '}
+                  {hud.roadNetwork.hasMiniRaft
+                    ? 'Rakit Lipat Mini aktif (kecepatan penuh).'
+                    : hud.roadNetwork.hasMudBoots
+                      ? 'Sepatu Bot Lumpur mengurangi perlambatan.'
+                      : 'Masuk rumah atau naik ke dataran tinggi agar aman.'}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

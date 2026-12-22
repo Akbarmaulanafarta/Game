@@ -278,7 +278,6 @@ export function createInitialLivingWorldState(
       homeBuilding: 'Pasar Utama Aurelia',
       gold: 840,
       inventory: [
-        { item: 'travelers_compass', count: 2, quality: 'langka' },
         { item: 'honey', count: 6, quality: 'bagus' },
         { item: 'healing_potion', count: 5, quality: 'bagus' },
       ],
@@ -556,7 +555,6 @@ export function createInitialLivingWorldState(
       gold: 690,
       inventory: [
         { item: 'desert_spice', count: 6, quality: 'langka' },
-        { item: 'travelers_compass', count: 1, quality: 'langka' },
         { item: 'sandstone', count: 8, quality: 'biasa' },
       ],
       scheduleActivity: 'Menyiapkan rute karavan antar kota',
@@ -859,7 +857,14 @@ export function normalizeLivingWorldState(
   const out: LivingWorldState = {
     ...fb,
     ...raw,
-    npcs: raw.npcs.length ? raw.npcs.map((n) => ({ ...n })) : fb.npcs,
+    npcs: raw.npcs.length
+      ? raw.npcs.map((n) => ({
+          ...n,
+          inventory: Array.isArray(n.inventory)
+            ? n.inventory.filter((it) => it && it.item !== 'travelers_compass')
+            : [],
+        }))
+      : fb.npcs,
     kingdoms: Array.isArray(raw.kingdoms) && raw.kingdoms.length ? raw.kingdoms.map((k) => ({ ...k })) : fb.kingdoms,
     factions: raw.factions.length ? raw.factions.map((f) => ({ ...f })) : fb.factions,
     diplomacyMatrix: raw.diplomacyMatrix ?? fb.diplomacyMatrix,

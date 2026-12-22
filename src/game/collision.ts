@@ -111,8 +111,10 @@ export function getObjectInteractRadius(type: ObjectType): number {
   switch (type) {
     case 'wooden_house':
     case 'stone_house':
+    case 'abandoned_house':
+    case 'livestock_barn':
     case 'watchtower':
-      return 62;
+      return 68;
     case 'oak_tree':
     case 'pine_tree':
     case 'large_bonfire':
@@ -207,17 +209,21 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
     case 'eat':
       return 'Eat';
     case 'enter_door':
-      return 'Enter';
+      return fullLabel?.toLowerCase().includes('masuk') || fullLabel?.toLowerCase().includes('terbengkalai') ? 'Masuk' : 'Enter';
     case 'exit_door':
-      return 'Exit';
+      return fullLabel?.toLowerCase().includes('keluar') ? 'Keluar' : 'Exit';
     case 'sleep_bed':
       return 'Sleep';
     case 'interior_chest':
       return 'Open';
+    case 'loot_tool_rack':
+      return 'Periksa';
     case 'repair_building':
       return 'Repair';
     case 'world_npc':
       return 'Talk';
+    case 'white_mythic':
+      return 'Terima';
     case 'toggle_lamp':
       return fullLabel?.toLowerCase().includes('nyalakan') || fullLabel?.toLowerCase().includes('light') ? 'Light' : 'Dim';
   }
@@ -233,6 +239,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'npc':
     case 'villager':
     case 'world_npc':
+    case 'white_mythic':
       return 1;
     case 'chest':
     case 'treasure':
@@ -246,6 +253,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'read':
     case 'repair':
     case 'enter_door':
+    case 'loot_tool_rack':
     case 'toggle_lamp':
       return 2;
     case 'pick_fruit':
