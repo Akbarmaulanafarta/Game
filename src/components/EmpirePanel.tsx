@@ -15,7 +15,10 @@ import {
 import { ITEMS } from '../game/constants';
 import {
   COMMODITY_LABELS,
+  MERCHANT_RANK_MAP,
   TREND_META,
+  buildMerchantLeaderboard,
+  computePlayerMerchantWealth,
   type CommodityCategory,
 } from '../game/capitalEconomy';
 import { getNextPoliticalRank } from '../game/empire';
@@ -481,7 +484,9 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                       </div>
                       <div className="mt-1 flex items-baseline justify-between">
                         <span className="text-[11px] font-bold text-[#2e1c10]">{c.capitalPrice}g</span>
-                        <span className="text-[8.5px] text-[#6b4d34]">Dasar {c.basePrice}g</span>
+                        <span className="text-[8.5px] text-[#6b4d34]">
+                          Avg {c.marketAvgPrice ?? c.capitalPrice}g · Dasar {c.basePrice}g
+                        </span>
                       </div>
                       <div className="mt-1 flex items-center gap-1.5 text-[8.5px] text-[#5c4028]">
                         <span>Suplai {c.supply}</span>
@@ -533,19 +538,37 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                               className={`rounded border px-1 py-0.5 text-[8px] font-bold ${
                                 plot.owned
                                   ? 'border-[#2c6628]/45 bg-[#e3f5df] text-[#1e5c1f]'
-                                  : 'border-[#9c231c]/45 bg-[#fde4e2] text-[#7a1e16]'
+                                  : plot.ownerType === 'npc' && plot.ownerNpcName
+                                    ? 'border-[#6c3483]/45 bg-[#f2e6f7] text-[#5b2c6f]'
+                                    : 'border-[#9c231c]/45 bg-[#fde4e2] text-[#7a1e16]'
                               }`}
                             >
-                              {plot.owned ? 'Milikmu' : `Dijual ${plot.purchasePrice}g`}
+                              {plot.owned
+                                ? `Milikmu · ${plot.isOpen ? 'BUKA' : 'TUTUP'}`
+                                : plot.ownerType === 'npc' && plot.ownerNpcName
+                                  ? `Milik ${plot.ownerNpcName}`
+                                  : `Dijual / Kosong ${plot.purchasePrice}g`}
                             </span>
                             <span className="text-[8.5px] text-[#6b4d34]">· {plot.district}</span>
+                            {!plot.owned && plot.requiredRank && (
+                              <span className="rounded border border-[#8a5d10]/40 bg-[#fff3cf] px-1 py-0.5 text-[7.5px] font-bold text-[#6e4c0e]">
+                                Izin: {MERCHANT_RANK_MAP[plot.requiredRank]?.label ?? plot.requiredRank}
+                              </span>
+                            )}
                           </div>
                           {plot.owned ? (
                             <div className="mt-0.5 text-[8.5px] text-[#5c4028]">
                               {COMMODITY_LABELS[plot.commodity]} ({Math.max(4, Math.round(comm.capitalPrice * plot.priceMultiplier))}g) · Stok{' '}
                               <b>{plot.stock}/{plot.maxStock}</b> · Kas <b>{Math.floor(plot.cashRegister)}g</b> · Omzet{' '}
                               <b>{plot.dailyRevenue}g</b> (Pajak {plot.dailyTaxPaid}g) · Pegawai <b>{plot.staff.length}/4</b>
+                              {plot.lastSalesStatus
+                                ? ` · ${plot.lastSalesStatus === 'laris' ? 'Laris' : plot.lastSalesStatus === 'mahal' ? 'Terlalu Mahal' : 'Kompetitif'}`
+                                : ''}
                               {plot.pendingOrders.length > 0 ? ` · ${plot.pendingOrders.length} kiriman ETA` : ''}
+                            </div>
+                          ) : plot.ownerType === 'npc' && plot.ownerNpcName ? (
+                            <div className="mt-0.5 text-[8.5px] text-[#5b2c6f]">
+                              Aktif dikelola <b>{plot.ownerNpcName}</b> ({COMMODITY_LABELS[plot.commodity]}) · Modal {plot.ownerNpcWealth ?? 0}g · Bisa dibeli alih ({Math.round(plot.purchasePrice * 1.15)}g)
                             </div>
                           ) : (
                             <div className="mt-0.5 text-[8.5px] text-[#6b4d34]">
@@ -563,6 +586,100 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                             Pin Lokasi
                           </button>
                         )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Hierarki & Peringkat Pedagang Terkaya Kekaisaran */}
+          {emp.capitalEconomy && (() => {
+            const ce = emp.capitalEconomy;
+            const capLoc = emp.locations.find((l) => l.kind === 'capital');
+            const playerWealth = computePlayerMerchantWealth(hud.coins, ce, hud.inventory);
+            const { entries, playerPosition, playerRank } = buildMerchantLeaderboard(
+              hud.playerName,
+              playerWealth,
+              ce
+            );
+            const rivalById = new Map((ce.rivalMerchants ?? []).map((r) => [r.id, r]));
+            return (
+              <div className="rounded-lg border border-[#c99520]/50 bg-[#fff8e6] p-2.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-[#6e4c0e]">
+                    <Crown className="h-3.5 w-3.5 text-[#b45309]" />
+                    Hierarki &amp; Peringkat Pedagang Terkaya (#{playerPosition})
+                  </div>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[8.5px] font-bold ${playerRank.bg} ${playerRank.color} ${playerRank.border}`}
+                  >
+                    {playerRank.label} · Pajak -{playerRank.taxDiscountPct}% · Minat +
+                    {Math.round((playerRank.demandBonus - 1) * 100)}%
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {entries.map((entry, idx) => {
+                    const rv = entry.isRival ? rivalById.get(entry.id) : undefined;
+                    const pinTx = capLoc && rv ? Math.round(capLoc.mapTx + rv.offsetTx) : null;
+                    const pinTy = capLoc && rv ? Math.round(capLoc.mapTy + rv.offsetTy) : null;
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1.5 text-[9px] ${
+                          entry.isPlayer
+                            ? 'border-[#8a5d10] bg-[#fdeec8]'
+                            : entry.underPriceWar
+                              ? 'border-[#c4453c]/50 bg-[#fde8e6]'
+                              : 'border-[#4a311f]/15 bg-[#f7ebd1]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-[#2f1c10]">
+                              #{idx + 1} {entry.name}
+                              {entry.isPlayer ? ' (Kamu)' : ''}
+                            </span>
+                            <span
+                              className={`rounded border px-1 py-0 text-[7.5px] font-bold ${entry.rank.bg} ${entry.rank.color} ${entry.rank.border}`}
+                            >
+                              {entry.rank.label}
+                            </span>
+                            {entry.underPriceWar && (
+                              <span className="rounded bg-[#9c231c] px-1 py-0 text-[7.5px] font-bold text-white">
+                                PERANG HARGA
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[8.5px] text-[#5c4028]">
+                            {entry.stallName}
+                            {entry.specialty ? ` · ${COMMODITY_LABELS[entry.specialty]}` : ''}
+                            {entry.stock !== undefined ? ` · Stok ${entry.stock}/${entry.maxStock ?? 0}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <div className="text-right">
+                            <div className="font-bold text-[#2e1c10]">
+                              {entry.wealth.toLocaleString('id-ID')}g
+                            </div>
+                            <div className="text-[8px] text-[#6b4d34]">
+                              Omzet {entry.dailyRevenue}g/hr
+                            </div>
+                          </div>
+                          {pinTx !== null && pinTy !== null && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                engine?.pinWorldLocation(pinTx, pinTy, `${entry.name} (${entry.stallName})`, '#f5b041')
+                              }
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded border border-[#4a311f]/25 bg-white px-1.5 py-0.5 text-[8px] font-bold text-[#3a2415] hover:bg-[#f2e2bd]"
+                            >
+                              <MapPin className="h-2.5 w-2.5" />
+                              Pin
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

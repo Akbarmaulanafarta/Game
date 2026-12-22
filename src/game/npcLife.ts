@@ -834,7 +834,7 @@ export function findNearbyCivilizationDoor(
       const loc = empire.locations[i];
       const cx = (loc.mapTx + 0.5) * TILE_SIZE;
       const cy = (loc.mapTy + 0.5) * TILE_SIZE;
-      const pad = loc.kind === 'capital' ? 420 : 250;
+      const pad = loc.kind === 'capital' ? 660 : 250;
       if (Math.abs(px - cx) > pad || Math.abs(py - cy) > pad) continue;
       const layout = getCachedImperialLayout(loc);
       for (let si = 0; si < layout.structures.length; si++) {

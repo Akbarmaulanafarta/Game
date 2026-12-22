@@ -1,5 +1,5 @@
 import { TILE_SIZE } from './constants';
-import type { CapitalShopPlot, CapitalShopStaff } from './capitalEconomy';
+import type { CapitalShopPlot, CapitalShopStaff, RivalMerchant } from './capitalEconomy';
 import { getCachedImperialLayout, type ImperialStructure } from './empire';
 import type { ImperialDistrict, ImperialLocation, ImperialPatrolUnit, RegionalCaravan } from './types';
 
@@ -43,20 +43,79 @@ function drawPitchedRoof(
   light: string,
   trim: string
 ): void {
-  // Subtle shingle courses from ridge to eaves
-  const steps = Math.max(4, Math.floor(h / 4));
+  // Staggered ceramic/slate shingle courses with ridge beam & overhanging eaves
+  const rowH = 4;
+  const steps = Math.max(4, Math.floor(h / rowH));
   for (let i = 0; i < steps; i++) {
     const t = i / steps;
     const inset = Math.round((1 - t) * Math.min(18, w * 0.22));
-    const sy = y + i * 4;
-    const sh = i === steps - 1 ? h - i * 4 : 4;
+    const sy = y + i * rowH;
+    const sh = i === steps - 1 ? h - i * rowH : rowH;
+    const rx = Math.round(x + inset);
+    const rw = Math.round(w - inset * 2);
     const col = i === 0 ? trim : i % 2 === 0 ? mid : light;
-    px(ctx, x + inset, sy, w - inset * 2, sh, dark);
-    px(ctx, x + inset + 1, sy, w - inset * 2 - 2, Math.max(1, sh - 1), col);
+    px(ctx, rx, sy, rw, sh, dark);
+    px(ctx, rx + 1, sy, rw - 2, Math.max(1, sh - 1), col);
+    // Staggered vertical tile seam notches + sunlit shingle caps
+    if (i > 0 && rw > 12) {
+      const off = (i % 2) * 4;
+      for (let tx = rx + 4 + off; tx < rx + rw - 4; tx += 8) {
+        px(ctx, tx, sy, 1, Math.max(1, sh - 1), dark);
+        if (((tx + i) & 3) === 0) {
+          px(ctx, tx + 2, sy, 3, 1, '#fff3cf');
+        }
+      }
+    }
   }
-  // Eave shadow line & trim
+  // Right-side slope depth shade (subtle warm cel shading)
+  ctx.fillStyle = 'rgba(20,12,10,0.16)';
+  ctx.fillRect(Math.round(x + w * 0.56), Math.round(y + 4), Math.round(w * 0.42), Math.round(h - 7));
+  // Eave shadow line & warm trim
   px(ctx, x, y + h - 3, w, 3, dark);
   px(ctx, x + 2, y + h - 4, w - 4, 2, trim);
+}
+
+function drawIvyVines(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  topY: number,
+  botY: number
+): void {
+  for (let vy = botY; vy >= topY; vy -= 5) {
+    const ox = ((vy / 5) | 0) % 2 === 0 ? 0 : 2;
+    px(ctx, x + ox, vy, 4, 4, '#2f5e34');
+    px(ctx, x + ox + 1, vy, 2, 2, '#62a357');
+  }
+}
+
+function drawFlowerBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  flowerA = '#f26a7e',
+  flowerB = '#ffd659'
+): void {
+  px(ctx, x - 1, y, w + 2, 4, '#3b2416');
+  px(ctx, x, y + 1, w, 2, '#7d4e2a');
+  px(ctx, x, y - 2, w, 3, '#3c7a3d');
+  px(ctx, x + 1, y - 2, w - 2, 2, '#62a658');
+  if (w >= 8) {
+    px(ctx, x + 1, y - 2, 2, 2, flowerA);
+    px(ctx, x + w - 4, y - 2, 2, 2, flowerB);
+  }
+}
+
+function drawWallLantern(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  lit: boolean
+): void {
+  px(ctx, x, y, 3, 1, '#2b241f');
+  px(ctx, x + 1, y + 1, 4, 5, '#2b241f');
+  px(ctx, x + 2, y + 2, 2, 3, lit ? '#ffdf78' : '#7a8a99');
+  if (lit) px(ctx, x + 2, y + 2, 1, 2, '#fffbe0');
 }
 
 function drawBanner(
@@ -81,14 +140,24 @@ function drawWindow(
   w: number,
   h: number,
   lit: boolean,
-  barred = false
+  barred = false,
+  shutterColor?: string
 ): void {
+  if (shutterColor && !barred) {
+    px(ctx, x - 3, y, 2, h, shutterColor);
+    px(ctx, x + w + 1, y, 2, h, shutterColor);
+  }
   px(ctx, x - 1, y - 1, w + 2, h + 2, '#241b16');
   px(ctx, x, y, w, h, lit ? '#ffdf78' : '#3a4f66');
   if (lit) {
     px(ctx, x + 1, y + 1, Math.max(1, w - 3), Math.max(1, Math.floor(h * 0.45)), '#fff7cf');
   } else {
     px(ctx, x + 1, y + 1, Math.max(1, w - 3), 2, '#6c91b5');
+  }
+  // Subtle wood mullion cross
+  if (!barred && w >= 8 && h >= 8) {
+    px(ctx, x + Math.floor(w / 2), y, 1, h, '#4f331d');
+    px(ctx, x, y + Math.floor(h / 2), w, 1, '#4f331d');
   }
   if (barred) {
     for (let bx = x + 2; bx < x + w - 1; bx += 3) {
@@ -120,46 +189,48 @@ export function drawImperialGroundDetails(
   const cy = Math.round((loc.mapTy + 0.5) * TILE_SIZE);
 
   if (loc.kind === 'capital') {
-    // Royal crimson runner carpet from Palace down to the Central Fountain Plaza
-    const carpetX = cx - 16;
-    const carpetTop = cy - 5.0 * TILE_SIZE;
-    const carpetH = 5.8 * TILE_SIZE;
-    px(ctx, carpetX - 2, carpetTop, 36, carpetH, '#e3be58');
-    px(ctx, carpetX, carpetTop, 32, carpetH, '#8c1f24');
-    px(ctx, carpetX + 2, carpetTop + 2, 28, carpetH - 4, '#ab272d');
-    for (let gy = carpetTop + 12; gy < carpetTop + carpetH - 8; gy += 22) {
-      px(ctx, carpetX + 12, gy, 8, 4, '#f0c858');
+    // Grand Royal crimson runner carpet from Palace down to the Central Fountain Plaza
+    const carpetX = cx - 18;
+    const carpetTop = cy - 9.2 * TILE_SIZE;
+    const carpetH = 10.6 * TILE_SIZE;
+    px(ctx, carpetX - 2, carpetTop, 40, carpetH, '#e3be58');
+    px(ctx, carpetX, carpetTop, 36, carpetH, '#8c1f24');
+    px(ctx, carpetX + 2, carpetTop + 2, 32, carpetH - 4, '#ab272d');
+    for (let gy = carpetTop + 14; gy < carpetTop + carpetH - 10; gy += 26) {
+      px(ctx, carpetX + 14, gy, 8, 4, '#f0c858');
     }
 
     // Wide East-West stone boulevard border trim connecting West & East Gates
-    px(ctx, cx - 352, cy - 16, 704, 2, '#b8a98e');
-    px(ctx, cx - 352, cy + 48, 704, 2, '#b8a98e');
+    px(ctx, cx - 512, cy - 16, 1024, 2, '#b8a98e');
+    px(ctx, cx - 512, cy + 48, 1024, 2, '#b8a98e');
 
-    // Market District warm flagstone apron (3 physical shops + vendor stalls)
-    px(ctx, cx - 304, cy - 82, 250, 146, 'rgba(209, 184, 134, 0.24)');
-    px(ctx, cx - 304, cy - 82, 250, 2, '#9c8b70');
-    px(ctx, cx - 304, cy + 62, 250, 2, '#9c8b70');
+    // Grand Market District warm flagstone apron (5 player shops + 6 active rival stalls!)
+    px(ctx, cx - 472, cy - 224, 384, 430, 'rgba(209, 184, 134, 0.24)');
+    px(ctx, cx - 472, cy - 224, 384, 2, '#9c8b70');
+    px(ctx, cx - 472, cy + 206, 384, 2, '#9c8b70');
+    px(ctx, cx - 472, cy - 224, 2, 430, '#9c8b70');
+    px(ctx, cx - 88, cy - 224, 2, 430, '#9c8b70');
 
     // Residential District walkway trim (south-west houses)
-    px(ctx, cx - 294, cy + 162, 232, 2, '#9c8b70');
-    px(ctx, cx - 294, cy + 190, 232, 2, '#9c8b70');
+    px(ctx, cx - 462, cy + 274, 272, 2, '#9c8b70');
+    px(ctx, cx - 462, cy + 350, 272, 2, '#9c8b70');
 
     // Subtle inlaid compass border around central Imperial Square
-    px(ctx, cx - 54, cy - 8, 108, 4, '#cbbda0');
-    px(ctx, cx - 54, cy + 72, 108, 4, '#cbbda0');
-    px(ctx, cx - 54, cy - 8, 4, 84, '#cbbda0');
-    px(ctx, cx + 50, cy - 8, 4, 84, '#cbbda0');
+    px(ctx, cx - 64, cy - 12, 128, 4, '#cbbda0');
+    px(ctx, cx - 64, cy + 84, 128, 4, '#cbbda0');
+    px(ctx, cx - 64, cy - 12, 4, 100, '#cbbda0');
+    px(ctx, cx + 60, cy - 12, 4, 100, '#cbbda0');
 
     // Gentle harbor water shimmer on the south-west river basin
     const ripple = Math.round(Math.sin(animTime * 2.5) * 3);
-    px(ctx, cx - 240, cy + 240, 160, 62, '#2d6c91');
-    px(ctx, cx - 230 + ripple, cy + 258, 28, 3, '#5ea8d4');
-    px(ctx, cx - 155 - ripple, cy + 278, 36, 3, '#5ea8d4');
-    px(ctx, cx - 208 + ripple, cy + 288, 22, 2, '#8ed1f5');
+    px(ctx, cx - 368, cy + 378, 224, 82, '#2d6c91');
+    px(ctx, cx - 350 + ripple, cy + 402, 34, 3, '#5ea8d4');
+    px(ctx, cx - 252 - ripple, cy + 426, 40, 3, '#5ea8d4');
+    px(ctx, cx - 310 + ripple, cy + 444, 26, 2, '#8ed1f5');
 
     // Prison walled perimeter accent (isolated south-east keep)
-    px(ctx, cx + 128, cy + 206, 140, 2, '#696259');
-    px(ctx, cx + 128, cy + 206, 2, 74, '#696259');
+    px(ctx, cx + 240, cy + 264, 196, 2, '#696259');
+    px(ctx, cx + 240, cy + 264, 2, 118, '#696259');
     return;
   }
 
@@ -175,8 +246,54 @@ export function drawImperialGroundDetails(
   }
 }
 
+interface CachedImpSprite {
+  canvas: HTMLCanvasElement;
+  originX: number;
+  originY: number;
+}
+
+const MAX_IMP_STATIC_CACHE = 96;
+const _impStaticCache = new Map<string, CachedImpSprite>();
+const CACHEABLE_IMP_KINDS = new Set<string>([
+  'wall_h',
+  'wall_v',
+  'government_hall',
+  'courthouse',
+  'noble_mansion',
+  'barracks',
+  'prison',
+  'house_common',
+  'house_port',
+  'house_mountain',
+  'house_desert',
+  'house_swamp',
+  'warehouse',
+  'sanctuary',
+  'banner_lamp',
+  'gazebo',
+  'moss_well',
+  'lantern_arch',
+  'trade_board',
+  'bench_barrels',
+]);
+
+function getImpCacheBounds(st: ImperialStructure): { hw: number; top: number; bot: number } {
+  if (st.kind === 'wall_h') return { hw: 20, top: 38, bot: 10 };
+  if (st.kind === 'wall_v') return { hw: 16, top: st.h + 8, bot: 8 };
+  if (st.kind === 'banner_lamp') return { hw: 14, top: 44, bot: 8 };
+  if (st.kind === 'gazebo') return { hw: 44, top: 76, bot: 18 };
+  if (st.kind === 'moss_well') return { hw: 26, top: 54, bot: 14 };
+  if (st.kind === 'lantern_arch') return { hw: 48, top: 68, bot: 12 };
+  if (st.kind === 'trade_board') return { hw: 30, top: 54, bot: 14 };
+  if (st.kind === 'bench_barrels') return { hw: 28, top: 32, bot: 12 };
+  if (st.kind === 'sanctuary') return { hw: Math.ceil(st.w * 0.5) + 12, top: 96, bot: 16 };
+  const hw = Math.ceil(st.w * 0.5) + 14;
+  return { hw, top: 94, bot: 20 };
+}
+
 /**
  * Draws a single opaque pixel-art Imperial building or structure anchored at (worldX, footY).
+ * Heavy static building types are pre-baked into bounded offscreen canvases for low-end FPS.
  */
 export function drawImperialStructure(
   ctx: CanvasRenderingContext2D,
@@ -185,10 +302,52 @@ export function drawImperialStructure(
   footY: number,
   animTime: number,
   isNight: boolean,
-  shopPlot?: CapitalShopPlot
+  shopPlot?: CapitalShopPlot,
+  rivalMerchant?: RivalMerchant,
+  skipStaffIds?: ReadonlySet<string>
 ): void {
   const x = Math.round(worldX);
   const y = Math.round(footY);
+  const lit = isNight;
+
+  if (CACHEABLE_IMP_KINDS.has(st.kind) && typeof document !== 'undefined') {
+    const key = `${st.kind}|${st.variant ?? 0}|${st.w}|${st.h}|${lit ? 1 : 0}|${st.label ?? ''}`;
+    let entry = _impStaticCache.get(key);
+    if (!entry) {
+      const b = getImpCacheBounds(st);
+      const cw = b.hw * 2;
+      const ch = b.top + b.bot;
+      const c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      const cctx = c.getContext('2d')!;
+      cctx.imageSmoothingEnabled = false;
+      drawImperialStructureRaw(cctx, st, b.hw, b.top, 0, isNight, undefined, undefined, undefined);
+      entry = { canvas: c, originX: b.hw, originY: b.top };
+      if (_impStaticCache.size >= MAX_IMP_STATIC_CACHE) {
+        const oldest = _impStaticCache.keys().next().value;
+        if (oldest !== undefined) _impStaticCache.delete(oldest);
+      }
+      _impStaticCache.set(key, entry);
+    }
+    ctx.drawImage(entry.canvas, x - entry.originX, y - entry.originY);
+    return;
+  }
+
+  drawImperialStructureRaw(ctx, st, x, y, animTime, isNight, shopPlot, rivalMerchant, skipStaffIds);
+}
+
+function drawImperialStructureRaw(
+  ctx: CanvasRenderingContext2D,
+  st: ImperialStructure,
+  x: number,
+  y: number,
+  animTime: number,
+  isNight: boolean,
+  shopPlot?: CapitalShopPlot,
+  rivalMerchant?: RivalMerchant,
+  skipStaffIds?: ReadonlySet<string>
+): void {
   const lit = isNight;
 
   switch (st.kind) {
@@ -406,13 +565,13 @@ export function drawImperialStructure(
       px(ctx, x - 9, y - 28, 18, 24, '#3b2416');
       px(ctx, x - 7, y - 26, 14, 22, '#694124');
       px(ctx, x - 9, y - 29, 18, 3, '#e6be58');
-      drawWindow(ctx, x - hw + 10, y - 34, 10, 12, true);
-      drawWindow(ctx, x + hw - 20, y - 34, 10, 12, true);
-      // Small rose hedges
-      px(ctx, x - hw + 10, y - 20, 10, 4, '#3c7a38');
-      px(ctx, x - hw + 12, y - 20, 3, 2, '#f05a7e');
-      px(ctx, x + hw - 20, y - 20, 10, 4, '#3c7a38');
-      px(ctx, x + hw - 16, y - 20, 3, 2, '#ffdb66');
+      drawWindow(ctx, x - hw + 10, y - 34, 10, 12, true, false, '#4c345e');
+      drawWindow(ctx, x + hw - 20, y - 34, 10, 12, true, false, '#4c345e');
+      drawWallLantern(ctx, x + 10, y - 27, lit);
+      drawIvyVines(ctx, x - hw + 3, y - 42, y - 10);
+      // Small rose hedges / flower boxes
+      drawFlowerBox(ctx, x - hw + 10, y - 21, 10, '#f05a7e', '#ffdb66');
+      drawFlowerBox(ctx, x + hw - 20, y - 21, 10, '#ffdb66', '#f498b8');
       if (st.label) drawLabel(ctx, st.label, x, y + 10);
       break;
     }
@@ -521,20 +680,34 @@ export function drawImperialStructure(
       px(ctx, x - hw - 2, y - 5, w + 4, 9, 'rgba(12,10,8,0.32)');
       px(ctx, x - hw, y - 38, w, 34, '#241b15');
       px(ctx, x - hw + 2, y - 36, w - 4, 30, wallCol);
+      // Stone foundation plinth + textured timber framing
+      drawStoneBlocks(ctx, x - hw + 2, y - 12, w - 4, 6, '#8d8578', '#5c554c', '#b8b0a2');
       // Timber beams
-      px(ctx, x - hw + 2, y - 36, 4, 30, '#694426');
-      px(ctx, x + hw - 6, y - 36, 4, 30, '#694426');
+      px(ctx, x - hw + 2, y - 36, 4, 24, '#694426');
+      px(ctx, x + hw - 6, y - 36, 4, 24, '#694426');
       px(ctx, x - hw + 2, y - 18, w - 4, 2, '#7d5330');
+      // Eave contact shadow under roof
+      px(ctx, x - hw + 2, y - 36, w - 4, 3, 'rgba(28,18,12,0.28)');
       drawPitchedRoof(ctx, x - hw - 4, y - 62, w + 8, 26, '#261a14', roofMid, roofLight, '#d9b56a');
       // Chimney
       px(ctx, x + hw - 14, y - 68, 8, 12, '#69625a');
       px(ctx, x + hw - 15, y - 70, 10, 3, '#9c9489');
-      // Door & windows
+      // Door, porch step, wall lantern & flower-box shuttered windows
+      px(ctx, x - 9, y - 6, 18, 3, '#9e978b');
       px(ctx, x - 7, y - 22, 14, 18, '#3b2416');
       px(ctx, x - 5, y - 20, 10, 16, '#7d4e2a');
       px(ctx, x + 2, y - 12, 2, 2, '#e6be58');
-      drawWindow(ctx, x - hw + 10, y - 28, 9, 9, lit);
-      drawWindow(ctx, x + hw - 19, y - 28, 9, 9, lit);
+      drawWallLantern(ctx, x + 7, y - 21, lit);
+      const shutter = st.kind === 'house_port' ? '#2c5c75' : st.kind === 'house_swamp' ? '#3d593d' : '#57402a';
+      drawWindow(ctx, x - hw + 10, y - 28, 9, 9, lit, false, shutter);
+      drawWindow(ctx, x + hw - 19, y - 28, 9, 9, lit, false, shutter);
+      if (st.kind === 'house_common' || st.kind === 'house_port') {
+        drawFlowerBox(ctx, x - hw + 10, y - 19, 9);
+        drawFlowerBox(ctx, x + hw - 19, y - 19, 9, '#f598b8', '#ffe380');
+      }
+      if ((st.variant ?? 0) % 2 === 0 && st.kind !== 'house_desert') {
+        drawIvyVines(ctx, x - hw + 3, y - 34, y - 12);
+      }
       if (st.label) drawLabel(ctx, st.label, x, y + 10);
       break;
     }
@@ -566,11 +739,73 @@ export function drawImperialStructure(
       if (st.label) drawLabel(ctx, st.label, x, y + 10);
       break;
     }
+    case 'rival_stall': {
+      const w = st.w;
+      const hw = Math.round(w / 2);
+      const spec = rivalMerchant?.specialty ?? (st.variant === 1 ? 'materials' : st.variant === 2 ? 'tools' : 'food');
+      const stripeA = spec === 'materials' ? '#2d6a8f' : spec === 'tools' ? '#a66d1b' : '#b8322c';
+      const stripeB = '#f7efe0';
+      const tunic = rivalMerchant?.tunicColor ?? stripeA;
+      const accent = rivalMerchant?.accentColor ?? '#f0c24b';
+      const hair = rivalMerchant?.hairColor ?? '#3b2618';
+      const bob = Math.round(Math.sin(animTime * 2.4 + x * 0.05) > 0.6 ? -1 : 0);
+
+      // Ground shadow
+      px(ctx, x - hw - 2, y - 4, w + 4, 8, 'rgba(12,10,8,0.3)');
+      // Active Rival Merchant NPC standing right behind counter!
+      px(ctx, x - 5, y - 28 + bob, 10, 10, '#241612');
+      px(ctx, x - 4, y - 27 + bob, 8, 8, tunic);
+      px(ctx, x - 2, y - 26 + bob, 4, 7, accent);
+      px(ctx, x - 4, y - 36 + bob, 8, 9, '#241612');
+      px(ctx, x - 3, y - 34 + bob, 6, 6, '#e8bc92');
+      px(ctx, x - 3, y - 35 + bob, 6, 3, hair);
+      px(ctx, x - 2, y - 31 + bob, 1, 1, '#241612');
+      px(ctx, x + 1, y - 31 + bob, 1, 1, '#241612');
+
+      // Counter legs & oak counter table
+      px(ctx, x - hw + 3, y - 20, 4, 18, '#5c3c22');
+      px(ctx, x + hw - 7, y - 20, 4, 18, '#5c3c22');
+      px(ctx, x - hw + 1, y - 15, w - 2, 11, '#3b2416');
+      px(ctx, x - hw + 3, y - 13, w - 6, 7, '#a37140');
+      // Commodity goods displayed on counter
+      if (spec === 'food') {
+        px(ctx, x - 16, y - 18, 6, 5, '#e6423d');
+        px(ctx, x - 7, y - 18, 6, 5, '#f2c144');
+        px(ctx, x + 3, y - 18, 6, 5, '#59b84f');
+        px(ctx, x + 12, y - 18, 6, 5, '#f08c32');
+      } else if (spec === 'materials') {
+        px(ctx, x - 16, y - 18, 8, 5, '#8c5a2b');
+        px(ctx, x - 5, y - 18, 7, 5, '#8d969e');
+        px(ctx, x + 5, y - 18, 8, 5, '#c2935a');
+        px(ctx, x + 15, y - 18, 5, 5, '#78b8e0');
+      } else {
+        px(ctx, x - 15, y - 18, 7, 5, '#a8b5c2');
+        px(ctx, x - 5, y - 18, 7, 5, '#e3be58');
+        px(ctx, x + 5, y - 18, 7, 5, '#78b8e0');
+        px(ctx, x + 14, y - 18, 6, 5, '#c97834');
+      }
+      // Overhead striped canopy
+      px(ctx, x - hw - 1, y - 44, w + 2, 13, '#241612');
+      for (let ax = 0; ax < w - 2; ax += 8) {
+        px(ctx, x - hw + 1 + ax, y - 42, 8, 9, Math.floor(ax / 8) % 2 === 0 ? stripeA : stripeB);
+      }
+      px(ctx, x - hw + 1, y - 44, w - 2, 3, stripeA);
+      // Small wooden supply crate beside stall
+      px(ctx, x + hw - 10, y - 9, 10, 8, '#6e4926');
+      px(ctx, x + hw - 9, y - 8, 8, 6, '#a37140');
+      if (rivalMerchant?.underPriceWar) {
+        const blink = Math.sin(animTime * 6) > 0 ? '#ff695c' : '#ffe07d';
+        px(ctx, x - 3, y - 49, 6, 4, blink);
+      }
+      drawLabel(ctx, rivalMerchant?.name ?? st.label ?? 'Pedagang', x, y + 10, rivalMerchant?.underPriceWar ? '#ffb3a8' : '#ffe899');
+      break;
+    }
     case 'shop_plot': {
       const w = st.w;
       const hw = Math.round(w / 2);
       const owned = Boolean(shopPlot?.owned);
-      if (!owned) {
+      const npcOwned = !owned && shopPlot?.ownerType === 'npc' && Boolean(shopPlot?.ownerNpcName);
+      if (!owned && !npcOwned) {
         // Vacant Purchasable Land Plot with wooden boundary stakes, stone foundation & "DIJUAL" signboard
         px(ctx, x - hw - 1, y - 30, w + 2, 32, 'rgba(20,16,12,0.22)');
         px(ctx, x - hw + 2, y - 28, w - 4, 26, '#8b7b5e');
@@ -602,7 +837,43 @@ export function drawImperialStructure(
         ctx.fillStyle = '#6e2114';
         ctx.fillText(`DIJUAL`, x + 5, y - 28);
         const priceTxt = shopPlot ? `${shopPlot.purchasePrice}g` : '';
-        drawLabel(ctx, priceTxt ? `${st.label ?? 'Kapling'} (${priceTxt})` : st.label ?? 'Kapling', x, y + 10, '#ffe899');
+        drawLabel(ctx, priceTxt ? `Kosong (${priceTxt})` : st.label ?? 'Kapling', x, y + 10, '#ffe899');
+        break;
+      }
+
+      if (npcOwned) {
+        // NPC Rival-owned Shop Plot Building — visibly occupied with merchant banner & awning!
+        const comm = shopPlot?.commodity ?? 'materials';
+        const stripeA = comm === 'materials' ? '#2c6d99' : comm === 'tools' ? '#8c538c' : '#a84b28';
+        const roofBase = '#4d3a4f';
+        const roofHi = '#6e5673';
+        const stripeB = '#f7efe0';
+        px(ctx, x - hw - 3, y - 6, w + 6, 10, 'rgba(12,10,8,0.34)');
+        px(ctx, x - hw, y - 34, w, 32, '#241612');
+        drawStoneBlocks(ctx, x - hw + 2, y - 10, w - 4, 8, '#8c8579', '#575249', '#b5aea2');
+        px(ctx, x - hw + 2, y - 32, w - 4, 22, '#dcd2c2');
+        px(ctx, x - hw + 2, y - 32, 4, 22, '#4a3525');
+        px(ctx, x + hw - 6, y - 32, 4, 22, '#4a3525');
+        drawPitchedRoof(ctx, x - hw - 4, y - 55, w + 8, 24, '#241612', roofBase, roofHi, '#d9b56a');
+        px(ctx, x - 9, y - 22, 18, 18, '#3b2416');
+        px(ctx, x - 7, y - 20, 14, 16, '#6e492c');
+        drawWindow(ctx, x - hw + 10, y - 23, 9, 8, true);
+        drawWindow(ctx, x + hw - 19, y - 23, 9, 8, true);
+        px(ctx, x - hw + 4, y - 33, w - 8, 9, '#241612');
+        for (let ax = 0; ax < w - 12; ax += 8) {
+          px(ctx, x - hw + 6 + ax, y - 32, 8, 7, Math.floor(ax / 8) % 2 === 0 ? stripeA : stripeB);
+        }
+        // Small crate display showing active NPC trade
+        px(ctx, x - hw + 6, y - 9, 12, 8, '#5e3d1e');
+        px(ctx, x - hw + 7, y - 8, 10, 6, '#a67440');
+        // Hanging NPC badge
+        px(ctx, x - 18, y - 47, 36, 9, '#2c1b30');
+        px(ctx, x - 17, y - 46, 34, 7, '#6e3f78');
+        ctx.font = 'bold 5.5px "Silkscreen", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffe899';
+        ctx.fillText('NPC', x, y - 40);
+        drawLabel(ctx, `Milik ${shopPlot?.ownerNpcName ?? 'Pedagang'}`, x, y + 12, '#e3c4ff');
         break;
       }
 
@@ -612,6 +883,7 @@ export function drawImperialStructure(
       const roofBase = comm === 'materials' ? '#36556e' : comm === 'tools' ? '#634a2f' : '#7a332e';
       const roofHi = comm === 'materials' ? '#527c9e' : comm === 'tools' ? '#8c6943' : '#a8473f';
       const stripeB = '#f7efe0';
+      const isShopOpen = shopPlot?.isOpen ?? (shopPlot?.staff?.length ?? 0) > 0;
 
       px(ctx, x - hw - 3, y - 6, w + 6, 10, 'rgba(12,10,8,0.34)');
       // Stone foundation + warm plaster timber walls
@@ -628,17 +900,31 @@ export function drawImperialStructure(
       px(ctx, x + hw - 12, y - 40, 12, 2, '#3b2416');
       px(ctx, x + hw - 8, y - 38, 10, 9, '#2b1b12');
       px(ctx, x + hw - 7, y - 37, 8, 7, stripeA);
-      // Solid oak shop doorway + glowing windows
+      // Solid oak shop doorway, porch step, wall lantern, climbing vine & flower-box windows
+      px(ctx, x - 11, y - 5, 22, 3, '#9e978b');
       px(ctx, x - 9, y - 24, 18, 20, '#3b2416');
       px(ctx, x - 7, y - 22, 14, 18, '#754926');
       px(ctx, x + 3, y - 13, 2, 2, '#f0c858');
-      drawWindow(ctx, x - hw + 10, y - 25, 10, 9, lit || (shopPlot?.stock ?? 0) > 0);
-      drawWindow(ctx, x + hw - 20, y - 25, 10, 9, lit || (shopPlot?.stock ?? 0) > 0);
+      drawWallLantern(ctx, x + 9, y - 23, lit || isShopOpen);
+      const shopWinLit = lit || (isShopOpen && (shopPlot?.stock ?? 0) > 0);
+      drawWindow(ctx, x - hw + 10, y - 25, 10, 9, shopWinLit, false, '#4d3622');
+      drawWindow(ctx, x + hw - 20, y - 25, 10, 9, shopWinLit, false, '#4d3622');
+      drawFlowerBox(ctx, x - hw + 10, y - 16, 10);
+      drawFlowerBox(ctx, x + hw - 20, y - 16, 10, '#f598b8', '#ffe380');
+      drawIvyVines(ctx, x - hw + 3, y - 31, y - 12);
       // Striped shopfront cloth awning above door & counter
       px(ctx, x - hw + 4, y - 35, w - 8, 10, '#241612');
       for (let ax = 0; ax < w - 12; ax += 8) {
         px(ctx, x - hw + 6 + ax, y - 34, 8, 8, Math.floor(ax / 8) % 2 === 0 ? stripeA : stripeB);
       }
+      // Crisp BUKA / TUTUP hanging plaque above doorway
+      px(ctx, x - 16, y - 49, 32, 10, '#1e1410');
+      px(ctx, x - 15, y - 48, 30, 8, isShopOpen ? '#246b28' : '#7a221c');
+      ctx.font = 'bold 5.5px "Silkscreen", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isShopOpen ? '#d9ffd9' : '#ffd8d4';
+      ctx.fillText(isShopOpen ? 'BUKA' : 'TUTUP', x, y - 42);
+
       // Outdoor stocked display crates (visual reflects stock level!)
       const stock = shopPlot?.stock ?? 0;
       if (stock > 0) {
@@ -651,15 +937,17 @@ export function drawImperialStructure(
         px(ctx, x + hw - 17, y - 8, 10, 7, '#a67440');
         px(ctx, x + hw - 15, y - 11, 5, 4, '#f2c144');
       }
-      // Render up to 2 assigned staff/slaves physically in front of the active shop!
-      const staffList = shopPlot?.staff ?? [];
+      // Only draw static miniature staff sprite for non-physical staff (avoid duplicating real villagers!)
+      const staffList = (shopPlot?.staff ?? []).filter(
+        (s) => s.source !== 'villager' || !skipStaffIds?.has(s.entityId)
+      );
       if (staffList.length > 0) {
         drawShopStaffSprite(ctx, staffList[0], x - 18, y + 6, animTime);
       }
       if (staffList.length > 1) {
         drawShopStaffSprite(ctx, staffList[1], x + 19, y + 6, animTime + 1.3);
       }
-      drawLabel(ctx, shopPlot?.name ?? st.label ?? 'Toko', x, y + 14, '#fff2b8');
+      drawLabel(ctx, `${shopPlot?.name ?? st.label ?? 'Toko'}`, x, y + 14, isShopOpen ? '#d6ffbf' : '#fff2b8');
       break;
     }
     case 'warehouse': {
@@ -733,6 +1021,146 @@ export function drawImperialStructure(
       // Small crimson banner pennant
       px(ctx, x + 2, y - 28, 8, 11, '#a82226');
       px(ctx, x + 4, y - 24, 4, 4, '#f0c858');
+      break;
+    }
+    case 'gazebo': {
+      // Warm octagonal stone garden gazebo with moss base, wooden pillars, vine accents & shingled dome roof
+      px(ctx, x - 34, y - 8, 68, 16, 'rgba(14,10,8,0.28)');
+      // Stepped stone platform
+      px(ctx, x - 32, y - 8, 64, 12, '#4f4a43');
+      px(ctx, x - 30, y - 10, 60, 10, '#9c9587');
+      px(ctx, x - 26, y - 12, 52, 8, '#c2bbb0');
+      // Subtle moss & stone tile seams
+      px(ctx, x - 24, y - 4, 8, 2, '#5a8f49');
+      px(ctx, x + 16, y - 3, 6, 2, '#4b7d3e');
+      // Back wooden bench inside gazebo
+      px(ctx, x - 14, y - 18, 28, 5, '#472c1a');
+      px(ctx, x - 13, y - 17, 26, 3, '#8f5d32');
+      // Four carved pillars with warm shadow
+      for (const ox of [-24, -10, 10, 24]) {
+        px(ctx, x + ox - 2, y - 42, 4, 34, '#3a2417');
+        px(ctx, x + ox - 1, y - 42, 2, 34, '#a67444');
+        px(ctx, x + ox - 3, y - 12, 6, 3, '#857f73');
+      }
+      // Side flower railings
+      px(ctx, x - 22, y - 20, 12, 3, '#593920');
+      px(ctx, x + 10, y - 20, 12, 3, '#593920');
+      drawFlowerBox(ctx, x - 23, y - 17, 12, '#f58ca8', '#ffe380');
+      drawFlowerBox(ctx, x + 11, y - 17, 12, '#b993ff', '#ffe380');
+      drawIvyVines(ctx, x - 26, y - 40, y - 14);
+      drawIvyVines(ctx, x + 22, y - 39, y - 18);
+      // Warm overhanging shingled cupola roof
+      drawPitchedRoof(ctx, x - 34, y - 62, 68, 22, '#241a15', '#557d6e', '#74a18f', '#d9b56a');
+      px(ctx, x - 8, y - 66, 16, 6, '#3b2b20');
+      px(ctx, x - 6, y - 68, 12, 4, '#c9a14d');
+      px(ctx, x - 1, y - 73, 2, 6, '#ffe591');
+      // Hanging warm lantern inside cupola
+      drawWallLantern(ctx, x - 3, y - 41, lit);
+      if (st.label) drawLabel(ctx, st.label, x, y + 12, '#f5e8c6');
+      break;
+    }
+    case 'moss_well': {
+      // Cozy mossy cobblestone wishing well with timber A-frame & shingle canopy
+      px(ctx, x - 16, y - 6, 32, 12, 'rgba(12,10,8,0.28)');
+      // Stone drum well with mortar seams & moss patches
+      px(ctx, x - 14, y - 16, 28, 16, '#383430');
+      drawStoneBlocks(ctx, x - 12, y - 14, 24, 12, '#8c877c', '#524e47', '#b5afa2');
+      // Moss clinging to stone rim
+      px(ctx, x - 13, y - 15, 6, 3, '#4c8241');
+      px(ctx, x + 5, y - 6, 7, 3, '#579449');
+      px(ctx, x - 4, y - 4, 5, 2, '#69a858');
+      // Dark blue water inside well rim
+      px(ctx, x - 10, y - 18, 20, 6, '#265c78');
+      px(ctx, x - 8, y - 17, 14, 3, '#4f9dc4');
+      px(ctx, x - 5, y - 17, 4, 1, '#a9e6ff');
+      // Timber posts & crank rope
+      px(ctx, x - 12, y - 38, 4, 24, '#3a2315');
+      px(ctx, x - 11, y - 37, 2, 22, '#7d4f2a');
+      px(ctx, x + 8, y - 38, 4, 24, '#3a2315');
+      px(ctx, x + 9, y - 37, 2, 22, '#7d4f2a');
+      px(ctx, x - 9, y - 28, 18, 2, '#593920');
+      px(ctx, x - 1, y - 26, 2, 10, '#c7a46d');
+      px(ctx, x - 3, y - 19, 6, 5, '#6b4322');
+      // Small tiled pitched roof
+      drawPitchedRoof(ctx, x - 17, y - 49, 34, 13, '#261a14', '#8f4733', '#b36249', '#d6b26f');
+      break;
+    }
+    case 'lantern_arch': {
+      // Grand wooden & stone walk-through lantern archway (torii / market gate aesthetic)
+      const hw = 38;
+      // Ground shadows under left & right pillar bases
+      px(ctx, x - hw - 4, y - 4, 12, 8, 'rgba(12,10,8,0.28)');
+      px(ctx, x + hw - 8, y - 4, 12, 8, 'rgba(12,10,8,0.28)');
+      // Stone plinth bases with subtle moss
+      px(ctx, x - hw - 3, y - 9, 10, 9, '#57524b');
+      px(ctx, x - hw - 2, y - 8, 8, 7, '#9e978a');
+      px(ctx, x + hw - 7, y - 9, 10, 9, '#57524b');
+      px(ctx, x + hw - 6, y - 8, 8, 7, '#9e978a');
+      // Tall crimson-oak pillars
+      px(ctx, x - hw - 1, y - 50, 6, 42, '#3b1e16');
+      px(ctx, x - hw, y - 49, 4, 40, '#8c342b');
+      px(ctx, x + hw - 5, y - 50, 6, 42, '#3b1e16');
+      px(ctx, x + hw - 4, y - 49, 4, 40, '#8c342b');
+      // Crossbeams & gold crest
+      px(ctx, x - hw - 6, y - 44, hw * 2 + 12, 5, '#2b1b14');
+      px(ctx, x - hw - 5, y - 43, hw * 2 + 10, 3, '#734427');
+      px(ctx, x - hw - 10, y - 56, hw * 2 + 20, 8, '#241712');
+      px(ctx, x - hw - 8, y - 55, hw * 2 + 16, 5, '#a83c32');
+      px(ctx, x - hw - 8, y - 56, hw * 2 + 16, 2, '#d9b566');
+      px(ctx, x - 5, y - 51, 10, 10, '#2b1d14');
+      px(ctx, x - 4, y - 50, 8, 8, '#e3ba54');
+      px(ctx, x - 2, y - 48, 4, 4, '#fff2b8');
+      // Dual warm hanging lanterns on each inner side
+      drawWallLantern(ctx, x - hw + 7, y - 40, lit);
+      drawWallLantern(ctx, x + hw - 13, y - 40, lit);
+      drawIvyVines(ctx, x - hw + 4, y - 34, y - 14);
+      break;
+    }
+    case 'trade_board': {
+      // Wooden trade-route notice board with shingled cap, pinned maps & parchment notes
+      px(ctx, x - 18, y - 4, 36, 8, 'rgba(12,10,8,0.28)');
+      // Posts
+      px(ctx, x - 15, y - 34, 4, 34, '#362115');
+      px(ctx, x - 14, y - 33, 2, 32, '#7d4d27');
+      px(ctx, x + 11, y - 34, 4, 34, '#362115');
+      px(ctx, x + 12, y - 33, 2, 32, '#7d4d27');
+      // Framed cork/plank board
+      px(ctx, x - 18, y - 36, 36, 24, '#3b2416');
+      px(ctx, x - 16, y - 34, 32, 20, '#855832');
+      // Pinned route parchment cards & red wax seal
+      px(ctx, x - 13, y - 31, 11, 13, '#efe2bd');
+      px(ctx, x - 11, y - 28, 7, 1, '#5e462e');
+      px(ctx, x - 11, y - 25, 6, 1, '#8c3b2e');
+      px(ctx, x - 8, y - 30, 2, 2, '#c73a32');
+      px(ctx, x + 1, y - 30, 12, 8, '#f5ebd1');
+      px(ctx, x + 3, y - 27, 8, 1, '#4c7040');
+      px(ctx, x + 6, y - 29, 2, 2, '#d4a33b');
+      px(ctx, x + 3, y - 20, 8, 5, '#e8d8ad');
+      // Tiny pitched shingle rain-cap
+      drawPitchedRoof(ctx, x - 21, y - 46, 42, 11, '#241812', '#596e4c', '#749164', '#cfa961');
+      if (st.label) drawLabel(ctx, st.label, x, y + 10, '#ffe8b0');
+      break;
+    }
+    case 'bench_barrels': {
+      // Cozy oak park bench paired with iron-hooped trade barrels
+      px(ctx, x - 18, y - 4, 36, 8, 'rgba(12,10,8,0.25)');
+      const flip = (st.variant ?? 0) === 1;
+      const benchX = flip ? x - 6 : x - 18;
+      const barrelX = flip ? x - 18 : x + 8;
+      // Wooden bench
+      px(ctx, benchX + 1, y - 6, 3, 6, '#382214');
+      px(ctx, benchX + 18, y - 6, 3, 6, '#382214');
+      px(ctx, benchX, y - 10, 22, 5, '#422818');
+      px(ctx, benchX + 1, y - 9, 20, 3, '#a67141');
+      px(ctx, benchX, y - 16, 22, 5, '#422818');
+      px(ctx, benchX + 1, y - 15, 20, 3, '#8f5d32');
+      // Twin oak barrel with iron bands
+      px(ctx, barrelX, y - 15, 11, 15, '#3b2416');
+      px(ctx, barrelX + 1, y - 14, 9, 13, '#8f5b2e');
+      px(ctx, barrelX + 2, y - 13, 3, 11, '#ad7442');
+      px(ctx, barrelX, y - 12, 11, 2, '#4a4f57');
+      px(ctx, barrelX, y - 5, 11, 2, '#4a4f57');
+      px(ctx, barrelX + 1, y - 15, 9, 2, '#69401f');
       break;
     }
     case 'keep_fortress':

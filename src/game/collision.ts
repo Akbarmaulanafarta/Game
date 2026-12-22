@@ -153,6 +153,7 @@ export function getObjectInteractRadius(type: ObjectType): number {
 export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?: string | null): string {
   switch (action) {
     case 'npc':
+    case 'official':
       return 'Talk';
     case 'villager':
       return 'Trade';
@@ -239,6 +240,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'bench_stand':
       return 0;
     case 'npc':
+    case 'official':
     case 'villager':
     case 'world_npc':
     case 'capital_shop':

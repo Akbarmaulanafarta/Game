@@ -1217,7 +1217,8 @@ export function createEnslavedVillager(
     originVillageName: opts.originVillageName,
     enslavedByPlayer: true,
     abductedByPlayer: false,
-    slaveTask: opts.task ?? (isFighter ? 'bodyguard' : 'farm'),
+    slaveTask: opts.task ?? (isFighter ? 'bodyguard' : 'follow'),
+    followTarget: 'player',
     slaveStash: [],
     slaveLastWorkDay: 0,
     surrendered: false,
@@ -1497,8 +1498,18 @@ export function updateVillageSimulation(
         }
       }
     }
-    const nearCamera = motPre.lodTier === 1;
-    const midRange = motPre.lodTier <= 2;
+    const isFollowingPlayer = Boolean(
+      v.enslavedByPlayer && (v.followTarget === 'player' || v.slaveTask === 'follow')
+    );
+    const isOnShopDuty = Boolean(
+      v.enslavedByPlayer &&
+        v.slaveTask === 'shop_duty' &&
+        v.assignedShopPlotId &&
+        typeof v.assignedShopX === 'number' &&
+        typeof v.assignedShopY === 'number'
+    );
+    const nearCamera = motPre.lodTier === 1 || isFollowingPlayer || isOnShopDuty;
+    const midRange = motPre.lodTier <= 2 || isFollowingPlayer || isOnShopDuty;
 
     if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
     if (v.angryTimer && v.angryTimer > 0) v.angryTimer = Math.max(0, v.angryTimer - dt);
@@ -1653,6 +1664,35 @@ export function updateVillageSimulation(
         v.emotionalState = 'normal';
         v.activity = v.profession === 'guard' ? 'patrolling' : 'working';
       }
+    } else if (isOnShopDuty && typeof v.assignedShopX === 'number' && typeof v.assignedShopY === 'number') {
+      // Physically walk to assigned shop counter and stand on duty (never hijacked by wandering/sleep)
+      v.isIndoors = false;
+      v.activity = 'working';
+      v.targetX = v.assignedShopX;
+      v.targetY = v.assignedShopY;
+      const dShopSq =
+        (v.assignedShopX - v.x) * (v.assignedShopX - v.x) +
+        (v.assignedShopY - v.y) * (v.assignedShopY - v.y);
+      if (dShopSq <= 64) {
+        v.x = v.assignedShopX;
+        v.y = v.assignedShopY;
+        v.dir = 'down';
+      }
+    } else if (isFollowingPlayer) {
+      // Physically follow the player across the world until assigned to a shop or another task
+      v.isIndoors = false;
+      const ang = vi * 1.65 + 2.2;
+      const goalX = playerX + Math.cos(ang) * 34;
+      const goalY = playerY + Math.sin(ang) * 30;
+      const dGoal = Math.hypot(goalX - v.x, goalY - v.y);
+      if (dGoal > 420) {
+        // Safe leash catch-up after teleports/gates
+        v.x = goalX;
+        v.y = goalY;
+      }
+      v.activity = dGoal > 16 ? 'patrolling' : 'working';
+      v.targetX = goalX;
+      v.targetY = goalY;
     } else {
     const guardHostileToPlayer =
       v.profession === 'guard' &&
@@ -1946,7 +1986,13 @@ export function updateVillageSimulation(
           ? 64
           : v.activity === 'chasing_thief' || v.activity === 'defending' || (v.profession === 'guard' && threat)
             ? 70
-            : 32;
+            : isFollowingPlayer
+              ? dist > 120
+                ? 118
+                : 92
+              : isOnShopDuty
+                ? 68
+                : 32;
       const sp = baseSp * ageMod;
       const inv = (sp * dt) / dist;
       const stepX = dx * inv;

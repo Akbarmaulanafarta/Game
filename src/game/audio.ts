@@ -28,7 +28,9 @@ class SoundEngine {
   private weatherPaused = false;
   private weatherLowFx = false;
   private weatherTornadoActive = false;
+  private weatherNight = false;
   private weatherDropletTimer = 0.45;
+  private nightCricketTimer = 1.8;
   private weatherTargetKey = '';
   private lastThunderTimeSec = -99;
   private activeThunderVoices = 0;
@@ -245,12 +247,14 @@ class SoundEngine {
     paused: boolean;
     lowFx: boolean;
     tornadoActive?: boolean;
+    isNight?: boolean;
   }): void {
     this.weatherMode = opts.weather;
     this.weatherIndoor = opts.isIndoor;
     this.weatherPaused = opts.paused;
     this.weatherLowFx = opts.lowFx;
     this.weatherTornadoActive = Boolean(opts.tornadoActive);
+    if (typeof opts.isNight === 'boolean') this.weatherNight = opts.isNight;
 
     const needsAudio =
       !this.muted &&
@@ -275,7 +279,65 @@ class SoundEngine {
 
   public stepWeatherAmbience(dt: number): void {
     if (this.muted || this.weatherPaused || this.weatherLowFx) return;
-    if (!this.ctx || this.ctx.state !== 'running' || !this.weatherNodes) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+
+    // Quiet night cricket ambience (natural intervals, softens during rain/storm or indoors)
+    if (this.weatherNight && this.weatherMode !== 'snow') {
+      this.nightCricketTimer -= dt;
+      if (this.nightCricketTimer <= 0) {
+        const isRainy = this.weatherMode === 'rain' || this.weatherMode === 'storm';
+        this.nightCricketTimer = isRainy
+          ? 2.8 + Math.random() * 4.2
+          : 1.45 + Math.random() * 2.9;
+        const ctx = this.ctx;
+        const baseT = ctx.currentTime + 0.01;
+        const indoorAtten = this.weatherIndoor ? 0.3 : 1.0;
+        const weatherAtten = this.weatherMode === 'storm' ? 0.16 : this.weatherMode === 'rain' ? 0.25 : 1.0;
+        const peak = 0.0095 * indoorAtten * weatherAtten;
+        if (peak >= 0.0009) {
+          const pulses = Math.random() < 0.38 ? 4 : 3;
+          const baseFreq = 3750 + Math.random() * 560;
+          const filter = ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(baseFreq, baseT);
+          filter.Q.setValueAtTime(this.weatherIndoor ? 3.5 : 6.0, baseT);
+          filter.connect(ctx.destination);
+          for (let p = 0; p < pulses; p++) {
+            const pt = baseT + p * 0.072;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(baseFreq + (p % 2) * 35, pt);
+            g.gain.setValueAtTime(0.0001, pt);
+            g.gain.linearRampToValueAtTime(peak, pt + 0.012);
+            g.gain.exponentialRampToValueAtTime(0.0001, pt + 0.056);
+            osc.connect(g).connect(filter);
+            osc.start(pt);
+            osc.stop(pt + 0.062);
+          }
+          // Slightly varied second distant chirp response on calm nights
+          if (!isRainy && !this.weatherIndoor && Math.random() < 0.35) {
+            const replyT = baseT + 0.42 + Math.random() * 0.28;
+            const rf = baseFreq * (0.91 + Math.random() * 0.12);
+            for (let p = 0; p < 2; p++) {
+              const pt = replyT + p * 0.078;
+              const osc = ctx.createOscillator();
+              const g = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(rf, pt);
+              g.gain.setValueAtTime(0.0001, pt);
+              g.gain.linearRampToValueAtTime(peak * 0.55, pt + 0.012);
+              g.gain.exponentialRampToValueAtTime(0.0001, pt + 0.054);
+              osc.connect(g).connect(filter);
+              osc.start(pt);
+              osc.stop(pt + 0.06);
+            }
+          }
+        }
+      }
+    }
+
+    if (!this.weatherNodes) return;
     if (this.weatherMode !== 'rain' && this.weatherMode !== 'storm') return;
 
     // Gentle low-gain droplet variation (keeps ASMR rain organic without thunder or harshness)

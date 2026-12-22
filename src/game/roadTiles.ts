@@ -147,15 +147,18 @@ const ROAD_PALETTES: Record<RoadThemeId, RoadPalette> = {
     fleckColors: ['#9e6f56', '#514641', '#8e7f76'],
   },
   stone: {
-    base: '#97948c',
-    crown: '#ada9a0',
-    track: '#7e7b73',
-    rim: '#69665f',
-    halo: 'rgba(94, 96, 86, 0.34)',
-    pebbleA: '#72706a',
-    pebbleB: '#a6a29a',
-    pebbleHi: '#cecbc2',
-    fleckColors: ['#827f77', '#b8b4ab', '#6c6a62'],
+    base: '#9f998d',
+    crown: '#b8b2a6',
+    track: '#827c71',
+    rim: '#645f55',
+    halo: 'rgba(86, 104, 72, 0.36)',
+    pebbleA: '#7a766d',
+    pebbleB: '#aca69b',
+    pebbleHi: '#d9d4c8',
+    edgeAccent: '#618251',
+    edgeAccentAlpha: 0.62,
+    fleckColors: ['#857f74', '#c2bcb0', '#69645b'],
+    mossEdge: true,
   },
 };
 
@@ -431,6 +434,7 @@ function bakeRoadTile(
   canvas.width = ROAD_CANVAS_SIZE;
   canvas.height = ROAD_CANVAS_SIZE;
   const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
   const pad = ROAD_TILE_BLEED;
   const S = TILE_SIZE;
 
@@ -532,35 +536,61 @@ function bakeRoadTile(
     }
   }
 
-  // Small natural rounded pebbles (cozy Stardew Valley stepping-gravel detail)
-  const pebbleCount = 2 + (variant % 2);
-  for (let p = 0; p < pebbleCount; p++) {
-    const px = pad + 6 + seeded01(variant * 29 + p, 83) * (S - 12);
-    const py = pad + 6 + seeded01(variant * 29 + p, 89) * (S - 12);
-    const rx = 1.6 + seeded01(variant * 29 + p, 97) * 1.1;
-    const ry = 1.1 + seeded01(variant * 29 + p, 101) * 0.7;
-    const rot = seeded01(variant * 29 + p, 103) * 1.8 - 0.9;
+  // Small natural rounded pebbles OR staggered Pelican Town cobblestone flagstones for 'stone'
+  if (theme === 'stone') {
+    const rowH = 8;
+    for (let r = 0; r < 4; r++) {
+      const py = pad + r * rowH;
+      const off = (r % 2) * 5;
+      for (let col = -1; col < 4; col++) {
+        const px = pad + col * 10 + off;
+        const j = (seeded01(variant * 31 + r * 7 + col, 107) - 0.5) * 1.4;
+        const sw = 8.4 + seeded01(variant * 31 + r * 7 + col, 109) * 0.9;
+        const sh = rowH - 1.6;
+        // Mortar shadow border
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = pal.rim;
+        ctx.fillRect(Math.round(px + j), Math.round(py + 0.6), Math.round(sw), Math.round(sh));
+        // Warm stone face
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = (r + col + variant) % 3 === 0 ? pal.crown : pal.base;
+        ctx.fillRect(Math.round(px + j + 0.6), Math.round(py + 1), Math.round(sw - 1.2), Math.round(sh - 1.2));
+        // Sunlit top bevel highlight
+        ctx.globalAlpha = 0.58;
+        ctx.fillStyle = pal.pebbleHi;
+        ctx.fillRect(Math.round(px + j + 1.2), Math.round(py + 1.4), Math.round(sw - 2.8), 1.4);
+      }
+    }
+  } else {
+    const pebbleCount = 2 + (variant % 2);
+    for (let p = 0; p < pebbleCount; p++) {
+      const px = pad + 6 + seeded01(variant * 29 + p, 83) * (S - 12);
+      const py = pad + 6 + seeded01(variant * 29 + p, 89) * (S - 12);
+      const rx = 1.6 + seeded01(variant * 29 + p, 97) * 1.1;
+      const ry = 1.1 + seeded01(variant * 29 + p, 101) * 0.7;
+      const rot = seeded01(variant * 29 + p, 103) * 1.8 - 0.9;
 
-    // Tiny soft pebble shadow
-    ctx.globalAlpha = 0.28;
-    ctx.fillStyle = '#2d2218';
-    ctx.beginPath();
-    ctx.ellipse(px + 0.5, py + 0.7, rx + 0.2, ry + 0.15, rot, 0, Math.PI * 2);
-    ctx.fill();
+      // Tiny soft pebble shadow
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = '#2d2218';
+      ctx.beginPath();
+      ctx.ellipse(px + 0.5, py + 0.7, rx + 0.2, ry + 0.15, rot, 0, Math.PI * 2);
+      ctx.fill();
 
-    // Rounded pebble body
-    ctx.globalAlpha = 0.76;
-    ctx.fillStyle = p % 2 === 0 ? pal.pebbleA : pal.pebbleB;
-    ctx.beginPath();
-    ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
-    ctx.fill();
+      // Rounded pebble body
+      ctx.globalAlpha = 0.76;
+      ctx.fillStyle = p % 2 === 0 ? pal.pebbleA : pal.pebbleB;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
 
-    // Subtle sunlit top-left pebble highlight
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = pal.pebbleHi;
-    ctx.beginPath();
-    ctx.ellipse(px - rx * 0.28, py - ry * 0.28, rx * 0.42, ry * 0.36, rot, 0, Math.PI * 2);
-    ctx.fill();
+      // Subtle sunlit top-left pebble highlight
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = pal.pebbleHi;
+      ctx.beginPath();
+      ctx.ellipse(px - rx * 0.28, py - ry * 0.28, rx * 0.42, ry * 0.36, rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 

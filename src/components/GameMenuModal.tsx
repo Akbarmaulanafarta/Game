@@ -2278,6 +2278,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                               <div className="flex flex-wrap gap-1">
                                 {(
                                   [
+                                    { id: 'follow', label: 'Ikut', cls: 'bg-[#f3e8ff] text-[#6b21a8]' },
                                     { id: 'farm', label: 'Bertani', cls: 'bg-[#dcfce7] text-[#166534]' },
                                     { id: 'haul', label: 'Angkut', cls: 'bg-[#fef3c7] text-[#92400e]' },
                                     { id: 'craft', label: 'Craft', cls: 'bg-[#dbeafe] text-[#1e40af]' },
@@ -2296,6 +2297,11 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                                     Tugas: {t.label}
                                   </button>
                                 ))}
+                                {v.slaveTask === 'shop_duty' && (
+                                  <span className="rounded bg-[#fff3cf] px-1.5 py-0.5 text-[9px] font-bold text-[#6e4c0e] ring-1 ring-[#8a5d10]/40">
+                                    Bertugas di Toko Ibu Kota
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   disabled={stashTotal === 0}

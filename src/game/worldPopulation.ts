@@ -726,6 +726,8 @@ let _popThreatAccum = 0;
 let _popStepCounter = 0;
 let _popLastHour = -1;
 let _anchorCacheRefreshTimer = 0;
+let _royalZoneCheckAccum = 0;
+let _royalFountainNonVipCount = 0;
 let _popPerfActiveNpcs = 0;
 let _popPerfCloseNpcs = 0;
 let _popPerfMidNpcs = 0;
@@ -733,6 +735,141 @@ let _popPerfReplans = 0;
 const _nearIndices: number[] = [];
 const _anchorCache = new Map<string, { cxPx: number; cyPx: number; radPx: number }>();
 const _speechWidthCache = new Map<string, number>();
+
+const ROYAL_ZONE_CHECK_INTERVAL = 0.75;
+const ROYAL_STUCK_TIME_SEC = 3.0;
+const ROYAL_STUCK_MOVE_PX = 6;
+const ROYAL_EXIT_COOLDOWN_SEC = 7.5;
+const MAX_ROYAL_FOUNTAIN_NON_VIP = 2;
+
+interface RoyalFountainZone {
+  locId: string;
+  cx: number;
+  cy: number;
+  fountainX: number;
+  fountainY: number;
+  fountainRadius: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function getRoyalFountainZone(empire: EmpireState | undefined): RoyalFountainZone | null {
+  if (!empire?.locations?.length) return null;
+  const cap = empire.locations.find((l) => l.kind === 'capital');
+  if (!cap) return null;
+  const cx = (cap.mapTx + 0.5) * TILE_SIZE;
+  const cy = (cap.mapTy + 0.5) * TILE_SIZE;
+  return {
+    locId: cap.id,
+    cx,
+    cy,
+    fountainX: cx,
+    fountainY: cy + 1.4 * TILE_SIZE,
+    fountainRadius: 64,
+    // Matches Central Imperial Square stone border + small crowd collar
+    minX: cx - 78,
+    maxX: cx + 78,
+    minY: cy - 28,
+    maxY: cy + 98,
+  };
+}
+
+function isInsideRoyalFountainZone(z: RoyalFountainZone, x: number, y: number): boolean {
+  if (x >= z.minX && x <= z.maxX && y >= z.minY && y <= z.maxY) return true;
+  const dx = x - z.fountainX;
+  const dy = y - z.fountainY;
+  return dx * dx + dy * dy <= z.fountainRadius * z.fountainRadius;
+}
+
+function isRoyalVipRole(role: WorldNpcRole): boolean {
+  return (
+    role === 'emperor' ||
+    role === 'royal' ||
+    role === 'noble' ||
+    role === 'minister' ||
+    role === 'priest'
+  );
+}
+
+function isRoyalDutyOrGuardRole(npc: SettlementNpcEntity): boolean {
+  if (npc.isRoadMerchant) return true;
+  const r = npc.role;
+  return (
+    r === 'guard' ||
+    r === 'soldier' ||
+    r === 'adventurer' ||
+    r === 'elf_archer' ||
+    r === 'elf_ranger' ||
+    r === 'goblin_warrior' ||
+    r === 'merchant' ||
+    r === 'wandering_trader' ||
+    r === 'food_seller' ||
+    r === 'weaponsmith' ||
+    r === 'blacksmith' ||
+    r === 'alchemist' ||
+    r === 'artisan' ||
+    r === 'cook' ||
+    r === 'goblin_trader'
+  );
+}
+
+function isNonVipRoyalCitizen(npc: SettlementNpcEntity): boolean {
+  return !isRoyalVipRole(npc.role) && !isRoyalDutyOrGuardRole(npc);
+}
+
+function pickNearestRoyalExit(
+  z: RoyalFountainZone,
+  x: number,
+  y: number,
+  seedIdx: number,
+  isSolidAt?: (x: number, y: number) => boolean
+): { x: number; y: number } {
+  const candidates: { x: number; y: number; axis: 'x' | 'y'; dSq: number }[] = [
+    { x: z.cx, y: z.minY - 12, axis: 'x', dSq: 0 }, // North royal carpet
+    { x: z.cx, y: z.maxY + 12, axis: 'x', dSq: 0 }, // South royal carpet / lower road
+    { x: z.minX - 18, y: z.cy + 18, axis: 'y', dSq: 0 }, // West boulevard
+    { x: z.maxX + 18, y: z.cy + 18, axis: 'y', dSq: 0 }, // East boulevard
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    c.dSq = (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y);
+  }
+  candidates.sort((a, b) => a.dSq - b.dSq);
+  const spread = ((seedIdx % 3) - 1) * 12;
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const jx = c.axis === 'x' ? c.x + spread : c.x;
+    const jy = c.axis === 'y' ? c.y + spread : c.y;
+    if (!isSolidAt || !isSolidAt(jx, jy)) return { x: jx, y: jy };
+    if (!isSolidAt || !isSolidAt(c.x, c.y)) return { x: c.x, y: c.y };
+  }
+  return { x: candidates[0].x, y: candidates[0].y };
+}
+
+function pickRoyalEdgeWaypoint(
+  z: RoyalFountainZone,
+  seedIdx: number,
+  isSolidAt?: (x: number, y: number) => boolean
+): { x: number; y: number } {
+  const lanes = [
+    { x: z.minX - 36, y: z.cy + 18 },
+    { x: z.maxX + 36, y: z.cy + 18 },
+    { x: z.cx - 34, y: z.maxY + 26 },
+    { x: z.cx + 34, y: z.maxY + 26 },
+    { x: z.cx - 34, y: z.minY - 26 },
+    { x: z.cx + 34, y: z.minY - 26 },
+  ];
+  const base = Math.abs(seedIdx) % lanes.length;
+  for (let k = 0; k < lanes.length; k++) {
+    const lane = lanes[(base + k) % lanes.length];
+    const ox = lane.x + (Math.random() - 0.5) * 26;
+    const oy = lane.y + (Math.random() - 0.5) * 18;
+    if (!isSolidAt || !isSolidAt(ox, oy)) return { x: ox, y: oy };
+  }
+  return lanes[base];
+}
 
 export function getWorldPopulationPerfStats(): {
   activeNpcs: number;
@@ -785,6 +922,7 @@ export function stepWorldPopulation(
   const isNight = hour >= 20 || hour < 6;
   const isEvening = hour >= 16 && hour < 20;
   const isMorning = hour >= 6 && hour < 11;
+  const isRoyalCrowdHours = hour >= 11 && hour < 19; // Siang / sore cap on non-VIP fountain plaza crowd
   const isBadWeather = weather === 'rain' || weather === 'storm';
   const isMealHour = (hour >= 12 && hour < 13) || (hour >= 18 && hour < 19);
   const shouldLightNight = isNight || isEvening;
@@ -793,6 +931,26 @@ export function stepWorldPopulation(
   _popThreatAccum += dt;
   const doThreatScan = _popThreatAccum >= 0.25 && threatLen > 0;
   if (_popThreatAccum >= 0.25) _popThreatAccum = 0;
+
+  // Zone-scoped royal fountain plaza check (lightweight interval — never per frame)
+  const royalZone = getRoyalFountainZone(empire);
+  const royalNearPlayer =
+    royalZone !== null &&
+    (playerX - royalZone.cx) * (playerX - royalZone.cx) +
+      (playerY - royalZone.cy) * (playerY - royalZone.cy) <=
+      1100 * 1100;
+  let runRoyalZoneCheck = false;
+  let royalCheckDt = 0;
+  if (royalNearPlayer) {
+    _royalZoneCheckAccum += dt;
+    if (_royalZoneCheckAccum >= ROYAL_ZONE_CHECK_INTERVAL) {
+      runRoyalZoneCheck = true;
+      royalCheckDt = _royalZoneCheckAccum;
+      _royalZoneCheckAccum = 0;
+    }
+  } else {
+    _royalZoneCheckAccum = 0;
+  }
 
   // Refresh anchor cache at most once per second (in-place mutation — zero GC!)
   _anchorCacheRefreshTimer -= dt;
@@ -937,6 +1095,21 @@ export function stepWorldPopulation(
           const dist = Math.random() * anchor.radPx * 0.85;
           npc.targetX = anchor.cxPx + Math.cos(ang) * dist;
           npc.targetY = anchor.cyPx + Math.sin(ang) * dist;
+          if (
+            royalZone &&
+            isRoyalCrowdHours &&
+            npc.settlementId === royalZone.locId &&
+            isNonVipRoyalCitizen(npc) &&
+            isInsideRoyalFountainZone(royalZone, npc.targetX, npc.targetY)
+          ) {
+            if (_royalFountainNonVipCount >= MAX_ROYAL_FOUNTAIN_NON_VIP) {
+              const edge = pickRoyalEdgeWaypoint(royalZone, i + _popStepCounter, isSolidAt);
+              npc.targetX = edge.x;
+              npc.targetY = edge.y;
+            } else {
+              _royalFountainNonVipCount++;
+            }
+          }
           npc.activityTimer = 5 + Math.random() * 5;
         }
       }
@@ -1166,6 +1339,22 @@ export function stepWorldPopulation(
               }
             }
           }
+          // Zone-scoped siang/sore cap: limit non-VIP citizens picking the royal fountain plaza as waypoint
+          if (
+            royalZone &&
+            isRoyalCrowdHours &&
+            npc.settlementId === royalZone.locId &&
+            isNonVipRoyalCitizen(npc) &&
+            isInsideRoyalFountainZone(royalZone, npc.targetX, npc.targetY)
+          ) {
+            if (_royalFountainNonVipCount >= MAX_ROYAL_FOUNTAIN_NON_VIP) {
+              const edge = pickRoyalEdgeWaypoint(royalZone, i + _popStepCounter, isSolidAt);
+              npc.targetX = edge.x;
+              npc.targetY = edge.y;
+            } else {
+              _royalFountainNonVipCount++;
+            }
+          }
         }
       }
     }
@@ -1323,6 +1512,88 @@ export function stepWorldPopulation(
       mot.stuckTimer = 0;
     }
   }
+
+  // Lightweight interval-only unstuck & crowd count strictly inside the Imperial Capital fountain plaza box
+  if (runRoyalZoneCheck && royalZone) {
+    let fountainNonVipCount = 0;
+    const minMoveSq = ROYAL_STUCK_MOVE_PX * ROYAL_STUCK_MOVE_PX;
+    for (let i = 0; i < pop.npcs.length; i++) {
+      const npc = pop.npcs[i];
+      if (!npc.alive || npc.isIndoors) continue;
+      const mot = getNpcMotion(npc);
+      if (mot.royalExitCooldown > 0) {
+        mot.royalExitCooldown = Math.max(0, mot.royalExitCooldown - royalCheckDt);
+      }
+
+      const isNonVipCap = npc.settlementId === royalZone.locId && isNonVipRoyalCitizen(npc);
+      const inZone = isInsideRoyalFountainZone(royalZone, npc.x, npc.y);
+      if (
+        isNonVipCap &&
+        npc.activity !== 'sleeping' &&
+        (inZone || isInsideRoyalFountainZone(royalZone, npc.targetX, npc.targetY))
+      ) {
+        fountainNonVipCount++;
+      }
+
+      if (!inZone) {
+        mot.royalStuckAccum = 0;
+        mot.royalCheckValid = false;
+        continue;
+      }
+
+      // Skip guards, fighters, VIPs, merchants, shopkeepers, road merchants, and emergency/sleeping/trading states
+      if (
+        !isNonVipRoyalCitizen(npc) ||
+        npc.activity === 'sleeping' ||
+        npc.activity === 'fleeing' ||
+        npc.activity === 'defending' ||
+        npc.activity === 'trading'
+      ) {
+        mot.royalStuckAccum = 0;
+        mot.royalCheckValid = false;
+        continue;
+      }
+
+      if (mot.royalExitCooldown > 0) {
+        mot.royalStuckAccum = 0;
+        mot.royalCheckX = npc.x;
+        mot.royalCheckY = npc.y;
+        mot.royalCheckValid = true;
+        continue;
+      }
+
+      if (!mot.royalCheckValid) {
+        mot.royalCheckX = npc.x;
+        mot.royalCheckY = npc.y;
+        mot.royalCheckValid = true;
+        mot.royalStuckAccum = 0;
+        continue;
+      }
+
+      const rdx = npc.x - mot.royalCheckX;
+      const rdy = npc.y - mot.royalCheckY;
+      if (rdx * rdx + rdy * rdy < minMoveSq) {
+        mot.royalStuckAccum += royalCheckDt;
+        if (mot.royalStuckAccum >= ROYAL_STUCK_TIME_SEC) {
+          const exit = pickNearestRoyalExit(royalZone, npc.x, npc.y, i, isSolidAt);
+          npc.targetX = exit.x;
+          npc.targetY = exit.y;
+          npc.activity = 'walking';
+          npc.activityTimer = Math.max(npc.activityTimer, 3.8);
+          mot.yieldTimer = 0;
+          mot.royalStuckAccum = 0;
+          mot.royalExitCooldown = ROYAL_EXIT_COOLDOWN_SEC;
+          mot.royalCheckX = npc.x;
+          mot.royalCheckY = npc.y;
+        }
+      } else {
+        mot.royalCheckX = npc.x;
+        mot.royalCheckY = npc.y;
+        mot.royalStuckAccum = 0;
+      }
+    }
+    _royalFountainNonVipCount = fountainNonVipCount;
+  }
 }
 
 interface SettlementNpcMotionState {
@@ -1338,6 +1609,11 @@ interface SettlementNpcMotionState {
   cachedLabel: string;
   cachedLabelName: string;
   cachedLabelRole: string;
+  royalCheckX: number;
+  royalCheckY: number;
+  royalCheckValid: boolean;
+  royalStuckAccum: number;
+  royalExitCooldown: number;
 }
 
 const _npcMotionMap = new WeakMap<SettlementNpcEntity, SettlementNpcMotionState>();
@@ -1358,6 +1634,11 @@ function getNpcMotion(npc: SettlementNpcEntity): SettlementNpcMotionState {
       cachedLabel: '',
       cachedLabelName: '',
       cachedLabelRole: '',
+      royalCheckX: npc.x,
+      royalCheckY: npc.y,
+      royalCheckValid: false,
+      royalStuckAccum: 0,
+      royalExitCooldown: 0,
     };
     _npcMotionMap.set(npc, m);
   }

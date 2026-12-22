@@ -3,7 +3,10 @@ import type {
   CapitalShopPlot,
   CommodityCategory,
   CommodityMarketEntry,
+  MerchantLeaderboardEntry,
+  MerchantRankDef,
   PriceTrendStatus,
+  RivalMerchant,
   VillageRouteStatus,
 } from './capitalEconomy';
 
@@ -272,6 +275,14 @@ export type ItemId =
   | 'dragon_heart'
   | 'dragon_blade'
   | 'dragon_armor'
+  | 'dragon_egg'
+  | 'dragon_elixir'
+  | 'crimson_dragon_scale'
+  | 'ember_heart'
+  | 'frost_preserver_crystal'
+  | 'ancient_jade'
+  | 'fertile_sap'
+  | 'thunder_core'
   // Black Market & Smuggled Goods
   | 'shadow_dagger'
   | 'crimson_armor'
@@ -1135,7 +1146,11 @@ export interface Villager {
   abductedByPlayer?: boolean;
   originVillageId?: string;
   originVillageName?: string;
-  slaveTask?: 'idle' | 'farm' | 'haul' | 'guard' | 'craft' | 'assassinate' | 'bodyguard';
+  slaveTask?: 'idle' | 'farm' | 'haul' | 'guard' | 'craft' | 'assassinate' | 'bodyguard' | 'follow' | 'shop_duty';
+  followTarget?: 'player' | null;
+  assignedShopPlotId?: string | null;
+  assignedShopX?: number;
+  assignedShopY?: number;
   slaveStash?: { itemId: ItemId; count: number }[];
   slaveTargetId?: string;
   slaveLastWorkDay?: number;
@@ -2821,6 +2836,7 @@ export interface TargetInfo {
     | 'chest'
     | 'treasure'
     | 'npc'
+    | 'official'
     | 'sleep'
     | 'gate'
     | 'watchtower'
@@ -3025,8 +3041,37 @@ export interface HudSnapshot {
     plot: CapitalShopPlot;
     commodity: CommodityMarketEntry;
     routeHealth: number;
-    availableStaff: { source: 'villager' | 'npc'; entityId: string; name: string; label: string }[];
+    marketAvgPrice: number;
+    shopRefPrice: number;
+    priceStatus: 'mahal' | 'kompetitif' | 'laris';
+    priceStatusLabel: string;
+    salesFactor: number;
+    isOpen: boolean;
+    openReason: string;
+    ownerNpc?: { id: string; name: string; wealth: number; stallName: string } | null;
+    availableStaff: { source: 'villager' | 'npc'; entityId: string; name: string; label: string; isFollowing?: boolean }[];
     inventoryCounts: Record<CommodityCategory, number>;
+    bagItems: {
+      itemId: ItemId;
+      name: string;
+      count: number;
+      category: CommodityCategory;
+      baseSellPrice: number;
+      estUnitPrice: number;
+    }[];
+    stockItems: {
+      itemId: ItemId;
+      name: string;
+      qty: number;
+      category: CommodityCategory;
+      estUnitPrice: number;
+    }[];
+    playerWealth: number;
+    playerRank: MerchantRankDef;
+    nextRank: MerchantRankDef | null;
+    playerPosition: number;
+    leaderboard: MerchantLeaderboardEntry[];
+    rivals: RivalMerchant[];
   } | null;
   villageSummary: {
     wood: number;
@@ -3409,6 +3454,9 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   version: 5;
   worldName: string;
   playerName: string;
+  /** Optional saved world dimensions so legacy 384x384 saves never shift when default world size expands */
+  worldWidth?: number;
+  worldHeight?: number;
   playTimeSeconds: number;
   savedAt: number;
   mana: number;
@@ -3467,6 +3515,126 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   tornadoCooldown?: number;
   worldId?: 'overworld' | 'spirit_realm';
   spiritRealm?: Record<string, unknown>;
+  /** Optional road bandit ecosystem state (max 3 active, 5-day generation cycle) */
+  banditState?: BanditState;
+  /** Optional hatched baby dragon companion granting extra inventory/trade capacity */
+  dragonHatchling?: DragonHatchlingState | null;
+  /** Optional active Imperial Official village visit event */
+  officialVisit?: OfficialVisitState | null;
+  /** Bonus blessing title earned from the Five Gods of Light */
+  fiveGodsTitle?: string | null;
+}
+
+export interface BanditLootEntry {
+  item: ItemId;
+  count: number;
+}
+
+export interface BanditUnit {
+  id: string;
+  x: number;
+  y: number;
+  campX: number;
+  campY: number;
+  hp: number;
+  maxHp: number;
+  ageDays: number;
+  /** Non-combatant camp child awaiting maturity (3 days after spawning at parent age 2) */
+  isChild: boolean;
+  /** Whether this adult bandit already spawned 1 child at age 2 */
+  spawnedChild: boolean;
+  /** World day when a child matures into an active road bandit */
+  maturesAtDay: number;
+  /** World day this bandit was born/spawned */
+  bornDay: number;
+  /** Looted cargo transferred from slain merchants/caravans */
+  loot: BanditLootEntry[];
+  coins: number;
+  atkCd: number;
+  hurtTimer: number;
+  facingLeft: boolean;
+  dir: Direction;
+  roamAngle: number;
+  roamTimer: number;
+  /** Patrol waypoint along a trade route */
+  targetX: number;
+  targetY: number;
+  raidSimCd: number;
+  name: string;
+  /** True only after player attacks/damages this bandit */
+  aggroToPlayer?: boolean;
+  /** Cooldown for Ninja Shadow Step teleport (3-4s) */
+  shadowStepCd?: number;
+  /** Continuous walk/run animation phase */
+  walkPhase?: number;
+  isMoving?: boolean;
+  /** Brief smoke vanish/reappear flash timer */
+  smokeFlashTimer?: number;
+}
+
+export interface OfficialGuardUnit {
+  id: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  facingLeft: boolean;
+  walkPhase: number;
+  isMoving: boolean;
+  atkCd: number;
+  stuckTimer: number;
+  lastX: number;
+  lastY: number;
+}
+
+export interface OfficialVisitState {
+  active: boolean;
+  id: string;
+  name: string;
+  title: string;
+  /** 0-100 corruption/evil index (>= 65 counts as high corruption for 5 Gods of Light reward) */
+  corruption: number;
+  taxDemandGold: number;
+  clueLine: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  hurtTimer: number;
+  facingLeft: boolean;
+  walkPhase: number;
+  isMoving: boolean;
+  /** Current patrol phase: plaza welcome carpet or quieter village edge */
+  phase: 'plaza' | 'edge';
+  phaseTimer: number;
+  durationLeft: number;
+  targetX: number;
+  targetY: number;
+  guards: OfficialGuardUnit[];
+  spawnDay: number;
+  nextEligibleDay: number;
+  dead: boolean;
+  alarmTriggered: boolean;
+  talkedCount: number;
+}
+
+export interface BanditState {
+  units: BanditUnit[];
+  nextId: number;
+  lastDayProcessed: number;
+  totalCaravansRaided: number;
+  totalBanditsDefeated: number;
+}
+
+export interface DragonHatchlingState {
+  active: boolean;
+  name: string;
+  kind: DragonKind;
+  bonusSlots: number;
+  hatchedDay: number;
+  x: number;
+  y: number;
+  facingLeft: boolean;
 }
 
 // ============================================================

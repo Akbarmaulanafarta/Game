@@ -352,63 +352,108 @@ function drawWaterFrame(frame: number, deep: boolean): HTMLCanvasElement {
 function drawCanopyLobes(
   ctx: CanvasRenderingContext2D,
   pal: string[],
-  outlineCol: string
+  outlineCol: string,
+  blossomAccent?: string[]
 ): void {
   const lobes = [
-    [20, 33, 14.5, 12.5],
-    [44, 33, 14.5, 12.5],
-    [32, 31, 22, 16.5],
-    [32, 19, 16.5, 13.5],
+    [18, 34, 13.5, 11.5],
+    [46, 34, 13.5, 11.5],
+    [32, 32, 21.5, 15.8],
+    [22, 23, 13.0, 10.5],
+    [42, 23, 13.0, 10.5],
+    [32, 17, 15.5, 12.2],
   ];
   // Outer warm thin outline silhouette
   for (const [cx, cy, rx, ry] of lobes) {
     drawOval(ctx, cx, cy, rx + 1.4, ry + 1.4, outlineCol);
   }
-  // Base shadow foliage band
+  // Base deep shadow foliage band
   for (const [cx, cy, rx, ry] of lobes) {
     drawOval(ctx, cx, cy, rx, ry, pal[0]);
   }
-  // Mid cel-shaded band shifted up-left toward light source
+  // Layered mid cel-shaded band shifted up-left toward sun
   for (const [cx, cy, rx, ry] of lobes) {
-    drawOval(ctx, cx - 1.2, cy - 2, rx * 0.86, ry * 0.82, pal[1]);
+    drawOval(ctx, cx - 1.1, cy - 2.0, rx * 0.85, ry * 0.8, pal[1]);
   }
-  // Main sunlit crown
-  drawOval(ctx, 25, 26, 12.5, 9.5, pal[2]);
-  drawOval(ctx, 39, 27, 11.5, 9.2, pal[2]);
-  drawOval(ctx, 31, 17, 13.5, 10.2, pal[2]);
-  // Soft top-left highlight crescents
-  drawOval(ctx, 24, 21, 8.2, 5.5, pal[3]);
-  drawOval(ctx, 30, 12.5, 9, 5.2, pal[3]);
-  drawOval(ctx, 27, 11, 4.5, 2.5, pal[4]);
+  // Textured leaf-cluster tufts (breaks flat ovals into painterly pixel clusters)
+  const midTufts: [number, number, number, number][] = [
+    [15, 29, 7.2, 5.2],
+    [25, 25, 10.5, 7.8],
+    [38, 26, 9.8, 7.4],
+    [48, 30, 6.8, 4.8],
+    [29, 16, 11.2, 8.2],
+    [39, 18, 8.4, 6.2],
+    [20, 19, 6.6, 5.2],
+  ];
+  for (const [tx, ty, rx, ry] of midTufts) {
+    drawOval(ctx, tx, ty, rx, ry, pal[2]);
+  }
+  // Dark under-lobe shadow pockets for crisp depth
+  const shadePockets: [number, number, number, number][] = [
+    [22, 37, 6.0, 2.8],
+    [35, 39, 7.5, 3.0],
+    [45, 36, 5.2, 2.4],
+    [27, 29, 4.2, 2.0],
+  ];
+  ctx.globalAlpha = 0.42;
+  for (const [sx, sy, rx, ry] of shadePockets) {
+    drawOval(ctx, sx, sy, rx, ry, outlineCol);
+  }
+  ctx.globalAlpha = 1;
+  // Crisp sunlit top-left leaf clusters
+  const hiTufts: [number, number, number, number][] = [
+    [22, 19.5, 6.2, 4.0],
+    [31, 12.2, 8.0, 4.4],
+    [40, 15.8, 5.4, 3.2],
+    [16.5, 26.5, 4.8, 3.1],
+    [34.5, 23.0, 5.2, 3.0],
+  ];
+  for (const [hx, hy, rx, ry] of hiTufts) {
+    drawOval(ctx, hx, hy, rx, ry, pal[3]);
+  }
+  // Specular sunlit crown tips
+  drawOval(ctx, 27.5, 10.6, 4.4, 2.2, pal[4]);
+  drawOval(ctx, 21.0, 18.2, 2.8, 1.6, pal[4]);
+  drawOval(ctx, 38.8, 14.5, 2.5, 1.4, pal[4]);
+  // Optional crisp blossom/flower speckles baked right into canopy
+  if (blossomAccent && blossomAccent.length >= 2) {
+    const spots: [number, number][] = [
+      [18, 28], [26, 22], [35, 14], [43, 25], [30, 31],
+      [21, 15], [40, 33], [14, 33], [33, 24],
+    ];
+    for (let i = 0; i < spots.length; i++) {
+      const [bx, by] = spots[i];
+      drawOval(ctx, bx, by, 2.2, 1.8, blossomAccent[i % blossomAccent.length]);
+      drawOval(ctx, bx - 0.5, by - 0.5, 0.9, 0.8, '#fff7ef');
+    }
+  }
 }
 
 function drawOakTree(variant: number): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(64, 72);
   // Consistent directional soft shadow (bottom-right)
-  drawOval(ctx, 35, 61, 18.5, 6.5, 'rgba(34, 48, 36, 0.28)');
-  // Rounded illustrated trunk with cel shading & warm outline
-  fillRoundRect(ctx, 25, 39, 14, 23, 4, '#7d5639', OUTLINE_WARM, 1.3);
-  fillRoundRect(ctx, 26.5, 40, 4.8, 20.5, 2, '#9a6e4c');
-  fillRoundRect(ctx, 34, 40, 3.8, 20.5, 2, '#62412b');
-  // Calm sage & fresh spring greens
+  drawOval(ctx, 35, 61, 19.5, 6.8, 'rgba(30, 44, 32, 0.3)');
+  drawOval(ctx, 33, 60.5, 13.5, 4.8, 'rgba(26, 38, 28, 0.18)');
+  // Flared warm roots tucking into grass
+  fillRoundRect(ctx, 22, 56, 7, 5.5, 2.4, '#6e4a30', OUTLINE_WARM, 1.1);
+  fillRoundRect(ctx, 35, 56, 7.5, 5.5, 2.4, '#5e3d28', OUTLINE_WARM, 1.1);
+  // Rounded illustrated trunk with cel shading, bark ridges & warm outline
+  fillRoundRect(ctx, 25, 38, 14, 24, 4, '#7d5639', OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 26.5, 39.5, 4.8, 21.5, 2, '#9e724e');
+  fillRoundRect(ctx, 34.2, 39.5, 3.8, 21.5, 2, '#5c3c27');
+  px(ctx, 29, 44, 1, 6, '#5c3c27');
+  px(ctx, 32, 48, 1, 7, '#5c3c27');
+  px(ctx, 27.5, 52, 1, 5, '#b0845c');
+  // Small ground grass tufts at trunk base
+  drawOval(ctx, 21.5, 60.5, 2.6, 1.6, '#4b7a45');
+  drawOval(ctx, 42.5, 60.5, 2.6, 1.6, '#446f40');
+  // Rich warm greens
   const pal =
     variant === 1
-      ? ['#3c6945', '#528755', '#6fa466', '#94c47d', '#badc98']
-      : ['#365f41', '#497d51', '#659960', '#8aba76', '#b1d490'];
-  drawCanopyLobes(ctx, pal, OUTLINE_FOLIAGE);
-  if (variant === 2) {
-    // Soft blush spring blossoms tucked into canopy
-    const blossoms = [
-      [21, 29],
-      [39, 24],
-      [28, 16],
-      [35, 32],
-    ];
-    for (const [bx, by] of blossoms) {
-      drawOval(ctx, bx, by, 2.8, 2.4, '#f4c7d0');
-      drawOval(ctx, bx - 0.5, by - 0.5, 1.1, 1.0, '#fff2df');
-    }
-  }
+      ? ['#355f3e', '#4b8250', '#69a262', '#92c47a', '#bee09a']
+      : ['#2f573a', '#43784c', '#5e965b', '#86b872', '#b3d790'];
+  const blossoms = variant === 2 ? ['#f4c7d0', '#ffe3ea'] : undefined;
+  drawCanopyLobes(ctx, pal, OUTLINE_FOLIAGE, blossoms);
   return c;
 }
 
@@ -418,20 +463,24 @@ function drawPineTree(variant: number): HTMLCanvasElement {
   const mid = variant === 1 ? '#3f6e60' : '#3b6855';
   const light = variant === 1 ? '#578b77' : '#51856a';
   const bright = variant === 1 ? '#79ad95' : '#73a684';
-  drawOval(ctx, 31, 66, 15, 5.5, 'rgba(30, 44, 38, 0.28)');
+  drawOval(ctx, 31, 66, 16, 5.8, 'rgba(26, 40, 34, 0.3)');
+  fillRoundRect(ctx, 21.5, 61.5, 4.5, 4.5, 1.8, '#5c3d28', OUTLINE_WARM, 0.9);
+  fillRoundRect(ctx, 30, 61.5, 4.5, 4.5, 1.8, '#533624', OUTLINE_WARM, 0.9);
   fillRoundRect(ctx, 23, 50, 10, 17, 3, '#724f35', OUTLINE_WARM, 1.2);
-  fillRoundRect(ctx, 24.5, 51, 3.8, 15, 1.5, '#8f6748');
+  fillRoundRect(ctx, 24.5, 51, 3.8, 15, 1.5, '#946b4b');
+  px(ctx, 28.5, 53, 1, 10, '#4f3522');
   const tiers = [
-    { topY: 32, botY: 57, halfW: 22 },
-    { topY: 18, botY: 42, halfW: 18 },
-    { topY: 5, botY: 28, halfW: 13 },
+    { topY: 32, botY: 57, halfW: 22.5 },
+    { topY: 18, botY: 42, halfW: 18.2 },
+    { topY: 5, botY: 28, halfW: 13.2 },
   ];
   for (const tier of tiers) {
     ctx.beginPath();
     ctx.moveTo(28, tier.topY);
-    ctx.quadraticCurveTo(28 + tier.halfW * 0.55, (tier.topY + tier.botY) * 0.52, 28 + tier.halfW, tier.botY - 3);
-    ctx.quadraticCurveTo(28, tier.botY + 5, 28 - tier.halfW, tier.botY - 3);
-    ctx.quadraticCurveTo(28 - tier.halfW * 0.55, (tier.topY + tier.botY) * 0.52, 28, tier.topY);
+    ctx.quadraticCurveTo(28 + tier.halfW * 0.58, (tier.topY + tier.botY) * 0.5, 28 + tier.halfW, tier.botY - 3);
+    ctx.quadraticCurveTo(28 + tier.halfW * 0.45, tier.botY + 5, 28, tier.botY + 2.5);
+    ctx.quadraticCurveTo(28 - tier.halfW * 0.45, tier.botY + 5, 28 - tier.halfW, tier.botY - 3);
+    ctx.quadraticCurveTo(28 - tier.halfW * 0.58, (tier.topY + tier.botY) * 0.5, 28, tier.topY);
     ctx.closePath();
     ctx.fillStyle = mid;
     ctx.fill();
@@ -446,7 +495,7 @@ function drawPineTree(variant: number): HTMLCanvasElement {
     ctx.quadraticCurveTo(28 + tier.halfW * 0.35, tier.botY + 2, 28, tier.botY + 1);
     ctx.closePath();
     ctx.fillStyle = dark;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.58;
     ctx.fill();
     ctx.globalAlpha = 1;
 
@@ -459,7 +508,10 @@ function drawPineTree(variant: number): HTMLCanvasElement {
     ctx.fillStyle = light;
     ctx.fill();
 
-    drawOval(ctx, 24.5, tier.topY + 7.5, tier.halfW * 0.18, 2.4, bright);
+    // Needle cluster highlights along bough rim
+    drawOval(ctx, 24.5, tier.topY + 7.5, tier.halfW * 0.2, 2.5, bright);
+    drawOval(ctx, 28 - tier.halfW * 0.45, tier.botY - 4.5, 3.8, 1.8, bright);
+    drawOval(ctx, 28 + tier.halfW * 0.4, tier.botY - 4.5, 3.4, 1.7, dark);
   }
   return c;
 }
@@ -500,26 +552,49 @@ function drawSeasonalOakTree(variant: number, season: Season): HTMLCanvasElement
     return c;
   }
 
+  // Flared roots & bark ridges matching spring oak
+  fillRoundRect(ctx, 22, 56, 7, 5.5, 2.4, '#69452c', OUTLINE_WARM, 1.0);
+  fillRoundRect(ctx, 35, 56, 7.5, 5.5, 2.4, '#5c3b25', OUTLINE_WARM, 1.0);
+  px(ctx, 29, 44, 1, 6, '#4f3524');
+  px(ctx, 32.5, 48, 1, 7, '#4f3524');
   const pal =
     season === 'Sakura'
       ? variant === 1
-        ? ['#8c465c', '#c96b88', '#e895ae', '#f7bdd0', '#ffe4ec']
-        : ['#7e3f57', '#ba6080', '#e089a7', '#f4b6cc', '#ffe8f0']
+        ? ['#5c3b6e', '#8c5ba6', '#b882d1', '#dab3eb', '#f5e4ff'] // Purple / lavender sakura!
+        : variant === 2
+          ? ['#823d58', '#c46488', '#e893b2', '#f8bfd4', '#ffe9f1'] // Blush sakura
+          : ['#8c425e', '#cf688b', '#ed96b4', '#fac1d4', '#ffebf2'] // Classic rose-pink sakura
       : season === 'Summer'
-        ? ['#2c5938', '#417c47', '#5ea157', '#86c46d', '#addb8d']
+        ? ['#2a5736', '#3e7845', '#5b9e56', '#84c26b', '#addb8d']
         : variant === 1
           ? ['#75361d', '#a64d24', '#cd7030', '#e39e46', '#f2c872']
           : ['#693b1f', '#965626', '#be7d30', '#dbae4e', '#edd07c'];
-  drawCanopyLobes(ctx, pal, season === 'Autumn' ? OUTLINE_AUTUMN : season === 'Sakura' ? '#5e2b3f' : OUTLINE_FOLIAGE);
+  const outlineCol =
+    season === 'Autumn'
+      ? OUTLINE_AUTUMN
+      : season === 'Sakura'
+        ? variant === 1
+          ? '#402652'
+          : '#5e283e'
+        : OUTLINE_FOLIAGE;
+  const blossomAcc =
+    season === 'Sakura'
+      ? variant === 1
+        ? ['#f0d6ff', '#d49df0']
+        : ['#ffe4ee', '#f59ebb']
+      : undefined;
+  drawCanopyLobes(ctx, pal, outlineCol, blossomAcc);
 
   if (season === 'Autumn' || season === 'Sakura') {
-    for (let i = 0; i < (season === 'Sakura' ? 8 : 6); i++) {
+    for (let i = 0; i < (season === 'Sakura' ? 9 : 6); i++) {
       ctx.save();
       ctx.translate(14 + rng() * 36, 57 + rng() * 7);
       ctx.rotate(rng() * Math.PI);
       const col =
         season === 'Sakura'
-          ? i % 3 === 0 ? '#f7b2c8' : i % 3 === 1 ? '#ffe0ea' : '#e082a0'
+          ? variant === 1
+            ? i % 3 === 0 ? '#dfb3f5' : i % 3 === 1 ? '#f5e0ff' : '#b77dd1'
+            : i % 3 === 0 ? '#f7b2c8' : i % 3 === 1 ? '#ffe0ea' : '#e082a0'
           : i % 2 === 0 ? '#cc6c33' : '#dfa944';
       drawOval(ctx, 0, 0, 2.6, 1.35, col);
       ctx.restore();
@@ -598,33 +673,42 @@ function drawRock(variant: number, kind: 'stone' | 'crystal' | 'iron' | 'coal'):
 
 function drawBerryBush(full: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 32);
-  drawOval(ctx, 16.8, 24.5, 11.5, 4.4, 'rgba(30, 44, 34, 0.28)');
-  // Soft rounded lobes with warm foliage outline
+  drawOval(ctx, 16.8, 24.8, 12, 4.6, 'rgba(26, 40, 30, 0.3)');
+  // Rich scalloped leaf cluster silhouette
   const lobes: [number, number, number, number][] = [
-    [11, 19.5, 6.8, 5.6],
-    [21, 19.5, 6.8, 5.6],
-    [16, 17, 9.8, 7.6],
+    [10.2, 19.6, 6.6, 5.4],
+    [21.8, 19.6, 6.6, 5.4],
+    [16, 16.8, 9.8, 7.6],
+    [13.0, 14.0, 5.8, 4.8],
+    [19.2, 14.4, 5.6, 4.6],
   ];
   for (const [lx, ly, rx, ry] of lobes) {
     drawOval(ctx, lx, ly, rx + 1.1, ry + 1.1, OUTLINE_FOLIAGE);
   }
   for (const [lx, ly, rx, ry] of lobes) {
-    drawOval(ctx, lx, ly, rx, ry, '#3c6e43');
+    drawOval(ctx, lx, ly, rx, ry, '#2f5e39');
   }
-  drawOval(ctx, 15.2, 15.4, 8.2, 5.8, '#528e52');
-  drawOval(ctx, 13.5, 13.2, 5.6, 3.2, '#78b566');
+  drawOval(ctx, 15.5, 16.2, 8.6, 6.0, '#447e49');
+  drawOval(ctx, 12.6, 14.2, 5.4, 3.6, '#62a15a');
+  drawOval(ctx, 19.2, 15.0, 4.4, 2.9, '#559252');
+  drawOval(ctx, 13.0, 12.4, 3.6, 2.1, '#8bc470');
+  drawOval(ctx, 18.6, 13.0, 2.6, 1.5, '#7eb868');
+  // Subtle lower twig/shadow flecks
+  px(ctx, 11, 22, 2, 1, '#24472b');
+  px(ctx, 18, 23, 3, 1, '#24472b');
   if (full) {
     for (const [bx, by] of [
-      [10.5, 16.5],
-      [15.5, 20],
-      [21, 16.5],
-      [17, 12.8],
-      [12.5, 21.2],
-      [21.8, 20.8],
+      [10.2, 16.8],
+      [15.4, 20.4],
+      [21.2, 16.4],
+      [16.8, 12.4],
+      [12.4, 21.0],
+      [21.6, 20.6],
+      [13.0, 15.2],
     ]) {
-      drawOval(ctx, bx, by, 2.2, 2.2, '#7a2232');
-      drawOval(ctx, bx - 0.2, by - 0.2, 1.65, 1.65, '#d64758');
-      drawOval(ctx, bx - 0.65, by - 0.65, 0.6, 0.55, '#ffc4cc');
+      drawOval(ctx, bx, by, 2.25, 2.25, '#6e1c2b');
+      drawOval(ctx, bx - 0.2, by - 0.2, 1.7, 1.7, '#d94558');
+      drawOval(ctx, bx - 0.65, by - 0.65, 0.65, 0.55, '#ffc8d0');
     }
   }
   return c;
@@ -697,122 +781,203 @@ function drawCookingStation(): HTMLCanvasElement {
 
 function drawHouse(stone: boolean): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(64, 68);
-  const wall = stone ? '#9aa3a8' : '#c79664';
-  const wallShade = stone ? '#7d868c' : '#a87a4d';
-  const roof = stone ? '#49637a' : '#a44d40';
-  const roofHi = stone ? '#64829c' : '#be6657';
-  const roofDk = stone ? '#35495b' : '#7d362c';
-  // Consistent directional soft shadow
-  drawOval(ctx, 35, 61, 26, 6, 'rgba(34, 38, 36, 0.28)');
-  // Rounded walls with warm thin outline & cel base band
-  fillRoundRect(ctx, 9, 29, 46, 30, 3.5, wall, OUTLINE_WARM, 1.3);
-  fillRoundRect(ctx, 10, 49, 44, 9, 2, wallShade);
-  // Wooden plank / stone course accents
-  ctx.strokeStyle = 'rgba(70, 50, 38, 0.14)';
-  ctx.lineWidth = 1;
-  for (let y = 36; y <= 46; y += 5) {
-    ctx.beginPath();
-    ctx.moveTo(11, y);
-    ctx.lineTo(53, y);
-    ctx.stroke();
+  const wall = stone ? '#d2cdc2' : '#d8b080';
+  const wallMid = stone ? '#bbb4a6' : '#c09260';
+  const wallShade = stone ? '#8f8a80' : '#9c6e42';
+  const roof = stone ? '#446078' : '#a84738';
+  const roofHi = stone ? '#6283a0' : '#c9624f';
+  const roofDk = stone ? '#2d4152' : '#782f25';
+  const shutter = stone ? '#355469' : '#4a6b44';
+
+  // Soft directional ambient ground shadow
+  drawOval(ctx, 34.5, 61.5, 27, 6.4, 'rgba(26, 30, 26, 0.32)');
+  // Stone porch step
+  fillRoundRect(ctx, 23, 56.5, 18, 5, 1.6, '#9c968a', OUTLINE_STONE, 1);
+  px(ctx, 25, 57.5, 14, 1.8, '#ccc6ba');
+
+  // Textured warm walls with stone plinth base
+  fillRoundRect(ctx, 9, 29, 46, 30, 2.8, wall, OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 10, 48, 44, 10, 1.2, wallShade);
+  if (stone) {
+    // Dressed cobblestone courses + corner quoins
+    for (let ry = 31; ry < 56; ry += 6) {
+      px(ctx, 10, ry + 5, 44, 1, 'rgba(64,58,52,0.22)');
+      const off = ((ry / 6) | 0) % 2 === 0 ? 0 : 6;
+      for (let rx = 10 + off; rx < 52; rx += 12) {
+        px(ctx, rx, ry, 1, 5, 'rgba(64,58,52,0.2)');
+        px(ctx, rx + 2, ry + 1, 5, 1, 'rgba(255,250,240,0.28)');
+      }
+    }
+    px(ctx, 10, 30, 5, 27, wallMid);
+    px(ctx, 49, 30, 5, 27, wallMid);
+  } else {
+    // Warm timber plank siding + vertical oak corner beams
+    for (let y = 33; y < 56; y += 4) {
+      px(ctx, 10, y, 44, 1, 'rgba(72,46,24,0.18)');
+      px(ctx, 10, y + 1, 44, 1, 'rgba(255,232,196,0.18)');
+    }
+    // Stone foundation band along bottom of wood cottage
+    px(ctx, 10, 51, 44, 7, '#8c8578');
+    for (let sx = 12; sx < 52; sx += 9) {
+      px(ctx, sx, 51, 1, 7, '#5c564d');
+      px(ctx, sx + 2, 52, 4, 1.5, '#b8b0a2');
+    }
+    // Half-timbered framing
+    px(ctx, 10, 29, 3.6, 22, '#694426');
+    px(ctx, 50.4, 29, 3.6, 22, '#694426');
+    px(ctx, 10, 32, 44, 2.2, '#694426');
   }
-  // Arched cottage door
-  fillRoundRect(ctx, 25, 40, 14, 19, 4, '#6f482b', OUTLINE_WARM, 1.1);
-  fillRoundRect(ctx, 26.5, 41.5, 5, 16, 2, '#855a39');
-  drawOval(ctx, 35.5, 50, 1.3, 1.3, '#ebc768');
-  // Warm glowing illustrated windows
-  for (const wx of [14, 41]) {
-    fillRoundRect(ctx, wx, 37.5, 9, 9, 2.2, '#f4d98d', OUTLINE_WARM, 1.2);
-    fillRoundRect(ctx, wx + 1, 38.5, 3.5, 3.5, 1, '#fff2c2');
-    ctx.strokeStyle = '#6c492e';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(wx + 4.5, 38);
-    ctx.lineTo(wx + 4.5, 46);
-    ctx.moveTo(wx + 0.5, 42);
-    ctx.lineTo(wx + 8.5, 42);
-    ctx.stroke();
+  // Eave contact shadow under roof
+  px(ctx, 9, 29.5, 46, 3.5, 'rgba(32, 22, 16, 0.34)');
+
+  // Arched cottage door + brass knob + warm transom accent
+  fillRoundRect(ctx, 25, 39.5, 14, 18.5, 4, '#6b4225', OUTLINE_WARM, 1.15);
+  fillRoundRect(ctx, 26.8, 41, 4.8, 15.5, 1.5, '#8a5b36');
+  px(ctx, 32.2, 42, 1, 13.5, '#472a15');
+  drawOval(ctx, 35.8, 49.5, 1.3, 1.3, '#f0ca68');
+  // Small integrated iron lantern bracket right beside door
+  px(ctx, 39.2, 41.5, 3.2, 1.2, '#3d3632');
+  fillRoundRect(ctx, 40.4, 42.5, 3.8, 4.6, 1.0, '#ffdf7c', '#2e241d', 0.8);
+  px(ctx, 41.4, 43.4, 1.6, 2.2, '#fff9d6');
+
+  // Shuttered mullion windows with Pelican Town-style flower boxes
+  for (const wx of [13.5, 41.5]) {
+    // Shutters
+    px(ctx, wx - 2.6, 37.2, 2.6, 9.6, shutter);
+    px(ctx, wx + 9, 37.2, 2.6, 9.6, shutter);
+    // Warm lit glass
+    fillRoundRect(ctx, wx, 37, 9, 9.2, 1.8, '#f5d882', OUTLINE_WARM, 1.1);
+    fillRoundRect(ctx, wx + 1, 38, 3.5, 3.4, 0.8, '#fff5cc');
+    px(ctx, wx + 4, 37.5, 1, 8.2, '#69452a');
+    px(ctx, wx + 0.5, 41.5, 8, 1, '#69452a');
+    // Flower box with lush green leaves & tiny warm blossoms
+    fillRoundRect(ctx, wx - 1, 45.8, 11, 3.4, 0.9, '#6e4526', OUTLINE_WARM, 0.8);
+    drawOval(ctx, wx + 2, 45.6, 2.6, 1.7, '#437d41');
+    drawOval(ctx, wx + 7, 45.6, 2.6, 1.7, '#4d8c49');
+    drawOval(ctx, wx + 4.5, 45.2, 2.5, 1.6, '#5ea155');
+    px(ctx, wx + 1.5, 44.6, 1.6, 1.6, '#f26a7e');
+    px(ctx, wx + 5.2, 44.2, 1.6, 1.6, '#ffd659');
+    px(ctx, wx + 7.6, 44.8, 1.5, 1.5, '#f498b8');
   }
-  // Smooth illustrated pitched roof
+
+  // Climbing ivy vines creeping up the left corner for cozy handcrafted charm
+  for (const [vx, vy, vr] of [[11, 52, 2.4], [10.6, 47, 2.2], [11.8, 42.5, 2.1], [10.4, 37, 2.0], [12.2, 33, 2.2]]) {
+    drawOval(ctx, vx, vy, vr, vr * 0.78, '#366639');
+    drawOval(ctx, vx - 0.5, vy - 0.5, vr * 0.58, vr * 0.48, '#66a85c');
+  }
+
+  // Pitched shingle roof (clipped staggered ceramic/slate tiles!)
+  ctx.save();
   ctx.beginPath();
-  ctx.moveTo(32, 4);
-  ctx.lineTo(61, 30);
-  ctx.quadraticCurveTo(32, 33, 3, 30);
+  ctx.moveTo(32, 3.5);
+  ctx.lineTo(61.5, 30);
+  ctx.quadraticCurveTo(32, 33.5, 2.5, 30);
   ctx.closePath();
   ctx.fillStyle = roof;
   ctx.fill();
-  // Shaded right slope
-  ctx.beginPath();
-  ctx.moveTo(32, 5);
-  ctx.lineTo(59.5, 29.5);
-  ctx.quadraticCurveTo(46, 31.2, 32, 31.2);
-  ctx.closePath();
-  ctx.fillStyle = roofDk;
-  ctx.globalAlpha = 0.4;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  // Sunlit left slope highlight
-  ctx.beginPath();
-  ctx.moveTo(32, 6);
-  ctx.lineTo(7, 29);
-  ctx.quadraticCurveTo(18, 29, 32, 16);
-  ctx.closePath();
-  ctx.fillStyle = roofHi;
-  ctx.globalAlpha = 0.65;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  // Warm roof outline
+  ctx.clip();
+
+  // Staggered pixel-art roof tile courses
+  for (let row = 0; row < 8; row++) {
+    const ry = 5 + row * 3.5;
+    const alt = row % 2 === 0 ? 0 : 3.5;
+    px(ctx, 2, ry + 2.8, 60, 1, roofDk);
+    for (let tx = 2 + alt; tx < 62; tx += 7) {
+      px(ctx, tx, ry, 1, 3, roofDk);
+      if ((tx + row * 3) % 11 === 0) {
+        px(ctx, tx + 1, ry + 0.5, 5, 2, roofHi);
+      }
+    }
+  }
+  // Shaded right slope & sunlit left slope
   ctx.beginPath();
   ctx.moveTo(32, 4);
-  ctx.lineTo(61, 30);
-  ctx.quadraticCurveTo(32, 33, 3, 30);
+  ctx.lineTo(61.5, 30);
+  ctx.lineTo(32, 33);
+  ctx.closePath();
+  ctx.fillStyle = roofDk;
+  ctx.globalAlpha = 0.34;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(32, 4);
+  ctx.lineTo(3, 30);
+  ctx.lineTo(24, 30);
+  ctx.closePath();
+  ctx.fillStyle = roofHi;
+  ctx.globalAlpha = 0.28;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  // Subtle mossy shingle accent patch
+  drawOval(ctx, 18, 25, 4.5, 2.0, 'rgba(92, 138, 72, 0.55)');
+  ctx.restore();
+
+  // Warm roof outline & ridge timber cap
+  ctx.beginPath();
+  ctx.moveTo(32, 3.5);
+  ctx.lineTo(61.5, 30);
+  ctx.quadraticCurveTo(32, 33.5, 2.5, 30);
   ctx.closePath();
   ctx.strokeStyle = OUTLINE_WARM;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.45;
   ctx.stroke();
-  // Chimney
-  fillRoundRect(ctx, 43.5, 6, 8, 12, 1.5, '#6a737a', OUTLINE_STONE, 1.1);
-  fillRoundRect(ctx, 42.5, 4.5, 10, 3.2, 1.2, '#879199', OUTLINE_STONE, 1.0);
+  px(ctx, 30.5, 3.5, 3, 2, '#f0d28b');
+
+  // Textured brick/stone chimney with cap
+  fillRoundRect(ctx, 43.5, 5.5, 8.2, 12.5, 1.4, '#70777d', OUTLINE_STONE, 1.1);
+  px(ctx, 44.5, 9, 6.2, 1, '#4c5257');
+  px(ctx, 44.5, 13, 6.2, 1, '#4c5257');
+  fillRoundRect(ctx, 42.2, 4, 10.8, 3.2, 1.2, '#99a1a8', OUTLINE_STONE, 1.0);
   return c;
 }
 
 function drawAbandonedHouse(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(64, 72);
-  drawOval(ctx, 35, 62, 26, 6.2, 'rgba(30, 36, 30, 0.34)');
-  fillRoundRect(ctx, 9, 30, 46, 30, 3, '#68594c', OUTLINE_WARM, 1.3);
-  fillRoundRect(ctx, 10, 50, 44, 9, 2, '#51443a');
-  ctx.strokeStyle = 'rgba(48, 36, 26, 0.28)';
-  ctx.lineWidth = 1;
-  for (let y = 36; y < 56; y += 6) {
-    ctx.beginPath();
-    ctx.moveTo(11, y);
-    ctx.lineTo(53, y);
-    ctx.stroke();
+  drawOval(ctx, 35, 62, 26.5, 6.4, 'rgba(26, 32, 26, 0.36)');
+  fillRoundRect(ctx, 9, 30, 46, 30, 2.8, '#69584a', OUTLINE_WARM, 1.3);
+  fillRoundRect(ctx, 10, 50, 44, 9, 1.6, '#4d4036');
+  for (let y = 34; y < 56; y += 5) {
+    px(ctx, 10, y, 44, 1, 'rgba(38,28,20,0.34)');
   }
-  // Boarded dark windows
+  // Boarded dark windows with askew shutters
   for (const wx of [14, 41]) {
-    fillRoundRect(ctx, wx, 38, 9, 9, 2, '#2d2621', OUTLINE_WARM, 1);
-    fillRoundRect(ctx, wx - 1, 41.2, 11, 2.2, 0.8, '#7a6551');
+    fillRoundRect(ctx, wx, 38, 9, 9, 1.8, '#261f1a', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, wx - 1.2, 40.8, 11.4, 2.2, 0.7, '#7a634d');
+    fillRoundRect(ctx, wx - 0.8, 44, 10.2, 1.8, 0.6, '#614e3c');
   }
   // Creaky openable doorway
-  fillRoundRect(ctx, 25, 41, 14, 19, 3, '#251e19', OUTLINE_WARM, 1.1);
+  fillRoundRect(ctx, 25, 41, 14, 19, 3, '#211a15', OUTLINE_WARM, 1.1);
   fillRoundRect(ctx, 26.5, 42.5, 5.2, 16.5, 1.5, '#4b3b2f');
-  // Sagging mossy roof
+  // Sagging shingled mossy roof
+  ctx.save();
   ctx.beginPath();
   ctx.moveTo(31, 6);
   ctx.lineTo(60, 31);
-  ctx.quadraticCurveTo(32, 34, 4, 30.5);
+  ctx.quadraticCurveTo(32, 34.5, 4, 30.5);
   ctx.closePath();
-  ctx.fillStyle = '#4e483e';
+  ctx.fillStyle = '#4c463d';
   ctx.fill();
-  ctx.strokeStyle = '#362d26';
-  ctx.lineWidth = 1.3;
+  ctx.clip();
+  for (let row = 0; row < 7; row++) {
+    px(ctx, 4, 8 + row * 3.6, 56, 1, '#2f2b25');
+  }
+  ctx.restore();
+  ctx.beginPath();
+  ctx.moveTo(31, 6);
+  ctx.lineTo(60, 31);
+  ctx.quadraticCurveTo(32, 34.5, 4, 30.5);
+  ctx.closePath();
+  ctx.strokeStyle = '#332922';
+  ctx.lineWidth = 1.35;
   ctx.stroke();
-  // Soft moss clusters
-  drawOval(ctx, 16, 28, 6, 3.2, '#55754a');
-  drawOval(ctx, 47, 29, 6.5, 3.4, '#4e6c44');
-  drawOval(ctx, 22, 57, 5, 2.6, '#527046');
-  drawOval(ctx, 43, 56, 4.5, 2.5, '#4a6640');
+  // Soft moss clusters & creeping vines
+  drawOval(ctx, 16, 27.5, 6.4, 3.2, '#4d6f42');
+  drawOval(ctx, 15, 26.5, 3.8, 1.8, '#6f965d');
+  drawOval(ctx, 47, 29, 6.8, 3.4, '#47683e');
+  drawOval(ctx, 22, 57, 5.2, 2.6, '#4d6d42');
+  drawOval(ctx, 43, 56, 4.8, 2.5, '#46613c');
+  for (const [vx, vy] of [[11, 34], [12, 39], [10.5, 44], [52, 36], [51, 42]]) {
+    drawOval(ctx, vx, vy, 2.1, 1.6, '#42663a');
+  }
   return c;
 }
 
@@ -1053,12 +1218,21 @@ function drawTorchFrame(frame: number): HTMLCanvasElement {
 
 function drawLamp(): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(32, 44);
-  drawOval(ctx, 16.5, 39, 6.8, 2.8, 'rgba(24, 28, 30, 0.3)');
-  fillRoundRect(ctx, 11.2, 34.8, 9.6, 4.5, 1.8, '#555d66', OUTLINE_STONE, 1);
-  fillRoundRect(ctx, 14.2, 14, 3.6, 22, 1.5, '#464d54', OUTLINE_STONE, 0.95);
-  fillRoundRect(ctx, 11, 5.5, 10, 9.8, 3, '#f7d572', OUTLINE_STONE, 1.15);
-  fillRoundRect(ctx, 13, 7.2, 6, 6.2, 1.8, '#fff7cf');
-  fillRoundRect(ctx, 9.5, 3.6, 13, 2.8, 1.4, '#4b535c', OUTLINE_STONE, 0.9);
+  drawOval(ctx, 16.5, 39.2, 7.2, 2.9, 'rgba(22, 26, 28, 0.34)');
+  // Stone pedestal foot
+  fillRoundRect(ctx, 10.6, 34.4, 10.8, 5.0, 1.6, '#757d85', OUTLINE_STONE, 1);
+  px(ctx, 11.8, 35.2, 8.4, 1.2, '#a7b0b8');
+  // Wrought-iron post with subtle collar highlight
+  fillRoundRect(ctx, 14.2, 14.5, 3.6, 21, 1.2, '#3d444a', OUTLINE_STONE, 0.95);
+  px(ctx, 15.0, 16, 1.2, 18, '#626c75');
+  fillRoundRect(ctx, 12.6, 14.2, 6.8, 2.2, 0.8, '#4e565e', OUTLINE_STONE, 0.8);
+  // Warm glass lantern housing with iron mullions
+  fillRoundRect(ctx, 10.8, 5.5, 10.4, 9.6, 2.4, '#f7d36a', OUTLINE_STONE, 1.1);
+  fillRoundRect(ctx, 12.8, 7.2, 6.4, 6.0, 1.4, '#fff8d4');
+  px(ctx, 15.5, 6.2, 1, 8.2, 'rgba(54, 48, 42, 0.45)');
+  // Peaked iron lantern cap & finial
+  fillRoundRect(ctx, 9.2, 3.6, 13.6, 2.8, 1.2, '#434b54', OUTLINE_STONE, 0.9);
+  fillRoundRect(ctx, 14.2, 1.6, 3.6, 2.4, 1, '#58626d', OUTLINE_STONE, 0.7);
   return c;
 }
 
@@ -1628,6 +1802,62 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 16, 6, 3, 5, '#ff9d42');
       px(ctx, 9, 9, 6, 2, '#ffd066');
       px(ctx, 9, 13, 6, 2, '#5c1114');
+      break;
+    case 'dragon_egg':
+      drawOval(ctx, 12, 13, 6.5, 8.2, '#2d1a26');
+      drawOval(ctx, 12, 12.5, 5.5, 7, '#8c2d5e');
+      drawOval(ctx, 11, 11, 3.5, 4.5, '#d15a78');
+      px(ctx, 9, 8, 2, 3, '#ffd2a8');
+      px(ctx, 12, 14, 3, 2, '#f5c25b');
+      px(ctx, 8, 13, 2, 2, '#f5c25b');
+      px(ctx, 13, 9, 2, 2, '#6be0d6');
+      break;
+    case 'dragon_elixir':
+      px(ctx, 10, 4, 4, 3, '#593b24');
+      px(ctx, 9, 7, 6, 2, '#e3be5d');
+      drawOval(ctx, 12, 14, 6.5, 6.5, '#3b152a');
+      drawOval(ctx, 12, 14, 5.2, 5.2, '#f24b78');
+      px(ctx, 9, 11, 2, 3, '#ffd9e6');
+      px(ctx, 11, 14, 3, 2, '#ffce54');
+      break;
+    case 'crimson_dragon_scale':
+      drawOval(ctx, 12, 13, 7, 7, '#690f12');
+      drawOval(ctx, 12, 12, 5.5, 5.5, '#d92121');
+      px(ctx, 9, 8, 6, 2, '#ff9f43');
+      px(ctx, 10, 14, 4, 2, '#4a080a');
+      break;
+    case 'ember_heart':
+      drawOval(ctx, 12, 13, 6.8, 7, '#4f170c');
+      drawOval(ctx, 12, 13, 5.2, 5.4, '#e65319');
+      drawOval(ctx, 12, 11.5, 3, 3.2, '#ffb732');
+      px(ctx, 11, 9, 2, 3, '#fff6b8');
+      break;
+    case 'frost_preserver_crystal':
+      px(ctx, 11, 3, 2, 4, '#ccf6ff');
+      px(ctx, 8, 7, 8, 10, '#3ca0d6');
+      px(ctx, 9, 8, 6, 8, '#7ae0ff');
+      px(ctx, 10, 7, 2, 6, '#e8fcff');
+      px(ctx, 9, 17, 6, 3, '#225e85');
+      break;
+    case 'ancient_jade':
+      drawOval(ctx, 12, 13, 6.8, 6.5, '#1d452c');
+      drawOval(ctx, 12, 12.5, 5.2, 5, '#3da866');
+      px(ctx, 9, 9, 4, 2, '#a3ffbd');
+      px(ctx, 12, 14, 3, 2, '#22663c');
+      break;
+    case 'fertile_sap':
+      drawOval(ctx, 12, 14, 5.5, 6, '#285921');
+      drawOval(ctx, 12, 14, 4.2, 4.8, '#6fd64d');
+      px(ctx, 10, 6, 4, 4, '#56b837');
+      px(ctx, 11, 5, 2, 2, '#b9ff80');
+      px(ctx, 10, 12, 2, 2, '#e3ffc2');
+      break;
+    case 'thunder_core':
+      drawOval(ctx, 12, 12.5, 6.5, 6.5, '#2b2459');
+      drawOval(ctx, 12, 12.5, 5, 5, '#7c6bff');
+      px(ctx, 12, 7, 3, 4, '#fff275');
+      px(ctx, 10, 11, 5, 2, '#ffffff');
+      px(ctx, 10, 13, 3, 4, '#ffe14a');
       break;
     case 'shadow_dagger':
       px(ctx, 15, 5, 3, 4, '#c7a4ff');

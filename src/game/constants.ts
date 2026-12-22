@@ -19,8 +19,8 @@ import {
 } from './types';
 
 export const TILE_SIZE = 32;
-export const WORLD_WIDTH = 384;
-export const WORLD_HEIGHT = 384;
+export const WORLD_WIDTH = 512;
+export const WORLD_HEIGHT = 512;
 export const HOTBAR_SIZE = 7;
 export const INVENTORY_SIZE = 28;
 export const CHEST_SIZE = 14;
@@ -1291,6 +1291,89 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     toolKind: 'armor',
     defense: 22,
     maxDurability: 300,
+  },
+  dragon_egg: {
+    id: 'dragon_egg',
+    name: 'Telur Naga',
+    description: 'Telur naga langka penuh aura purba. Jual mahal di Ibu Kota, racik jadi Elixir Naga, atau tetaskan jadi pendamping penambah kapasitas dagang.',
+    category: 'material',
+    rarity: 'epic',
+    maxStack: 5,
+    sellPrice: 780,
+    usage: 'Tetaskan (USE), jual mewah, atau racik Elixir Naga',
+  },
+  dragon_elixir: {
+    id: 'dragon_elixir',
+    name: 'Elixir Naga',
+    description: 'Ramuan agung dari Telur Naga yang meningkatkan HP, stamina, mana maksimum, serta reputasi kekaisaran.',
+    category: 'potion',
+    rarity: 'epic',
+    maxStack: 5,
+    sellPrice: 640,
+    healHp: 140,
+    healStamina: 140,
+    healHunger: 35,
+    usage: 'Peningkatan stat permanen & reputasi',
+  },
+  crimson_dragon_scale: {
+    id: 'crimson_dragon_scale',
+    name: 'Sisik Naga Merah',
+    description: 'Sisik tahan api dari Naga Api. Komoditas mewah favorit pandai besi Ibu Kota.',
+    category: 'material',
+    rarity: 'epic',
+    maxStack: 40,
+    sellPrice: 210,
+    usage: 'Crafting senjata api & komoditas mewah',
+  },
+  ember_heart: {
+    id: 'ember_heart',
+    name: 'Jantung Bara',
+    description: 'Bara hidup dari dada Naga Api yang tak pernah padam.',
+    category: 'material',
+    rarity: 'epic',
+    maxStack: 15,
+    sellPrice: 460,
+    usage: 'Elixir Naga & tempa legendaris',
+  },
+  frost_preserver_crystal: {
+    id: 'frost_preserver_crystal',
+    name: 'Kristal Pengawet Es',
+    description: 'Kristal beku dari Naga Es. Menyimpannya menjaga kesegaran & stok toko Ibu Kota dari susut.',
+    category: 'material',
+    rarity: 'epic',
+    maxStack: 20,
+    sellPrice: 340,
+    usage: 'Mengawetkan stok toko & komoditas mewah',
+  },
+  ancient_jade: {
+    id: 'ancient_jade',
+    name: 'Giok Purba',
+    description: 'Batu giok berumur ribuan tahun dari Naga Tanah & Hutan.',
+    category: 'material',
+    rarity: 'epic',
+    maxStack: 30,
+    sellPrice: 310,
+    usage: 'Perhiasan mewah & jimat kekayaan',
+  },
+  fertile_sap: {
+    id: 'fertile_sap',
+    name: 'Getah Subur',
+    description: 'Getah hijau berkilau dari Naga Tanah yang memperkaya panen & ramuan.',
+    category: 'material',
+    rarity: 'rare',
+    maxStack: 40,
+    sellPrice: 185,
+    usage: 'Ramuan vitalitas & komoditas langka',
+  },
+  thunder_core: {
+    id: 'thunder_core',
+    name: 'Inti Halilintar',
+    description: 'Inti energi petir murni dari Naga Badai & Bayangan.',
+    category: 'material',
+    rarity: 'epic',
+    maxStack: 15,
+    sellPrice: 490,
+    usage: 'Crafting pusaka kilat & komoditas mewah',
   },
   shadow_dagger: {
     id: 'shadow_dagger',
@@ -3021,6 +3104,10 @@ export const RECIPES: CraftRecipe[] = [
   { id: 'arcane_staff', result: 'arcane_staff', resultCount: 1, ingredients: [{ item: 'ancient_magic_core', count: 1 }, { item: 'spirit_crystal', count: 1 }, { item: 'wood_stick', count: 3 }], label: 'Arcane Staff', station: 'workbench', category: 'Tools' },
   { id: 'void_edge', result: 'void_edge', resultCount: 1, ingredients: [{ item: 'shadow_essence', count: 1 }, { item: 'enchanted_bone', count: 2 }, { item: 'iron_ingot', count: 3 }], label: 'Void Edge', station: 'workbench', category: 'Tools' },
   { id: 'celestial_aegis', result: 'celestial_aegis', resultCount: 1, ingredients: [{ item: 'arcane_heart', count: 1 }, { item: 'dragon_scale', count: 2 }, { item: 'iron_ingot', count: 4 }], label: 'Celestial Aegis', station: 'workbench', category: 'Defense' },
+  { id: 'dragon_elixir', result: 'dragon_elixir', resultCount: 1, ingredients: [{ item: 'dragon_egg', count: 1 }, { item: 'crystal', count: 2 }, { item: 'berry', count: 3 }], label: 'Elixir Naga', station: 'hand', category: 'Consumables' },
+  { id: 'ember_dragon_blade', result: 'dragon_blade', resultCount: 1, ingredients: [{ item: 'crimson_dragon_scale', count: 3 }, { item: 'ember_heart', count: 1 }, { item: 'iron_ingot', count: 3 }], label: 'Dragon Blade (Api)', station: 'workbench', category: 'Tools' },
+  { id: 'jade_ring', result: 'wedding_ring', resultCount: 1, ingredients: [{ item: 'ancient_jade', count: 1 }, { item: 'fertile_sap', count: 1 }, { item: 'iron_ingot', count: 2 }], label: 'Cincin Giok Purba', station: 'workbench', category: 'Basic' },
+  { id: 'storm_elixir', result: 'dragon_elixir', resultCount: 1, ingredients: [{ item: 'thunder_core', count: 1 }, { item: 'frost_preserver_crystal', count: 1 }, { item: 'fertile_sap', count: 1 }], label: 'Elixir Badai & Es', station: 'hand', category: 'Consumables' },
   // Bangunan Ternak & Pakan
   { id: 'animal_feed', result: 'animal_feed', resultCount: 2, ingredients: [{ item: 'leaf', count: 2 }, { item: 'wildflower', count: 1 }], label: 'Pakan Ternak ×2', station: 'hand', category: 'Consumables' },
   { id: 'livestock_snare', result: 'livestock_snare', resultCount: 2, ingredients: [{ item: 'rope', count: 1 }, { item: 'wood_stick', count: 2 }, { item: 'fiber', count: 3 }], label: 'Jerat Ternak ×2', station: 'hand', category: 'Tools' },
@@ -3076,6 +3163,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'stalker_survive', title: 'Out of the Shadows', description: 'Survive an encounter with The Stalker.', rewardCoins: 260, rewardItems: [{ item: 'crystal', count: 3 }], rewardMaxHp: 10 },
   { id: 'deep_explorer', title: 'Deep Explorer', description: 'Discover both the Cave and Ancient Ruins.', rewardCoins: 160, rewardItems: [{ item: 'healing_potion', count: 2 }] },
   { id: 'fearless', title: 'Fearless', description: 'Defeat the Ancient Ruin Guardian boss.', rewardCoins: 450, rewardItems: [{ item: 'guardian_core', count: 1 }], rewardMaxHp: 20 },
+  { id: 'five_gods_shadow_executor', title: 'Eksekutor Bayangan 5 Dewa Cahaya', description: 'Eksekusi pejabat kekaisaran korup secara senyap tanpa satu pun saksi mata.', rewardCoins: 520, rewardItems: [{ item: 'dragon_elixir', count: 1 }], rewardMaxHp: 15 },
 ];
 
 export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {

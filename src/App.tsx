@@ -2489,6 +2489,7 @@ export default function App() {
         <CapitalShopModal
           data={hud.activeCapitalShop}
           playerCoins={hud.coins}
+          atlas={atlas}
           engine={engineRef.current}
           onClose={() => engineRef.current?.closeCapitalShop()}
         />

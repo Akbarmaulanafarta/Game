@@ -163,10 +163,11 @@ export function biomeAt(world: WorldData, tx: number, ty: number): BiomeType {
   return BIOME_LIST[world.biomes[ty * world.width + tx]] ?? 'meadow';
 }
 
-export function generateWorld(seed: number): WorldData {
+export function generateWorld(seed: number, width = WORLD_WIDTH, height = WORLD_HEIGHT): WorldData {
   const rng = createRng(seed);
-  const w = WORLD_WIDTH;
-  const h = WORLD_HEIGHT;
+  const w = Math.max(128, Math.floor(width));
+  const h = Math.max(128, Math.floor(height));
+  const worldScale = Math.min(w, h) / 384;
   const tiles = new Uint8Array(w * h);
   const tileVariants = new Uint8Array(w * h);
   const biomes = new Uint8Array(w * h);
@@ -175,8 +176,8 @@ export function generateWorld(seed: number): WorldData {
   // Seeded center shift so even spawn position varies noticeably per New Game while staying safely inland
   const mapCx = Math.floor(w / 2);
   const mapCy = Math.floor(h / 2);
-  const cx = mapCx + Math.round((rng() - 0.5) * 28);
-  const cy = mapCy + Math.round((rng() - 0.5) * 28);
+  const cx = mapCx + Math.round((rng() - 0.5) * 28 * worldScale);
+  const cy = mapCy + Math.round((rng() - 0.5) * 28 * worldScale);
 
   // Seeded macro rotation & jitter helper so every new game reshuffles biome & landmark layout cleanly
   const macroAngle = rng() * Math.PI * 2;
@@ -185,8 +186,11 @@ export function generateWorld(seed: number): WorldData {
   const clampCoord = (v: number, max: number, margin = 20) =>
     Math.max(margin, Math.min(max - margin, Math.round(v)));
   const placeFromCenter = (ox: number, oy: number, jitter = 10, margin = 24): [number, number] => {
-    const rx = ox * cosA - oy * sinA + (rng() - 0.5) * jitter * 2;
-    const ry = ox * sinA + oy * cosA + (rng() - 0.5) * jitter * 2;
+    const sx = ox * worldScale;
+    const sy = oy * worldScale;
+    const sj = jitter * worldScale;
+    const rx = sx * cosA - sy * sinA + (rng() - 0.5) * sj * 2;
+    const ry = sx * sinA + sy * cosA + (rng() - 0.5) * sj * 2;
     return [clampCoord(mapCx + rx, w, margin), clampCoord(mapCy + ry, h, margin)];
   };
 
@@ -277,46 +281,46 @@ export function generateWorld(seed: number): WorldData {
       } else if (edgeDist < 8 + elev * 2.4) {
         tile = TileType.SAND;
         biome = 'lake';
-      } else if (dSecret1 < 8.5 || dSecret2 < 8) {
+      } else if (dSecret1 < 8.5 * worldScale || dSecret2 < 8 * worldScale) {
         tile = blend > 0.58 ? TileType.RUINS_FLOOR : TileType.MEADOW_GRASS;
         biome = 'secret';
-      } else if (dCave < 15) {
+      } else if (dCave < 15 * worldScale) {
         tile = TileType.CAVE_FLOOR;
         biome = 'cave';
-      } else if (dVolcanic < 38) {
+      } else if (dVolcanic < 38 * worldScale) {
         biome = 'volcanic';
-        if (dVolcanic < 11 && elev > 0.54 && blend > 0.58) tile = TileType.LAVA;
-        else tile = dVolcanic < 24 || blend > 0.42 ? TileType.VOLCANIC_ROCK : TileType.DRAGON_GROUND;
-      } else if (dDragonTerr < 40) {
+        if (dVolcanic < 11 * worldScale && elev > 0.54 && blend > 0.58) tile = TileType.LAVA;
+        else tile = dVolcanic < 24 * worldScale || blend > 0.42 ? TileType.VOLCANIC_ROCK : TileType.DRAGON_GROUND;
+      } else if (dDragonTerr < 40 * worldScale) {
         biome = 'dragon_territory';
-        if (dDragonTerr < 13 && elev > 0.62 && blend > 0.64) tile = TileType.LAVA;
+        if (dDragonTerr < 13 * worldScale && elev > 0.62 && blend > 0.64) tile = TileType.LAVA;
         else tile = blend > 0.35 ? TileType.DRAGON_GROUND : TileType.VOLCANIC_ROCK;
-      } else if (dFrozen < 44) {
+      } else if (dFrozen < 44 * worldScale) {
         biome = 'frozen_tundra';
-        tile = dFrozen < 34 || blend > 0.38 ? TileType.SNOW : TileType.MOUNTAIN;
-      } else if (dSnowMtn < 36) {
+        tile = dFrozen < 34 * worldScale || blend > 0.38 ? TileType.SNOW : TileType.MOUNTAIN;
+      } else if (dSnowMtn < 36 * worldScale) {
         biome = 'snow_mountains';
         tile = elev > 0.56 || blend > 0.54 ? TileType.SNOW : TileType.MOUNTAIN;
-      } else if (dDesert < 48) {
+      } else if (dDesert < 48 * worldScale) {
         biome = 'desert';
-        tile = dDesert < 42 || blend > 0.4 ? TileType.DESERT_SAND : TileType.SAND;
-      } else if (dSwamp < 46) {
+        tile = dDesert < 42 * worldScale || blend > 0.4 ? TileType.DESERT_SAND : TileType.SAND;
+      } else if (dSwamp < 46 * worldScale) {
         biome = 'swamp';
-        tile = dSwamp < 36 && moist > 0.56 && blend > 0.62 ? TileType.WATER : TileType.SWAMP_MUD;
-      } else if (dDarkForest < 40) {
+        tile = dSwamp < 36 * worldScale && moist > 0.56 && blend > 0.62 ? TileType.WATER : TileType.SWAMP_MUD;
+      } else if (dDarkForest < 40 * worldScale) {
         biome = 'dark_forest';
-        tile = dDarkForest < 32 || blend > 0.38 ? TileType.DARK_FLOOR : TileType.FOREST_FLOOR;
-      } else if (dAncientForest < 42) {
+        tile = dDarkForest < 32 * worldScale || blend > 0.38 ? TileType.DARK_FLOOR : TileType.FOREST_FLOOR;
+      } else if (dAncientForest < 42 * worldScale) {
         biome = 'ancient_forest';
         tile = blend > 0.32 ? TileType.FOREST_FLOOR : TileType.DARK_FLOOR;
-      } else if (dCrystalForest < 34) {
+      } else if (dCrystalForest < 34 * worldScale) {
         biome = 'crystal_forest';
-        tile = dCrystalForest < 24 || blend > 0.42 ? TileType.CRYSTAL_FLOOR : TileType.MEADOW_GRASS;
-      } else if (dMtn < 26) {
-        tile = dMtn < 20 ? TileType.MOUNTAIN : blend > 0.5 ? TileType.MOUNTAIN : TileType.FOREST_FLOOR;
+        tile = dCrystalForest < 24 * worldScale || blend > 0.42 ? TileType.CRYSTAL_FLOOR : TileType.MEADOW_GRASS;
+      } else if (dMtn < 26 * worldScale) {
+        tile = dMtn < 20 * worldScale ? TileType.MOUNTAIN : blend > 0.5 ? TileType.MOUNTAIN : TileType.FOREST_FLOOR;
         biome = 'mountain';
-      } else if (dRuins < 17) {
-        tile = dRuins < 11 ? TileType.RUINS_FLOOR : blend > 0.45 ? TileType.FOREST_FLOOR : TileType.GRASS;
+      } else if (dRuins < 17 * worldScale) {
+        tile = dRuins < 11 * worldScale ? TileType.RUINS_FLOOR : blend > 0.45 ? TileType.FOREST_FLOOR : TileType.GRASS;
         biome = 'ruins';
       } else if (distCenter > 56 && moist > 0.60) {
         tile = TileType.FOREST_FLOOR;
@@ -561,7 +565,14 @@ export function generateWorld(seed: number): WorldData {
 
       const biome = BIOME_LIST[biomes[idx]];
       const r = rng();
-      const densityMul = Math.hypot(x - cx, y - cy) > 105 ? 0.52 : 0.78;
+      const densityMul =
+        worldScale > 1.05
+          ? Math.hypot(x - cx, y - cy) > 105 * worldScale
+            ? 0.38
+            : 0.62
+          : Math.hypot(x - cx, y - cy) > 105
+            ? 0.52
+            : 0.78;
       if (r > 0.36 * densityMul && tile !== TileType.WATER) continue;
 
       if (tile === TileType.WATER) {
