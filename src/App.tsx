@@ -61,6 +61,7 @@ import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { SpiritRealmModal } from './components/SpiritRealmModal';
 import { TradeConfirmModal } from './components/TradeConfirmModal';
 import { WorldNpcModal } from './components/WorldNpcModal';
+import { CapitalShopModal } from './components/CapitalShopModal';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -203,6 +204,7 @@ const INITIAL_HUD: HudSnapshot = {
   npcDialogue: null,
   activeVillager: null,
   activeWorldNpc: null,
+  activeCapitalShop: null,
   villageSummary: {
     wood: 18,
     stone: 14,
@@ -448,6 +450,7 @@ export default function App() {
     barnModalOpen ||
     Boolean(hud.spiritRealm && hud.spiritRealm.modalMode !== 'none') ||
     Boolean(hud.activeWorldNpc) ||
+    Boolean(hud.activeCapitalShop) ||
     Boolean(hud.pendingTrade);
 
   useEffect(() => {
@@ -558,7 +561,9 @@ export default function App() {
         }}
         onContextMenu={(e) => {
           e.preventDefault();
-          if (hud.mode === 'PLAYING' && !anyOverlayOpen) engineRef.current?.triggerDodge();
+          if (lastPointerTypeRef.current === 'mouse' && hud.mode === 'PLAYING' && !anyOverlayOpen) {
+            engineRef.current?.triggerDodge();
+          }
         }}
         className="pixel-canvas block h-full w-full cursor-crosshair"
       />
@@ -2476,6 +2481,16 @@ export default function App() {
           inventory={hud.inventory}
           engine={engineRef.current}
           onClose={() => engineRef.current?.closeWorldNpc()}
+        />
+      )}
+
+      {/* Physical Capital Shop Plot Modal (opened via USE at shop/signboard in Capital) */}
+      {hud.activeCapitalShop && hud.mode !== 'TITLE' && (
+        <CapitalShopModal
+          data={hud.activeCapitalShop}
+          playerCoins={hud.coins}
+          engine={engineRef.current}
+          onClose={() => engineRef.current?.closeCapitalShop()}
         />
       )}
 

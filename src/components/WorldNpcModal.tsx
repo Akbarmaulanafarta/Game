@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { ITEMS, getRarityColor } from '../game/constants';
+import { TREND_META } from '../game/capitalEconomy';
 import type { ElariaEngine } from '../game/engine';
 import type { ActiveWorldNpcSnapshot, InventorySlot, ItemId } from '../game/types';
 import { ItemIcon } from './PixelSprite';
@@ -582,11 +583,28 @@ export function WorldNpcModal({ data, playerCoins, inventory, engine, onClose, s
                     </span>
                   </div>
 
+                  {data.marketTrend && (() => {
+                    const meta = TREND_META[data.marketTrend.trend];
+                    const d = data.marketTrend.deltaPct;
+                    const deltaLabel = d > 0 ? `+${d}%` : `${d}%`;
+                    return (
+                      <div className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] ${meta.bg} ${meta.text} ${meta.border}`}>
+                        <span className="min-w-0 truncate font-semibold">{data.marketTrend.reason}</span>
+                        <span className="shrink-0 rounded border border-current/30 bg-white/70 px-1.5 py-0.5 text-[9px] font-bold">
+                          {meta.label} {deltaLabel}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
                   {tradeSide === 'buy' ? (
                     <div className="flex flex-col gap-1.5">
                       {data.shopEntries.map((entry) => {
                         const def = ITEMS[entry.item];
                         if (!def) return null;
+                        const tMeta = entry.trend ? TREND_META[entry.trend] : null;
+                        const dPct = entry.deltaPct ?? 0;
+                        const deltaTxt = dPct > 0 ? `+${dPct}%` : `${dPct}%`;
                         return (
                           <div
                             key={entry.item}
@@ -602,6 +620,11 @@ export function WorldNpcModal({ data, playerCoins, inventory, engine, onClose, s
                                 {entry.isSpecialty && (
                                   <span className="inline-flex items-center gap-0.5 rounded bg-[#4a6b4e] px-1 text-[9px] font-bold text-white">
                                     <Sparkles className="h-2.5 w-2.5" /> Khas
+                                  </span>
+                                )}
+                                {tMeta && (
+                                  <span className={`inline-flex items-center rounded border px-1 py-0.2 text-[8.5px] font-bold ${tMeta.bg} ${tMeta.text} ${tMeta.border}`}>
+                                    {tMeta.label} {deltaTxt}
                                   </span>
                                 )}
                               </div>

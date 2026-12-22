@@ -222,6 +222,8 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
       return 'Repair';
     case 'world_npc':
       return 'Talk';
+    case 'capital_shop':
+      return fullLabel?.startsWith('Beli') ? 'Beli' : 'Toko';
     case 'white_mythic':
       return 'Terima';
     case 'toggle_lamp':
@@ -239,6 +241,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'npc':
     case 'villager':
     case 'world_npc':
+    case 'capital_shop':
     case 'white_mythic':
       return 1;
     case 'chest':

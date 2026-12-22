@@ -762,7 +762,8 @@ export function stepWorldPopulation(
   weather: WeatherType = 'clear',
   elfCiv?: ElfCivilizationState,
   goblinTribes?: GoblinTribe[],
-  threatCountOverride?: number
+  threatCountOverride?: number,
+  isSolidAt?: (x: number, y: number) => boolean
 ): void {
   _popPerfActiveNpcs = 0;
   _popPerfCloseNpcs = 0;
@@ -912,8 +913,18 @@ export function stepWorldPopulation(
       if (mDistSq > 9) {
         const mDist = Math.sqrt(mDistSq);
         const step = Math.min(mDist, 36 * stepDt);
-        npc.x += (mdx / mDist) * step;
-        npc.y += (mdy / mDist) * step;
+        const stepX = (mdx / mDist) * step;
+        const stepY = (mdy / mDist) * step;
+        if (isSolidAt) {
+          const startBlocked = isSolidAt(npc.x, npc.y);
+          const candX = npc.x + stepX;
+          if (startBlocked || !isSolidAt(candX, npc.y)) npc.x = candX;
+          const candY = npc.y + stepY;
+          if (startBlocked || !isSolidAt(npc.x, candY)) npc.y = candY;
+        } else {
+          npc.x += stepX;
+          npc.y += stepY;
+        }
         npc.facingLeft = mdx < 0;
         npc.animTime += stepDt * 1.1;
       } else {
@@ -1180,8 +1191,18 @@ export function stepWorldPopulation(
               ? 46
               : 38;
       const step = Math.min(mDist, speed * dt);
-      npc.x += (mdx / mDist) * step;
-      npc.y += (mdy / mDist) * step;
+      const stepX = (mdx / mDist) * step;
+      const stepY = (mdy / mDist) * step;
+      if (isSolidAt) {
+        const startBlocked = isSolidAt(npc.x, npc.y);
+        const candX = npc.x + stepX;
+        if (startBlocked || !isSolidAt(candX, npc.y)) npc.x = candX;
+        const candY = npc.y + stepY;
+        if (startBlocked || !isSolidAt(npc.x, candY)) npc.y = candY;
+      } else {
+        npc.x += stepX;
+        npc.y += stepY;
+      }
       npc.facingLeft = mdx < 0;
     } else if (mDistSq <= 9 && npc.activity === 'walking') {
       npc.activity = 'resting';
@@ -1191,6 +1212,8 @@ export function stepWorldPopulation(
   // Pooled separation steering for active close NPCs only (capped at 32 to avoid O(N^2) crowd spikes)
   const MIN_SEP = 20;
   const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
+  const MIN_PLAYER_SEP = 22;
+  const MIN_PLAYER_SEP_SQ = MIN_PLAYER_SEP * MIN_PLAYER_SEP;
   const SEP_ACTIVE_SQ = 520 * 520;
   const MAX_PUSH = Math.max(1.0, 36 * dt);
   const MAX_SEP_COUNT = 32;
@@ -1209,6 +1232,33 @@ export function stepWorldPopulation(
   for (let ii = 0; ii < nearLen; ii++) {
     const a = pop.npcs[_nearIndices[ii]];
     const ma = getNpcMotion(a);
+    // Soft separation from player so distant settlement NPCs (e.g. Zain/Joko) don't jam onto the player
+    const dxp = a.x - playerX;
+    const dyp = a.y - playerY;
+    const pDistSq = dxp * dxp + dyp * dyp;
+    if (pDistSq < MIN_PLAYER_SEP_SQ) {
+      let psx = dxp;
+      let psy = dyp;
+      let pdSq = pDistSq;
+      if (pdSq < 0.01) {
+        const ang = ii * 2.39996;
+        psx = Math.cos(ang);
+        psy = Math.sin(ang);
+        pdSq = 1;
+      }
+      const pd = Math.sqrt(pdSq);
+      const pPush = Math.min(MAX_PUSH * 1.4, (MIN_PLAYER_SEP - pd) * 0.55);
+      const nx = a.x + (psx / pd) * pPush;
+      const ny = a.y + (psy / pd) * pPush;
+      if (!isSolidAt || !isSolidAt(nx, ny)) {
+        a.x = nx;
+        a.y = ny;
+      } else if (!isSolidAt(nx, a.y)) {
+        a.x = nx;
+      } else if (!isSolidAt(a.x, ny)) {
+        a.y = ny;
+      }
+    }
     for (let jj = ii + 1; jj < nearLen; jj++) {
       const b = pop.npcs[_nearIndices[jj]];
       let sx = a.x - b.x;
@@ -1227,10 +1277,14 @@ export function stepWorldPopulation(
       const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.4) * yieldScale;
       const nx = (sx / d) * push;
       const ny = (sy / d) * push;
-      a.x += nx;
-      a.y += ny;
-      b.x -= nx;
-      b.y -= ny;
+      if (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny)) {
+        a.x += nx;
+        a.y += ny;
+      }
+      if (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny)) {
+        b.x -= nx;
+        b.y -= ny;
+      }
     }
   }
 
@@ -1508,9 +1562,25 @@ export function advanceWorldPopulationDay(
   return { notices };
 }
 
+const _npcShadeCache = new Map<string, string>();
+function shadeHex(hex: string, factor: number): string {
+  const key = `${hex}|${factor}`;
+  const hit = _npcShadeCache.get(key);
+  if (hit) return hit;
+  if (!hex.startsWith('#') || hex.length < 7) return hex;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return hex;
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const out = `rgb(${clamp(r * factor)},${clamp(g * factor)},${clamp(b * factor)})`;
+  if (_npcShadeCache.size < 512) _npcShadeCache.set(key, out);
+  return out;
+}
+
 /**
- * Draws charming pixel-art buildings for distant human villages & small kingdoms so NO settlement
- * ever looks like an empty field on the map!
+ * Draws rich, textured pixel-art buildings for distant human villages & small kingdoms
+ * matching the player village's visual quality while preserving exact npcLife door anchors.
  */
 export function drawDistantSettlementBuildings(
   ctx: CanvasRenderingContext2D,
@@ -1522,84 +1592,317 @@ export function drawDistantSettlementBuildings(
   isWinter: boolean,
   accentRoof = '#8f4733'
 ): void {
-  const cx = Math.round((centerTx + 0.5) * TILE_SIZE);
-  const cy = Math.round((centerTy + 0.5) * TILE_SIZE);
+  const cx = Math.floor((centerTx + 0.5) * TILE_SIZE);
+  const cy = Math.floor((centerTy + 0.5) * TILE_SIZE);
   const lit = isNight;
+  const outline = '#3d281c';
+  const stoneOutline = '#424d57';
 
-  // Cobblestone plaza / crossroads
-  ctx.fillStyle = isWinter ? 'rgba(205, 220, 232, 0.55)' : 'rgba(178, 160, 128, 0.65)';
+  // Textured cobblestone plaza / crossroads with subtle dirt kerb
+  const kerbCol = isWinter ? 'rgba(155, 175, 194, 0.42)' : 'rgba(115, 90, 62, 0.42)';
+  const baseCol = isWinter ? 'rgba(202, 218, 232, 0.64)' : 'rgba(176, 158, 128, 0.72)';
+  const stoneA = isWinter ? 'rgba(225, 238, 248, 0.58)' : 'rgba(198, 182, 154, 0.58)';
+  const stoneB = isWinter ? 'rgba(168, 188, 206, 0.44)' : 'rgba(138, 122, 98, 0.42)';
+  ctx.fillStyle = kerbCol;
+  ctx.fillRect(cx - 110, cy - 18, 220, 36);
+  ctx.fillRect(cx - 20, cy - 80, 40, 160);
+  ctx.fillStyle = baseCol;
   ctx.fillRect(cx - 108, cy - 16, 216, 32);
   ctx.fillRect(cx - 18, cy - 78, 36, 156);
+  // Paver stone texture pattern (zero randomness, deterministic pixel bricks)
+  for (let px = -104; px <= 96; px += 12) {
+    const off = ((px / 12) & 1) * 5;
+    ctx.fillStyle = ((px / 12) & 1) === 0 ? stoneA : stoneB;
+    ctx.fillRect(cx + px, cy - 13 + off, 9, 6);
+    ctx.fillRect(cx + px + 2, cy + 3 - off, 8, 6);
+  }
+  for (let py = -74; py <= 68; py += 12) {
+    const off = ((py / 12) & 1) * 4;
+    ctx.fillStyle = ((py / 12) & 1) === 0 ? stoneB : stoneA;
+    ctx.fillRect(cx - 14 + off, cy + py, 10, 6);
+    ctx.fillRect(cx + 2 - off, cy + py + 4, 10, 5);
+  }
 
-  const drawHouse = (hx: number, hy: number, w: number, h: number, roof: string, label?: string) => {
-    // Shadow
-    ctx.fillStyle = 'rgba(16, 12, 8, 0.25)';
-    ctx.fillRect(hx - w / 2 - 2, hy - 3, w + 4, 7);
-    // Wall
-    ctx.fillStyle = '#332419';
-    ctx.fillRect(hx - w / 2, hy - h, w, h);
-    ctx.fillStyle = '#d9ccb2';
-    ctx.fillRect(hx - w / 2 + 2, hy - h + 2, w - 4, h - 4);
-    // Pitched Roof
-    ctx.fillStyle = '#241812';
-    ctx.fillRect(hx - w / 2 - 4, hy - h - 18, w + 8, 20);
-    ctx.fillStyle = roof;
-    ctx.fillRect(hx - w / 2 - 2, hy - h - 16, w + 4, 16);
-    if (isWinter) {
-      ctx.fillStyle = 'rgba(240, 248, 255, 0.85)';
-      ctx.fillRect(hx - w / 2 - 2, hy - h - 16, w + 4, 6);
+  const drawDetailedHouse = (
+    hx: number,
+    hy: number,
+    w: number,
+    h: number,
+    roof: string,
+    label?: string,
+    opts?: { isStone?: boolean; isKeep?: boolean; hasChimney?: boolean; bannerCol?: string }
+  ) => {
+    const bx = Math.floor(hx);
+    const by = Math.floor(hy);
+    const hw = Math.floor(w / 2);
+    const isStone = Boolean(opts?.isStone);
+    const roofHi = shadeHex(roof, 1.22);
+    const roofDk = shadeHex(roof, 0.72);
+    const wallBase = isStone ? '#9aa3a6' : '#dec49c';
+    const wallHi = isStone ? '#b5bfc2' : '#ecd6b4';
+    const wallShade = isStone ? '#768085' : '#bf9e74';
+    const trimWood = isStone ? '#4d5459' : '#633e22';
+
+    // Grounded contact shadow (chamfered pixel oval)
+    ctx.fillStyle = 'rgba(20, 24, 20, 0.28)';
+    ctx.fillRect(bx - hw - 2, by - 2, w + 4, 6);
+    ctx.fillRect(bx - hw - 4, by - 1, w + 8, 4);
+
+    // Wall outer silhouette + shaded plaster/stone courses
+    ctx.fillStyle = outline;
+    ctx.fillRect(bx - hw, by - h, w, h);
+    ctx.fillStyle = wallBase;
+    ctx.fillRect(bx - hw + 1, by - h + 1, w - 2, h - 2);
+    // Sunlit left side & shaded right side
+    ctx.fillStyle = wallHi;
+    ctx.fillRect(bx - hw + 2, by - h + 2, Math.floor(w * 0.35), h - 7);
+    ctx.fillStyle = wallShade;
+    ctx.fillRect(bx + hw - 7, by - h + 2, 6, h - 7);
+    // Horizontal plank / stone course lines
+    ctx.fillStyle = isStone ? 'rgba(42, 48, 54, 0.2)' : 'rgba(92, 58, 32, 0.16)';
+    for (let wy = by - h + 6; wy < by - 6; wy += 5) {
+      ctx.fillRect(bx - hw + 2, wy, w - 4, 1);
     }
-    // Door
+    if (isStone) {
+      ctx.fillStyle = 'rgba(42, 48, 54, 0.18)';
+      for (let wy = by - h + 6; wy < by - 6; wy += 10) {
+        for (let wx = bx - hw + 6; wx < bx + hw - 4; wx += 9) {
+          ctx.fillRect(wx, wy, 1, 5);
+          ctx.fillRect(wx + 4, wy + 5, 1, 5);
+        }
+      }
+    }
+    // Stone plinth foundation along bottom
+    ctx.fillStyle = stoneOutline;
+    ctx.fillRect(bx - hw, by - 5, w, 5);
+    ctx.fillStyle = '#7e878a';
+    ctx.fillRect(bx - hw + 1, by - 4, w - 2, 3);
+    ctx.fillStyle = '#a4adb0';
+    ctx.fillRect(bx - hw + 1, by - 4, w - 2, 1);
+    // Corner timber framing posts
+    ctx.fillStyle = trimWood;
+    ctx.fillRect(bx - hw + 1, by - h + 1, 3, h - 6);
+    ctx.fillRect(bx + hw - 4, by - h + 1, 3, h - 6);
+    if (!isStone) {
+      ctx.fillRect(bx - hw + 2, by - h + 7, w - 4, 2);
+    }
+    // Under-eaves shadow strip
+    ctx.fillStyle = 'rgba(28, 18, 12, 0.34)';
+    ctx.fillRect(bx - hw + 1, by - h + 1, w - 2, 3);
+
+    // Chimney on main halls / stone keeps / artisan homes
+    if (opts?.hasChimney) {
+      const chx = bx + hw - 13;
+      const chy = by - h - 25;
+      ctx.fillStyle = stoneOutline;
+      ctx.fillRect(chx, chy, 7, 13);
+      ctx.fillStyle = '#606970';
+      ctx.fillRect(chx + 1, chy + 1, 5, 11);
+      ctx.fillStyle = '#828d94';
+      ctx.fillRect(chx - 1, chy - 1, 9, 3);
+    }
+
+    // Stepped shingled pitched gable roof
+    const rw = hw + 4;
+    ctx.fillStyle = outline;
+    ctx.fillRect(bx - rw, by - h - 6, rw * 2, 8);
+    ctx.fillRect(bx - rw + 3, by - h - 11, rw * 2 - 6, 6);
+    ctx.fillRect(bx - rw + 6, by - h - 16, rw * 2 - 12, 6);
+    ctx.fillRect(bx - rw + 10, by - h - 20, rw * 2 - 20, 5);
+    // Shaded base slope
+    ctx.fillStyle = roofDk;
+    ctx.fillRect(bx - rw + 1, by - h - 5, rw * 2 - 2, 6);
+    ctx.fillStyle = roof;
+    ctx.fillRect(bx - rw + 4, by - h - 10, rw * 2 - 8, 5);
+    ctx.fillRect(bx - rw + 7, by - h - 15, rw * 2 - 14, 5);
+    ctx.fillStyle = roofHi;
+    ctx.fillRect(bx - rw + 11, by - h - 19, rw * 2 - 22, 4);
+    // Sunlit left slope highlight
+    ctx.fillStyle = roof;
+    ctx.fillRect(bx - rw + 1, by - h - 5, rw - 1, 5);
+    ctx.fillStyle = roofHi;
+    ctx.fillRect(bx - rw + 4, by - h - 10, rw - 4, 5);
+    ctx.fillRect(bx - rw + 7, by - h - 15, rw - 7, 4);
+    // Shingle notch lines
+    ctx.fillStyle = 'rgba(26, 16, 10, 0.24)';
+    for (let sx = -rw + 5; sx < rw - 3; sx += 5) {
+      ctx.fillRect(bx + sx, by - h - 3, 1, 4);
+      if (Math.abs(sx) < rw - 5) ctx.fillRect(bx + sx + 2, by - h - 8, 1, 4);
+      if (Math.abs(sx) < rw - 8) ctx.fillRect(bx + sx, by - h - 13, 1, 4);
+    }
+    // Eaves beam & ridge cap highlight
+    ctx.fillStyle = shadeHex(roof, 0.56);
+    ctx.fillRect(bx - rw + 1, by - h, rw * 2 - 2, 2);
+    ctx.fillStyle = isWinter ? '#f0f7ff' : '#f2e4ce';
+    ctx.fillRect(bx - rw + 11, by - h - 19, rw * 2 - 22, 1);
+
+    // Sculpted snow drift along roof slopes in Winter
+    if (isWinter) {
+      ctx.fillStyle = 'rgba(238, 246, 255, 0.9)';
+      ctx.fillRect(bx - rw + 9, by - h - 18, rw * 2 - 18, 3);
+      ctx.fillRect(bx - rw + 5, by - h - 13, Math.floor(rw * 1.1), 3);
+      ctx.fillStyle = 'rgba(216, 232, 248, 0.78)';
+      ctx.fillRect(bx - rw + 2, by - h - 5, rw * 2 - 4, 2);
+    }
+
+    // Royal keep stone parapet battlements & banners
+    if (opts?.isKeep) {
+      for (let mx = bx - hw + 4; mx <= bx + hw - 10; mx += 10) {
+        ctx.fillStyle = stoneOutline;
+        ctx.fillRect(mx, by - h - 22, 6, 4);
+        ctx.fillStyle = '#9aa8b3';
+        ctx.fillRect(mx + 1, by - h - 21, 4, 2);
+      }
+    }
+    if (opts?.bannerCol) {
+      ctx.fillStyle = '#302016';
+      ctx.fillRect(bx - 13, by - 21, 4, 12);
+      ctx.fillRect(bx + 9, by - 21, 4, 12);
+      ctx.fillStyle = opts.bannerCol;
+      ctx.fillRect(bx - 12, by - 20, 2, 9);
+      ctx.fillRect(bx + 10, by - 20, 2, 9);
+      ctx.fillStyle = '#f0cc66';
+      ctx.fillRect(bx - 12, by - 14, 2, 2);
+      ctx.fillRect(bx + 10, by - 14, 2, 2);
+    }
+
+    // Arched recessed wooden door + stone threshold + brass knob
+    const dw = opts?.isKeep ? 14 : 10;
+    const dh = opts?.isKeep ? 18 : 14;
+    ctx.fillStyle = outline;
+    ctx.fillRect(bx - Math.floor(dw / 2) - 1, by - dh - 1, dw + 2, dh + 1);
+    ctx.fillRect(bx - Math.floor(dw / 2) + 1, by - dh - 2, dw - 2, 2);
     ctx.fillStyle = '#5c381f';
-    ctx.fillRect(hx - 6, hy - 18, 12, 16);
-    // Windows
-    ctx.fillStyle = lit ? '#ffdf78' : '#4a6b8a';
-    ctx.fillRect(hx - w / 2 + 6, hy - h + 10, 8, 8);
-    ctx.fillRect(hx + w / 2 - 14, hy - h + 10, 8, 8);
+    ctx.fillRect(bx - Math.floor(dw / 2), by - dh, dw, dh);
+    ctx.fillStyle = '#734828';
+    ctx.fillRect(bx - Math.floor(dw / 2) + 1, by - dh, 3, dh - 1);
+    ctx.fillStyle = '#3b2210';
+    ctx.fillRect(bx, by - dh + 1, 1, dh - 2);
+    ctx.fillStyle = '#ecc966';
+    ctx.fillRect(bx + 2, by - 7, 2, 2);
+    // Stone threshold step
+    ctx.fillStyle = '#a0a9ab';
+    ctx.fillRect(bx - Math.floor(dw / 2) - 2, by - 1, dw + 4, 2);
+
+    // Mullioned windows with sills, shutters & warm night glow
+    const winColor = lit ? '#ffdc6e' : '#5884a3';
+    const winHi = lit ? '#fff5c8' : '#8cb9d9';
+    const winY = by - h + (opts?.isKeep ? 12 : 9);
+    const winXs = opts?.isKeep
+      ? [bx - hw + 8, bx - hw + 22, bx + hw - 30, bx + hw - 16]
+      : [bx - hw + 6, bx + hw - 14];
+    for (const wx of winXs) {
+      if (lit) {
+        ctx.fillStyle = 'rgba(255, 206, 94, 0.22)';
+        ctx.fillRect(wx - 2, winY - 2, 12, 12);
+      }
+      // Shutters
+      ctx.fillStyle = shadeHex(roof, 0.78);
+      ctx.fillRect(wx - 2, winY, 2, 8);
+      ctx.fillRect(wx + 8, winY, 2, 8);
+      // Frame + glass + crossbars
+      ctx.fillStyle = outline;
+      ctx.fillRect(wx - 1, winY - 1, 10, 10);
+      ctx.fillStyle = winColor;
+      ctx.fillRect(wx, winY, 8, 8);
+      ctx.fillStyle = winHi;
+      ctx.fillRect(wx + 1, winY + 1, 3, 3);
+      ctx.fillStyle = '#52341c';
+      ctx.fillRect(wx + 3, winY, 1, 8);
+      ctx.fillRect(wx, winY + 3, 8, 1);
+      // Sill
+      ctx.fillStyle = '#855a36';
+      ctx.fillRect(wx - 2, winY + 8, 12, 2);
+    }
+
     if (label) {
       ctx.font = 'bold 6px "Silkscreen", monospace';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#140f0a';
-      ctx.fillText(label, hx + 1, hy - h - 22);
-      ctx.fillStyle = '#ffe9a8';
-      ctx.fillText(label, hx, hy - h - 23);
+      ctx.fillStyle = '#140e0a';
+      ctx.fillText(label, bx + 1, by - h - (opts?.isKeep ? 26 : 23));
+      ctx.fillStyle = '#ffebb0';
+      ctx.fillText(label, bx, by - h - (opts?.isKeep ? 27 : 24));
     }
   };
 
-  // Main Hall / Keep
+  // Main Hall / Keep & Surrounding Houses (exact same coordinates as npcLife.ts doors!)
   if (kind === 'kingdom') {
-    drawHouse(cx, cy - 68, 88, 42, '#2d4b82', name);
-    drawHouse(cx - 88, cy - 28, 56, 32, '#4a668c', 'Barak');
-    drawHouse(cx + 88, cy - 28, 56, 32, '#7d3a3a', 'Balai');
-    drawHouse(cx - 82, cy + 58, 52, 30, '#6e4e35');
-    drawHouse(cx + 82, cy + 58, 52, 30, '#6e4e35');
+    drawDetailedHouse(cx, cy - 68, 88, 42, '#2d4b82', name, { isStone: true, isKeep: true, hasChimney: true, bannerCol: '#b83232' });
+    drawDetailedHouse(cx - 88, cy - 28, 56, 32, '#4a668c', 'Barak', { isStone: true, bannerCol: '#2d4b82' });
+    drawDetailedHouse(cx + 88, cy - 28, 56, 32, '#7d3a3a', 'Balai', { hasChimney: true, bannerCol: '#a63333' });
+    drawDetailedHouse(cx - 82, cy + 58, 52, 30, '#6e4e35', undefined, { hasChimney: true });
+    drawDetailedHouse(cx + 82, cy + 58, 52, 30, '#6e4e35');
   } else {
-    drawHouse(cx, cy - 58, 66, 34, accentRoof, name);
-    drawHouse(cx - 82, cy - 18, 48, 28, '#7a5233');
-    drawHouse(cx + 82, cy - 18, 48, 28, '#5f7344');
-    drawHouse(cx - 72, cy + 56, 46, 26, '#875736');
-    drawHouse(cx + 72, cy + 56, 46, 26, '#7a5233');
+    drawDetailedHouse(cx, cy - 58, 66, 34, accentRoof, name, { hasChimney: true });
+    drawDetailedHouse(cx - 82, cy - 18, 48, 28, '#7a5233');
+    drawDetailedHouse(cx + 82, cy - 18, 48, 28, '#5f7344', undefined, { hasChimney: true });
+    drawDetailedHouse(cx - 72, cy + 56, 46, 26, '#875736');
+    drawDetailedHouse(cx + 72, cy + 56, 46, 26, '#7a5233');
   }
 
-  // Central Well / Shrine Plaza
-  ctx.fillStyle = '#6c757d';
-  ctx.fillRect(cx - 12, cy - 10, 24, 18);
-  ctx.fillStyle = '#4895ef';
-  ctx.fillRect(cx - 8, cy - 6, 16, 10);
-  ctx.fillStyle = '#5c3c22';
-  ctx.fillRect(cx - 11, cy - 22, 2, 16);
-  ctx.fillRect(cx + 9, cy - 22, 2, 16);
-  ctx.fillStyle = accentRoof;
-  ctx.fillRect(cx - 14, cy - 26, 28, 5);
+  // Central Well / Shrine Plaza (chamfered stone rim + water sheen + pitched roof)
+  ctx.fillStyle = 'rgba(20, 24, 20, 0.28)';
+  ctx.fillRect(cx - 14, cy + 4, 28, 6);
+  ctx.fillStyle = stoneOutline;
+  ctx.fillRect(cx - 13, cy - 9, 26, 17);
+  ctx.fillStyle = '#7e878a';
+  ctx.fillRect(cx - 12, cy - 8, 24, 15);
+  ctx.fillStyle = '#a2abae';
+  ctx.fillRect(cx - 12, cy - 8, 24, 4);
+  ctx.fillStyle = '#1e5078';
+  ctx.fillRect(cx - 9, cy - 5, 18, 9);
+  ctx.fillStyle = '#3b8ec4';
+  ctx.fillRect(cx - 8, cy - 4, 14, 6);
+  ctx.fillStyle = '#9cd9ff';
+  ctx.fillRect(cx - 6, cy - 3, 5, 2);
+  ctx.fillStyle = '#3b2416';
+  ctx.fillRect(cx - 12, cy - 23, 3, 16);
+  ctx.fillRect(cx + 9, cy - 23, 3, 16);
+  ctx.fillStyle = '#784e2b';
+  ctx.fillRect(cx - 11, cy - 22, 1, 14);
+  ctx.fillRect(cx + 10, cy - 22, 1, 14);
+  ctx.fillStyle = '#c4b089';
+  ctx.fillRect(cx - 1, cy - 21, 1, 11);
+  // Mini pitched well roof
+  ctx.fillStyle = outline;
+  ctx.fillRect(cx - 16, cy - 26, 32, 6);
+  ctx.fillRect(cx - 12, cy - 29, 24, 4);
+  ctx.fillStyle = shadeHex(accentRoof, 0.8);
+  ctx.fillRect(cx - 15, cy - 25, 30, 4);
+  ctx.fillStyle = isWinter ? '#ebf4fc' : shadeHex(accentRoof, 1.15);
+  ctx.fillRect(cx - 11, cy - 28, 22, 3);
 
-  // Market stall awning
-  ctx.fillStyle = '#694524';
-  ctx.fillRect(cx - 46, cy + 16, 32, 10);
-  ctx.fillStyle = '#c43e3b';
-  ctx.fillRect(cx - 48, cy + 4, 36, 7);
-  ctx.fillStyle = '#f5e6c8';
-  ctx.fillRect(cx - 42, cy + 4, 6, 7);
-  ctx.fillRect(cx - 28, cy + 4, 6, 7);
+  // Market stall (shadow + crates/produce + posts + scalloped striped awning)
+  ctx.fillStyle = 'rgba(20, 24, 20, 0.24)';
+  ctx.fillRect(cx - 48, cy + 23, 36, 5);
+  ctx.fillStyle = outline;
+  ctx.fillRect(cx - 47, cy + 14, 34, 11);
+  ctx.fillStyle = '#754c28';
+  ctx.fillRect(cx - 46, cy + 15, 32, 9);
+  ctx.fillStyle = '#9e6d3f';
+  ctx.fillRect(cx - 46, cy + 15, 32, 2);
+  // Produce crates
+  ctx.fillStyle = '#e04f48';
+  ctx.fillRect(cx - 42, cy + 13, 5, 3);
+  ctx.fillStyle = '#f2c14e';
+  ctx.fillRect(cx - 33, cy + 13, 5, 3);
+  ctx.fillStyle = '#7ec45a';
+  ctx.fillRect(cx - 24, cy + 13, 5, 3);
+  // Posts
+  ctx.fillStyle = '#472c18';
+  ctx.fillRect(cx - 46, cy + 6, 2, 10);
+  ctx.fillRect(cx - 16, cy + 6, 2, 10);
+  // Striped scalloped awning
+  ctx.fillStyle = outline;
+  ctx.fillRect(cx - 49, cy + 2, 38, 8);
+  for (let ax = 0; ax < 36; ax += 6) {
+    ctx.fillStyle = (ax / 6) % 2 === 0 ? '#c43e3b' : '#f7efe0';
+    ctx.fillRect(cx - 48 + ax, cy + 3, 6, 6);
+  }
+  if (isWinter) {
+    ctx.fillStyle = 'rgba(240, 248, 255, 0.85)';
+    ctx.fillRect(cx - 48, cy + 3, 36, 2);
+  }
 }
 
 /**
@@ -1617,6 +1920,385 @@ export function formatNpcOverheadLabel(name: string, roleLabel: string): string 
   return `${cleanName} · ${cleanRole}`;
 }
 
+/**
+ * Unified lightweight render descriptor shared by BOTH player's village villagers
+ * and distant villages/kingdoms NPCs so the entire living world uses one consistent,
+ * richly shaded pixel-art character template with zero cache bloat.
+ */
+export interface UnifiedVillagerDrawParams {
+  role: string;
+  isChild: boolean;
+  isElder?: boolean;
+  skinColor: string;
+  hairColor: string;
+  hairStyle?: 'short' | 'bob' | 'long' | 'spiky';
+  tunicColor: string;
+  pantsColor?: string;
+  accentColor: string;
+  badgeColor?: string;
+  facing: 'down' | 'up' | 'left' | 'right';
+  moving: boolean;
+  animTime: number;
+  phaseOffset: number;
+  faction?: FactionId;
+  activity?: string;
+  carryingTorch?: boolean;
+  speechText?: string;
+  speechTimer?: number;
+  name?: string;
+}
+
+/**
+ * Single unified high-craft pixel-art villager/NPC renderer:
+ * - Warm chamfered outlines (no harsh blocky square corners!)
+ * - Grounded shadow strictly planted at footY (never floating!)
+ * - Layered shading, role accessories, hair styles, directional facing, and village accent trim
+ * - Consistent Math.floor integer coordinates for jitter-free motion
+ */
+export function drawUnifiedVillagerSprite(
+  ctx: CanvasRenderingContext2D,
+  p: UnifiedVillagerDrawParams,
+  screenX: number,
+  footY: number,
+  animTime: number,
+  isWinter: boolean,
+  showLabel: boolean,
+  distLod: 0 | 1 = 0,
+  labelOffsetY = 0,
+  season?: 'Spring' | 'Sakura' | 'Summer' | 'Autumn' | 'Winter'
+): void {
+  const x = Math.floor(screenX);
+  const y = Math.floor(footY);
+  const isChild = p.isChild;
+  const facingLeft = p.facing === 'left';
+  const facingUp = p.facing === 'up';
+  const facingSide = p.facing === 'left' || p.facing === 'right';
+  const phase = animTime * 9 + p.phaseOffset;
+  const bob = p.moving ? Math.floor(Math.abs(Math.sin(phase)) * -1.4) : 0;
+  const step = p.moving ? Math.floor(Math.sin(phase) * 1.8) : 0;
+  const outline = '#3b281d';
+
+  const bodyW = isChild ? 9 : 11;
+  const halfBW = bodyW >> 1;
+  const bodyH = isChild ? 9 : 11;
+  const headW = isChild ? 9 : 11;
+  const headH = isChild ? 8 : 9;
+  const halfHW = headW >> 1;
+
+  // Feet touch strictly at footY (y); shadow is anchored directly under boots at y
+  const legTop = y - 5 + bob;
+  const bodyTop = legTop - bodyH + 1;
+  const headTopPx = bodyTop - headH + 1;
+
+  // 1. Grounded chamfered contact shadow (stays planted at footY — never bobs or floats!)
+  ctx.fillStyle = 'rgba(24, 30, 26, 0.30)';
+  const shW = isChild ? 11 : 13;
+  const shX = x - (shW >> 1);
+  ctx.fillRect(shX + 1, y - 2, shW - 2, 4);
+  ctx.fillRect(shX, y - 1, shW, 2);
+
+  // 2. Animated legs & shaded leather boots anchored on footY
+  const pantsCol = p.pantsColor ?? '#4f3b2e';
+  const pantsDk = shadeHex(pantsCol, 0.76);
+  const lOff = step > 0 ? -1 : 0;
+  const rOff = step < 0 ? -1 : 0;
+  ctx.fillStyle = outline;
+  ctx.fillRect(x - 4, legTop + lOff, 4, 5);
+  ctx.fillRect(x + 0, legTop + rOff, 4, 5);
+  ctx.fillStyle = pantsCol;
+  ctx.fillRect(x - 3, legTop + lOff, 2, 3);
+  ctx.fillStyle = pantsDk;
+  ctx.fillRect(x + 1, legTop + rOff, 2, 3);
+  // Boots
+  ctx.fillStyle = '#5e3d24';
+  ctx.fillRect(x - 3, legTop + 3 + lOff, 3, 2);
+  ctx.fillStyle = '#472d1a';
+  ctx.fillRect(x + 1, legTop + 3 + rOff, 3, 2);
+
+  // 3. Arms swinging gently beside torso
+  if (!facingSide) {
+    const armCol = shadeHex(p.tunicColor, 0.88);
+    ctx.fillStyle = outline;
+    ctx.fillRect(x - halfBW - 3, bodyTop + 1 + rOff, 3, 7);
+    ctx.fillRect(x + halfBW, bodyTop + 1 + lOff, 3, 7);
+    ctx.fillStyle = armCol;
+    ctx.fillRect(x - halfBW - 2, bodyTop + 2 + rOff, 2, 4);
+    ctx.fillRect(x + halfBW, bodyTop + 2 + lOff, 2, 4);
+    ctx.fillStyle = p.skinColor;
+    ctx.fillRect(x - halfBW - 2, bodyTop + 5 + rOff, 2, 2);
+    ctx.fillRect(x + halfBW, bodyTop + 5 + lOff, 2, 2);
+  }
+
+  // 4. Outlined tunic / robe / armor with chamfered rounded silhouette & cel shading
+  const tunicHi = shadeHex(p.tunicColor, 1.18);
+  const tunicDk = shadeHex(p.tunicColor, 0.78);
+  ctx.fillStyle = outline;
+  ctx.fillRect(x - halfBW, bodyTop - 1, bodyW, bodyH + 2);
+  ctx.fillRect(x - halfBW - 1, bodyTop, bodyW + 2, bodyH);
+  ctx.fillStyle = p.tunicColor;
+  ctx.fillRect(x - halfBW, bodyTop, bodyW, bodyH);
+
+  // Left sunlit highlight & right cel shadow fold (skip only in far crowd LOD)
+  if (distLod === 0) {
+    ctx.fillStyle = tunicHi;
+    ctx.fillRect(x - halfBW + 1, bodyTop + 1, 3, Math.max(2, bodyH - 4));
+    ctx.fillStyle = tunicDk;
+    ctx.fillRect(x + halfBW - 3, bodyTop + 1, 2, Math.max(2, bodyH - 4));
+  }
+
+  // Role-specific torso detail (apron / tabard / mantle / chestplate)
+  const role = p.role;
+  if (role === 'cook') {
+    ctx.fillStyle = '#f5efe2';
+    ctx.fillRect(x - 3, bodyTop + 2, 6, bodyH - 2);
+  } else if (role === 'blacksmith' || role === 'weaponsmith') {
+    ctx.fillStyle = '#5c3c24';
+    ctx.fillRect(x - 3, bodyTop + 1, 6, bodyH - 1);
+  } else if (role === 'farmer') {
+    ctx.fillStyle = '#526b39';
+    ctx.fillRect(x - 3, bodyTop + 3, 6, bodyH - 3);
+    ctx.fillRect(x - 3, bodyTop, 2, 4);
+    ctx.fillRect(x + 1, bodyTop, 2, 4);
+  } else if (role === 'guard' || role === 'soldier') {
+    ctx.fillStyle = '#9aa8b5';
+    ctx.fillRect(x - 3, bodyTop + 1, 6, 5);
+    ctx.fillStyle = p.accentColor;
+    ctx.fillRect(x - 1, bodyTop + 1, 2, bodyH - 2);
+  } else if (role === 'emperor' || role === 'monarch' || role === 'royal') {
+    ctx.fillStyle = p.accentColor;
+    ctx.fillRect(facingLeft ? x + 2 : x - halfBW, bodyTop, 2, bodyH);
+    ctx.fillRect(x - halfBW, bodyTop + bodyH - 2, bodyW, 2);
+  }
+
+  // Belt & brass buckle + subtle village emblem trim on shoulder
+  ctx.fillStyle = '#54351f';
+  ctx.fillRect(x - halfBW, bodyTop + bodyH - 4, bodyW, 2);
+  ctx.fillStyle = p.accentColor;
+  ctx.fillRect(x - 1, bodyTop + bodyH - 4, 2, 2);
+  if (p.badgeColor && distLod === 0) {
+    ctx.fillStyle = p.badgeColor;
+    ctx.fillRect(facingLeft ? x - halfBW + 1 : x + halfBW - 3, bodyTop + 1, 2, 2);
+  }
+
+  // Seasonal warm scarf / autumn shawl
+  if (isWinter && p.activity !== 'sleeping') {
+    ctx.fillStyle = role === 'guard' || role === 'soldier' ? '#b83c3c' : '#d47048';
+    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
+    ctx.fillRect(x + 2, bodyTop + 2, 2, 4);
+  } else if (season === 'Autumn' && p.activity !== 'sleeping' && (role === 'citizen' || role === 'villager')) {
+    ctx.fillStyle = '#c98e42';
+    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
+  }
+
+  // 5. Chamfered rounded pixel-art head + warm jaw shade
+  ctx.fillStyle = outline;
+  ctx.fillRect(x - halfHW, headTopPx - 1, headW, headH + 2);
+  ctx.fillRect(x - halfHW - 1, headTopPx, headW + 2, headH);
+  ctx.fillStyle = p.skinColor;
+  ctx.fillRect(x - halfHW, headTopPx, headW, headH);
+  if (distLod === 0) {
+    ctx.fillStyle = shadeHex(p.skinColor, 0.87);
+    ctx.fillRect(x - halfHW + 1, headTopPx + headH - 2, headW - 2, 2);
+  }
+
+  // 6. Hair styles / Role headwear with highlight streaks
+  const hairCol = p.hairColor;
+  const hairHi = shadeHex(hairCol, 1.24);
+  const hairDk = shadeHex(hairCol, 0.72);
+  if (facingUp) {
+    ctx.fillStyle = outline;
+    ctx.fillRect(x - halfHW, headTopPx - 2, headW, headH + 1);
+    ctx.fillStyle = hairCol;
+    ctx.fillRect(x - halfHW, headTopPx - 1, headW, headH - 1);
+    ctx.fillStyle = hairDk;
+    ctx.fillRect(x - halfHW, headTopPx + headH - 3, headW, 2);
+    if (p.hairStyle === 'long') {
+      ctx.fillStyle = hairCol;
+      ctx.fillRect(x - halfHW, headTopPx + headH - 2, headW, 5);
+    }
+  } else if (role === 'emperor' || role === 'monarch' || role === 'royal') {
+    ctx.fillStyle = hairCol;
+    ctx.fillRect(x - halfHW, headTopPx, headW, 3);
+    ctx.fillStyle = '#6c4d1f';
+    ctx.fillRect(x - 5, headTopPx - 4, 10, 5);
+    ctx.fillStyle = '#efd06c';
+    ctx.fillRect(x - 4, headTopPx - 3, 8, 3);
+    ctx.fillRect(x - 4, headTopPx - 5, 2, 2);
+    ctx.fillRect(x - 1, headTopPx - 5, 2, 2);
+    ctx.fillRect(x + 2, headTopPx - 5, 2, 2);
+    ctx.fillStyle = '#e04f48';
+    ctx.fillRect(x - 1, headTopPx - 2, 2, 1);
+  } else if (role === 'soldier' || role === 'guard') {
+    ctx.fillStyle = '#404a54';
+    ctx.fillRect(x - halfHW - 1, headTopPx - 1, headW + 2, 5);
+    ctx.fillStyle = '#aebbc7';
+    ctx.fillRect(x - halfHW, headTopPx, headW, 4);
+    ctx.fillStyle = '#d4e0eb';
+    ctx.fillRect(x - halfHW + 1, headTopPx, 4, 2);
+    // Helmet plume
+    ctx.fillStyle = '#c94c42';
+    ctx.fillRect(x - 1, headTopPx - 4, 2, 3);
+    // Spear with gleaming tip
+    const sx = facingLeft ? x - halfBW - 3 : x + halfBW + 1;
+    ctx.fillStyle = '#734e2c';
+    ctx.fillRect(sx, bodyTop - 9, 2, 21);
+    ctx.fillStyle = '#e0ecf5';
+    ctx.fillRect(sx - 1, bodyTop - 12, 4, 3);
+  } else if (role === 'farmer') {
+    ctx.fillStyle = '#614420';
+    ctx.fillRect(x - 8, headTopPx, 16, 3);
+    ctx.fillStyle = '#dfb968';
+    ctx.fillRect(x - 7, headTopPx + 1, 14, 2);
+    ctx.fillRect(x - 5, headTopPx - 2, 10, 3);
+    ctx.fillStyle = p.accentColor;
+    ctx.fillRect(x - 5, headTopPx, 10, 1);
+  } else if (role === 'cook') {
+    ctx.fillStyle = '#5c4e40';
+    ctx.fillRect(x - 5, headTopPx - 5, 10, 6);
+    ctx.fillStyle = '#f7f2e6';
+    ctx.fillRect(x - 4, headTopPx - 4, 8, 5);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 3, headTopPx - 4, 3, 2);
+  } else if (role === 'priest') {
+    ctx.fillStyle = hairCol;
+    ctx.fillRect(x - halfHW, headTopPx, headW, 3);
+    ctx.fillStyle = '#ebd278';
+    ctx.fillRect(x - 4, headTopPx - 1, 8, 2);
+    ctx.fillRect(x - 1, headTopPx - 4, 2, 3);
+  } else {
+    ctx.fillStyle = outline;
+    ctx.fillRect(x - halfHW, headTopPx - 2, headW, 5);
+    ctx.fillStyle = hairCol;
+    ctx.fillRect(x - halfHW, headTopPx - 1, headW, 4);
+    if (distLod === 0) {
+      ctx.fillStyle = hairHi;
+      ctx.fillRect(x - halfHW + 1, headTopPx - 1, 4, 2);
+    }
+    if (p.hairStyle === 'bob') {
+      ctx.fillStyle = hairCol;
+      ctx.fillRect(x - halfHW - 1, headTopPx + 2, 2, 5);
+      ctx.fillRect(x + halfHW - 1, headTopPx + 2, 2, 5);
+    } else if (p.hairStyle === 'long') {
+      ctx.fillStyle = hairCol;
+      ctx.fillRect(x - halfHW - 1, headTopPx + 2, 2, 9);
+      ctx.fillRect(x + halfHW - 1, headTopPx + 2, 2, 9);
+    } else if (p.hairStyle === 'spiky') {
+      ctx.fillStyle = hairHi;
+      ctx.fillRect(x - 3, headTopPx - 3, 2, 2);
+      ctx.fillRect(x + 1, headTopPx - 3, 2, 2);
+    }
+    // Gentle spring/sakura blossom hairpin
+    if (
+      distLod === 0 &&
+      (season === 'Spring' || season === 'Sakura') &&
+      !isWinter &&
+      (role === 'citizen' || role === 'child' || role === 'villager')
+    ) {
+      ctx.fillStyle = season === 'Sakura' ? '#f9a8d4' : '#f2bcc8';
+      ctx.fillRect(x + 2, headTopPx - 1, 2, 2);
+    }
+  }
+
+  // Elder silver beard
+  if (p.isElder && !facingUp && distLod === 0) {
+    ctx.fillStyle = '#d4dbe0';
+    ctx.fillRect(x - 3, headTopPx + headH - 2, 6, 4);
+    ctx.fillRect(x - 2, headTopPx + headH + 1, 4, 2);
+  }
+
+  // 7. Expressive eyes & rosy cheeks (full LOD, front/side facing)
+  if (distLod === 0 && !facingUp) {
+    const eyeY = headTopPx + Math.floor(headH * 0.52);
+    if (facingSide) {
+      const ex = facingLeft ? x - 3 : x + 2;
+      ctx.fillStyle = '#2c1e16';
+      ctx.fillRect(ex, eyeY, 2, 2);
+      ctx.fillStyle = '#fffdf5';
+      ctx.fillRect(facingLeft ? ex : ex + 1, eyeY, 1, 1);
+    } else {
+      ctx.fillStyle = '#2c1e16';
+      ctx.fillRect(x - 3, eyeY, 2, 2);
+      ctx.fillRect(x + 2, eyeY, 2, 2);
+      ctx.fillStyle = '#fffdf5';
+      ctx.fillRect(x - 3, eyeY, 1, 1);
+      ctx.fillRect(x + 2, eyeY, 1, 1);
+      ctx.fillStyle = 'rgba(224, 128, 122, 0.34)';
+      ctx.fillRect(x - 4, eyeY + 2, 2, 1);
+      ctx.fillRect(x + 3, eyeY + 2, 2, 1);
+    }
+  }
+
+  // 8. Visible handheld torch / lantern outdoors at night
+  if (p.carryingTorch && p.activity !== 'sleeping') {
+    const tx = facingLeft ? x - halfBW - 3 : x + halfBW + 1;
+    const ty = bodyTop + 1;
+    ctx.fillStyle = '#6f4b2f';
+    ctx.fillRect(tx, ty, 2, 9);
+    const flick = distLod === 0 && Math.sin(animTime * 11 + p.phaseOffset) > 0 ? 1 : 0;
+    ctx.fillStyle = p.faction === 'high_elf' ? '#7debd0' : p.faction === 'dark_elf' ? '#c98ef2' : '#f2953f';
+    ctx.fillRect(tx - 1, ty - 3 - flick, 4, 4);
+    ctx.fillStyle = '#fff1bd';
+    ctx.fillRect(tx, ty - 2 - flick, 2, 2);
+  }
+
+  if (distLod === 1) return;
+
+  // Sleeping indicator
+  if (p.activity === 'sleeping') {
+    ctx.font = 'bold 6px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b8e0ff';
+    const zy = headTopPx - 5 - Math.floor((animTime * 4) % 5);
+    ctx.fillText('zZ', x + 4, zy);
+  }
+
+  // Speech bubble (cached text width to avoid per-frame measureText stalls)
+  if (p.speechText && p.speechTimer && p.speechTimer > 0) {
+    const text = p.speechText.length > 28 ? p.speechText.slice(0, 28) : p.speechText;
+    ctx.font = '6px sans-serif';
+    let cachedW = _speechWidthCache.get(text);
+    if (cachedW === undefined) {
+      cachedW = Math.min(116, ctx.measureText(text).width + 8);
+      if (_speechWidthCache.size >= 64) _speechWidthCache.clear();
+      _speechWidthCache.set(text, cachedW);
+    }
+    const bx = Math.floor(x - cachedW / 2);
+    const by = headTopPx - 19;
+    ctx.fillStyle = p.activity === 'fleeing' ? '#ffe0e0' : 'rgba(255, 250, 235, 0.94)';
+    ctx.fillRect(bx, by, cachedW, 11);
+    ctx.strokeStyle = p.activity === 'fleeing' ? '#b8322a' : '#4a311f';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, cachedW, 11);
+    ctx.fillStyle = '#24140d';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, x, by + 8);
+  } else if (showLabel && p.name) {
+    const baseLabelY = y - (isChild ? 26 : 30);
+    const labelY = baseLabelY + Math.floor(labelOffsetY);
+    const nameColor =
+      role === 'emperor' || role === 'monarch'
+        ? '#ffe680'
+        : role === 'guard' || role === 'soldier'
+          ? '#ffb3a8'
+          : '#f0f8ff';
+    drawSingleNameLabel(ctx, p.name, x, labelY, nameColor, 6);
+  }
+}
+
+const _settlementNpcScratch: UnifiedVillagerDrawParams = {
+  role: 'citizen',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e8c49e',
+  hairColor: '#4f3524',
+  tunicColor: '#4a789c',
+  accentColor: '#f0c858',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+};
+
 export function drawSettlementNpcSprite(
   ctx: CanvasRenderingContext2D,
   npc: SettlementNpcEntity,
@@ -1629,175 +2311,47 @@ export function drawSettlementNpcSprite(
   labelOffsetY = 0,
   season?: 'Spring' | 'Sakura' | 'Summer' | 'Autumn' | 'Winter'
 ): void {
-  const x = Math.floor(screenX);
-  const y = Math.floor(screenY);
-  const isChild = npc.role === 'child' || npc.lifeStage === 'child';
+  const s = _settlementNpcScratch;
+  s.role = npc.role;
+  s.isChild = npc.role === 'child' || npc.lifeStage === 'child';
+  s.isElder = npc.lifeStage === 'elder';
+  s.skinColor = npc.skinColor;
+  s.hairColor = npc.hairColor;
+  s.hairStyle = undefined;
+  s.tunicColor = npc.tunicColor;
+  s.pantsColor = '#4c382a';
+  s.accentColor = npc.accentColor;
+  s.badgeColor =
+    npc.settlementKind === 'kingdom'
+      ? '#648ce0'
+      : npc.settlementKind === 'empire'
+        ? '#e8c254'
+        : npc.settlementKind === 'village'
+          ? npc.accentColor
+          : undefined;
   const moving = isSettlementNpcActuallyMoving(npc);
-  const bob = moving ? Math.floor(Math.sin(animTime * 9 + npc.animTime) * 1.2) : 0;
-  const scaleH = isChild ? 0.78 : 1;
-  const outline = '#473327';
-
-  // Crisp pixel ground shadow (zero ellipse path tessellation)
-  ctx.fillStyle = 'rgba(32, 38, 36, 0.28)';
-  const shW = isChild ? 10 : 12;
-  ctx.fillRect(x - (shW >> 1), y + 3, shW, 4);
-
-  const bodyW = isChild ? 8 : 10;
-  const halfBW = bodyW >> 1;
-  const bodyH = Math.floor(11 * scaleH);
-  const headSz = isChild ? 7 : 9;
-  const halfHS = Math.floor(headSz / 2);
-  const bodyTop = Math.floor(y - bodyH + bob);
-  const headTopPx = bodyTop - headSz + 1;
-
-  // Legs (animated step, zero roundRect)
-  const step = moving ? Math.floor(Math.sin(animTime * 9 + npc.animTime) * 1.6) : 0;
-  ctx.fillStyle = '#4c382a';
-  ctx.fillRect(x - 3, Math.floor(y + bob - 2 + (step > 0 ? 1 : 0)), 3, 5);
-  ctx.fillRect(x + 1, Math.floor(y + bob - 2 + (step < 0 ? 1 : 0)), 3, 5);
-
-  // Outlined tunic / armor / robe (fast fillRect quads — zero stroke()!)
-  ctx.fillStyle = outline;
-  ctx.fillRect(x - halfBW - 1, bodyTop - 1, bodyW + 2, bodyH + 2);
-  ctx.fillStyle = npc.tunicColor;
-  ctx.fillRect(x - halfBW, bodyTop, bodyW, bodyH);
-
-  // Belt / trim & subtle left highlight (skip in far LOD)
-  ctx.fillStyle = npc.accentColor;
-  ctx.fillRect(x - halfBW, bodyTop + bodyH - 4, bodyW, 2);
-  if (distLod === 0) {
-    ctx.fillStyle = 'rgba(255, 250, 232, 0.16)';
-    ctx.fillRect(x - halfBW + 1, bodyTop + 1, 3, Math.max(2, bodyH - 5));
-  }
-
-  // Outlined head
-  ctx.fillStyle = outline;
-  ctx.fillRect(x - halfHS - 1, headTopPx - 1, headSz + 2, headSz + 2);
-  ctx.fillStyle = npc.skinColor;
-  ctx.fillRect(x - halfHS, headTopPx, headSz, headSz);
-
-  // Hair / Hat / Crown / Helmet by role (fast fillRect pixel silhouettes)
-  if (npc.role === 'emperor' || npc.role === 'monarch' || npc.role === 'royal') {
-    ctx.fillStyle = npc.hairColor;
-    ctx.fillRect(x - halfHS, headTopPx, headSz, 3);
-    ctx.fillStyle = '#6c4d1f';
-    ctx.fillRect(x - 5, headTopPx - 4, 10, 5);
-    ctx.fillStyle = '#efd06c';
-    ctx.fillRect(x - 4, headTopPx - 3, 8, 3);
-    ctx.fillRect(x - 4, headTopPx - 5, 2, 2);
-    ctx.fillRect(x - 1, headTopPx - 5, 2, 2);
-    ctx.fillRect(x + 2, headTopPx - 5, 2, 2);
-    ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(npc.facingLeft ? x + 2 : x - halfBW, bodyTop, 2, bodyH);
-  } else if (npc.role === 'soldier' || npc.role === 'guard') {
-    ctx.fillStyle = '#48525c';
-    ctx.fillRect(x - halfHS - 1, headTopPx - 1, headSz + 2, 5);
-    ctx.fillStyle = '#adb9c4';
-    ctx.fillRect(x - halfHS, headTopPx, headSz, 4);
-    ctx.fillStyle = '#c95244';
-    ctx.fillRect(x - 1, headTopPx - 4, 2, 3);
-    const sx = npc.facingLeft ? x - 7 : x + 6;
-    ctx.fillStyle = '#7c5636';
-    ctx.fillRect(sx, bodyTop - 7, 2, 19);
-    ctx.fillStyle = '#dbe6ef';
-    ctx.fillRect(sx - 1, bodyTop - 10, 4, 3);
-  } else if (npc.role === 'farmer') {
-    ctx.fillStyle = '#6c4d26';
-    ctx.fillRect(x - 7, headTopPx, 14, 3);
-    ctx.fillStyle = '#dab66a';
-    ctx.fillRect(x - 6, headTopPx + 1, 12, 2);
-    ctx.fillRect(x - 4, headTopPx - 2, 8, 3);
-  } else if (npc.role === 'cook') {
-    ctx.fillStyle = '#6c5c4c';
-    ctx.fillRect(x - 5, headTopPx - 4, 10, 5);
-    ctx.fillStyle = '#f2ece0';
-    ctx.fillRect(x - 4, headTopPx - 3, 8, 4);
-  } else if (npc.role === 'priest') {
-    ctx.fillStyle = '#e8cf78';
-    ctx.fillRect(x - 4, headTopPx - 1, 8, 2);
-    ctx.fillRect(x - 1, headTopPx - 4, 2, 3);
-  } else {
-    ctx.fillStyle = npc.hairColor;
-    ctx.fillRect(x - halfHS, headTopPx - 1, headSz, 4);
-    if (distLod === 0 && (season === 'Spring' || season === 'Sakura') && !isWinter && (npc.role === 'citizen' || npc.role === 'child')) {
-      ctx.fillStyle = season === 'Sakura' ? '#f9a8d4' : '#f2bcc8';
-      ctx.fillRect(x + 2, headTopPx - 1, 2, 2);
-    }
-  }
-
-  // Seasonal scarf / warm wrap accent
-  if (isWinter && npc.activity !== 'sleeping') {
-    ctx.fillStyle = npc.role === 'guard' || npc.role === 'soldier' ? '#a84744' : '#c97852';
-    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
-  } else if (season === 'Autumn' && npc.activity !== 'sleeping' && npc.role === 'citizen') {
-    ctx.fillStyle = '#c48942';
-    ctx.fillRect(x - halfBW, bodyTop, bodyW, 2);
-  }
-
-  // Expressive eyes (only full LOD)
-  if (distLod === 0) {
-    const ex = npc.facingLeft ? x - 2 : x + 1;
-    ctx.fillStyle = '#33241c';
-    ctx.fillRect(ex, headTopPx + Math.floor(headSz * 0.55), 2, 2);
-  }
-
-  // Visible handheld torch / lantern when outdoors at night!
-  if (npc.carryingTorch && npc.activity !== 'sleeping') {
-    const tx = npc.facingLeft ? x - 7 : x + 6;
-    const ty = bodyTop + 1;
-    ctx.fillStyle = '#6f4b2f';
-    ctx.fillRect(tx, ty, 2, 9);
-    const flick = distLod === 0 && Math.sin(animTime * 11 + npc.animTime) > 0 ? 1 : 0;
-    ctx.fillStyle = npc.faction === 'high_elf' ? '#7debd0' : npc.faction === 'dark_elf' ? '#c98ef2' : '#f2953f';
-    ctx.fillRect(tx - 1, ty - 3 - flick, 4, 4);
-    ctx.fillStyle = '#fff1bd';
-    ctx.fillRect(tx, ty - 2 - flick, 2, 2);
-  }
-
-  if (distLod === 1) return;
-
-  const headTop = headTopPx;
-  // Sleeping indicator
-  if (npc.activity === 'sleeping') {
-    ctx.font = 'bold 6px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#b8e0ff';
-    const zy = headTop - 5 - Math.round((animTime * 4) % 5);
-    ctx.fillText('zZ', x + 4, zy);
-  }
-
-  // Speech bubble (cached text width to eliminate per-frame measureText stalls!)
-  if (npc.speechText && npc.speechTimer && npc.speechTimer > 0) {
-    const text = npc.speechText.length > 28 ? npc.speechText.slice(0, 28) : npc.speechText;
-    ctx.font = '6px sans-serif';
-    let cachedW = _speechWidthCache.get(text);
-    if (cachedW === undefined) {
-      cachedW = Math.min(116, ctx.measureText(text).width + 8);
-      if (_speechWidthCache.size >= 64) _speechWidthCache.clear();
-      _speechWidthCache.set(text, cachedW);
-    }
-    const bx = Math.round(x - cachedW / 2);
-    const by = headTop - 19;
-    ctx.fillStyle = npc.activity === 'fleeing' ? '#ffe0e0' : 'rgba(255, 250, 235, 0.94)';
-    ctx.fillRect(bx, by, cachedW, 11);
-    ctx.strokeStyle = npc.activity === 'fleeing' ? '#b8322a' : '#4a311f';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(bx, by, cachedW, 11);
-    ctx.fillStyle = '#24140d';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, x, by + 8);
-  } else if (showLabel) {
-    // Anchor strictly to base sprite coordinate (no bob) and render 1 single cached name only
-    const baseLabelY = y - (isChild ? 21 : 25);
-    const labelY = baseLabelY + Math.round(labelOffsetY);
-    const nameColor =
-      npc.role === 'emperor' || npc.role === 'monarch'
-        ? '#ffe680'
-        : npc.role === 'guard' || npc.role === 'soldier'
-          ? '#ffb3a8'
-          : '#f0f8ff';
-    drawSingleNameLabel(ctx, npc.name, x, labelY, nameColor, 6);
-  }
+  s.facing = npc.facingLeft ? 'left' : moving ? 'right' : 'down';
+  s.moving = moving;
+  s.animTime = animTime;
+  s.phaseOffset = npc.animTime;
+  s.faction = npc.faction;
+  s.activity = npc.activity;
+  s.carryingTorch = npc.carryingTorch;
+  s.speechText = npc.speechText;
+  s.speechTimer = npc.speechTimer;
+  s.name = npc.name;
+  drawUnifiedVillagerSprite(
+    ctx,
+    s,
+    screenX,
+    Math.floor(screenY) + 3,
+    animTime,
+    isWinter,
+    showLabel,
+    distLod,
+    labelOffsetY,
+    season
+  );
 }
 
 export function getSettlementPopulationCounts(pop: WorldPopulationState | undefined): Record<string, number> {

@@ -484,6 +484,80 @@ export function createLivestockBarnInterior(
   };
 }
 
+export function createImperialCastleInterior(
+  id: string,
+  outdoorTx: number,
+  outdoorTy: number
+): HouseInterior {
+  const roomW = 14;
+  const roomH = 10;
+  const furniture: InteriorFurniture[] = [
+    { id: `${id}_lamp_1`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: true },
+    { id: `${id}_lamp_2`, kind: 'lamp', tx: 10, ty: 1, ownedByVillage: true, lit: true },
+    { id: `${id}_lamp_3`, kind: 'lamp', tx: 4, ty: 6, ownedByVillage: true, lit: true },
+    { id: `${id}_lamp_4`, kind: 'lamp', tx: 9, ty: 6, ownedByVillage: true, lit: true },
+    { id: `${id}_table_l`, kind: 'table', tx: 2, ty: 4, ownedByVillage: true },
+    { id: `${id}_table_r`, kind: 'table', tx: 11, ty: 4, ownedByVillage: true },
+    { id: `${id}_chest_royal`, kind: 'chest', tx: 11, ty: 2, chestId: `${id}_royal_vault`, ownedByVillage: true },
+  ];
+  return {
+    id,
+    name: 'Istana Aurelia — Aula Takhta',
+    ownerType: 'village',
+    ownerId: 'emp_capital',
+    houseType: 'imperial_castle',
+    outdoorTx,
+    outdoorTy,
+    roomW,
+    roomH,
+    level: 3,
+    furniture,
+    floorTint: '#c8bea8',
+    wallTint: '#594b3b',
+    culture: 'imperial',
+    socialTier: 'royal',
+    lampLit: true,
+    isTrespassRestricted: false,
+    interiorType: 'castle',
+  };
+}
+
+export function createImperialPrisonInterior(
+  id: string,
+  outdoorTx: number,
+  outdoorTy: number
+): HouseInterior {
+  const roomW = 12;
+  const roomH = 9;
+  const furniture: InteriorFurniture[] = [
+    { id: `${id}_bed_c1`, kind: 'bed_simple', tx: 1, ty: 2, ownedByVillage: true },
+    { id: `${id}_bed_c2`, kind: 'bed_simple', tx: 9, ty: 2, ownedByVillage: true },
+    { id: `${id}_desk_w`, kind: 'table', tx: 5, ty: 5, ownedByVillage: true },
+    { id: `${id}_lamp_p1`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: true, lit: true },
+    { id: `${id}_lamp_p2`, kind: 'lamp', tx: 8, ty: 1, ownedByVillage: true, lit: true },
+  ];
+  return {
+    id,
+    name: 'Penjara Kekaisaran — Blok Sel',
+    ownerType: 'village',
+    ownerId: 'emp_capital',
+    houseType: 'imperial_prison',
+    outdoorTx,
+    outdoorTy,
+    roomW,
+    roomH,
+    level: 1,
+    furniture,
+    floorTint: '#484f59',
+    wallTint: '#2b3038',
+    culture: 'imperial',
+    socialTier: 'common',
+    lampLit: true,
+    isTrespassRestricted: false,
+    interiorType: 'prison',
+  };
+}
+
 export function expandPlayerInterior(interior: HouseInterior): boolean {
   if (interior.ownerType !== 'player' || interior.level >= 3) return false;
   interior.level += 1;
@@ -980,6 +1054,192 @@ function getAbandonedRoomStaticCanvas(roomW: number, roomH: number, isNight: boo
   return c;
 }
 
+const specialRoomCache = new Map<string, HTMLCanvasElement>();
+
+function getCastleStaticCanvas(roomW: number, roomH: number, isNight: boolean): HTMLCanvasElement {
+  const key = `castle:${roomW}x${roomH}:${isNight ? 'n' : 'd'}`;
+  const cached = specialRoomCache.get(key);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = roomW * TILE_SIZE;
+  c.height = roomH * TILE_SIZE;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const wPx = c.width;
+  const hPx = c.height;
+
+  // Checkerboard polished marble floor
+  for (let ty = 1; ty < roomH; ty++) {
+    for (let tx = 0; tx < roomW; tx++) {
+      const px = tx * TILE_SIZE;
+      const py = ty * TILE_SIZE;
+      const isEdge = tx === 0 || tx === roomW - 1 || ty === roomH - 1;
+      if (isEdge && !(ty === roomH - 1 && tx === Math.floor(roomW / 2))) {
+        g.fillStyle = '#4f4134';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = '#d4b04c';
+        g.fillRect(px, py + 2, TILE_SIZE, 2);
+      } else {
+        const alt = (tx + ty) % 2 === 0;
+        g.fillStyle = alt ? '#e4dcc9' : '#c9bda4';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = 'rgba(255,255,255,0.14)';
+        g.fillRect(px + 2, py + 2, 10, 4);
+      }
+    }
+  }
+
+  // Grand North Wall with gilded arches & stained glass windows
+  g.fillStyle = '#5a4736';
+  g.fillRect(0, 0, wPx, TILE_SIZE + 8);
+  g.fillStyle = '#d4b04c';
+  g.fillRect(0, TILE_SIZE + 4, wPx, 3);
+  g.fillRect(0, 2, wPx, 2);
+  for (const wx of [2 * TILE_SIZE, (roomW - 3) * TILE_SIZE, Math.floor(roomW / 2 - 0.5) * TILE_SIZE]) {
+    g.fillStyle = '#d4b04c';
+    g.fillRect(wx - 2, 6, 36, 26);
+    g.fillStyle = isNight ? '#1e2c52' : '#7ac0e8';
+    g.fillRect(wx + 2, 9, 28, 20);
+    g.fillStyle = '#ffe58f';
+    g.fillRect(wx + 14, 9, 4, 20);
+    g.fillRect(wx + 2, 18, 28, 3);
+  }
+
+  // Royal Crimson Carpet Runner leading up to Throne Dais
+  const midX = Math.floor(roomW / 2) * TILE_SIZE;
+  g.fillStyle = '#8b1e24';
+  g.fillRect(midX - 24, TILE_SIZE + 14, 48, hPx - TILE_SIZE * 2 - 14);
+  g.fillStyle = '#f2c961';
+  g.fillRect(midX - 24, TILE_SIZE + 14, 3, hPx - TILE_SIZE * 2 - 14);
+  g.fillRect(midX + 21, TILE_SIZE + 14, 3, hPx - TILE_SIZE * 2 - 14);
+  g.fillRect(midX - 20, TILE_SIZE + 14, 40, 2);
+
+  // Elevated Golden Throne Dais
+  g.fillStyle = '#735a42';
+  g.fillRect(midX - 42, TILE_SIZE + 6, 84, 34);
+  g.fillStyle = '#d4b04c';
+  g.fillRect(midX - 42, TILE_SIZE + 6, 84, 3);
+  g.fillRect(midX - 18, TILE_SIZE + 2, 36, 28);
+  g.fillStyle = '#a31f27';
+  g.fillRect(midX - 14, TILE_SIZE + 6, 28, 20);
+  g.fillStyle = '#ffe58f';
+  g.fillRect(midX - 6, TILE_SIZE + 2, 12, 5);
+
+  // Side Royal Banners & Marble Columns
+  for (const bx of [1.6 * TILE_SIZE, (roomW - 2.6) * TILE_SIZE]) {
+    g.fillStyle = '#8b1e24';
+    g.fillRect(bx, TILE_SIZE + 8, 20, 34);
+    g.fillStyle = '#f2c961';
+    g.fillRect(bx + 8, TILE_SIZE + 14, 4, 16);
+    g.fillRect(bx + 4, TILE_SIZE + 18, 12, 4);
+  }
+  for (const [cx, cy] of [
+    [3.5 * TILE_SIZE, 3.2 * TILE_SIZE],
+    [(roomW - 4.5) * TILE_SIZE, 3.2 * TILE_SIZE],
+    [3.5 * TILE_SIZE, 6.2 * TILE_SIZE],
+    [(roomW - 4.5) * TILE_SIZE, 6.2 * TILE_SIZE],
+  ]) {
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    g.fillRect(cx + 2, cy + 20, 24, 8);
+    g.fillStyle = '#d8d0bc';
+    g.fillRect(cx + 4, cy - 12, 20, 34);
+    g.fillStyle = '#f2ebdb';
+    g.fillRect(cx + 6, cy - 10, 6, 30);
+    g.fillStyle = '#d4b04c';
+    g.fillRect(cx + 2, cy - 14, 24, 5);
+    g.fillRect(cx + 2, cy + 18, 24, 5);
+  }
+
+  specialRoomCache.set(key, c);
+  return c;
+}
+
+function getPrisonStaticCanvas(roomW: number, roomH: number, isNight: boolean): HTMLCanvasElement {
+  const key = `prison:${roomW}x${roomH}:${isNight ? 'n' : 'd'}`;
+  const cached = specialRoomCache.get(key);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = roomW * TILE_SIZE;
+  c.height = roomH * TILE_SIZE;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const wPx = c.width;
+
+  // Cold rough flagstone floor
+  for (let ty = 1; ty < roomH; ty++) {
+    for (let tx = 0; tx < roomW; tx++) {
+      const px = tx * TILE_SIZE;
+      const py = ty * TILE_SIZE;
+      const isEdge = tx === 0 || tx === roomW - 1 || ty === roomH - 1;
+      if (isEdge && !(ty === roomH - 1 && tx === Math.floor(roomW / 2))) {
+        g.fillStyle = '#252a31';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = '#181c21';
+        g.fillRect(px, py + 14, TILE_SIZE, 2);
+      } else {
+        const alt = (tx + ty) % 2 === 0;
+        g.fillStyle = alt ? '#4d5561' : '#404752';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        g.fillRect(px, py + 15, TILE_SIZE, 1);
+        g.fillRect(px + 15, py, 1, 16);
+      }
+    }
+  }
+
+  // Heavy Stone North Wall with Iron-Barred High Windows
+  g.fillStyle = '#262b33';
+  g.fillRect(0, 0, wPx, TILE_SIZE + 6);
+  g.fillStyle = '#191d22';
+  g.fillRect(0, TILE_SIZE + 2, wPx, 4);
+  for (const wx of [1.5 * TILE_SIZE, (roomW - 2.5) * TILE_SIZE]) {
+    g.fillStyle = '#14171c';
+    g.fillRect(wx, 8, 28, 18);
+    g.fillStyle = isNight ? '#1b263b' : '#647d96';
+    g.fillRect(wx + 2, 10, 24, 14);
+    g.fillStyle = '#14171c';
+    g.fillRect(wx + 8, 10, 2, 14);
+    g.fillRect(wx + 16, 10, 2, 14);
+    g.fillRect(wx + 2, 16, 24, 2);
+  }
+
+  // Separate Left & Right Iron-Barred Cell Wings
+  const drawCellWing = (startTx: number, endTx: number) => {
+    const x1 = startTx * TILE_SIZE;
+    const w = (endTx - startTx + 1) * TILE_SIZE;
+    const yBar = 3.5 * TILE_SIZE;
+    g.fillStyle = 'rgba(0,0,0,0.24)';
+    g.fillRect(x1, TILE_SIZE + 6, w, yBar - TILE_SIZE);
+    // Horizontal iron rails
+    g.fillStyle = '#1f2329';
+    g.fillRect(x1, yBar, w, 5);
+    g.fillRect(x1, yBar + 16, w, 4);
+    // Vertical iron bars
+    for (let bx = x1 + 4; bx < x1 + w; bx += 12) {
+      g.fillStyle = '#606a78';
+      g.fillRect(bx, yBar - 28, 3, 48);
+      g.fillStyle = '#1b1f24';
+      g.fillRect(bx + 3, yBar - 28, 1, 48);
+    }
+    // Cell floor drain grate
+    g.fillStyle = '#1e2228';
+    g.fillRect(x1 + 26, 2.2 * TILE_SIZE, 16, 10);
+    g.fillStyle = '#383e47';
+    g.fillRect(x1 + 28, 2.2 * TILE_SIZE + 2, 2, 6);
+    g.fillRect(x1 + 33, 2.2 * TILE_SIZE + 2, 2, 6);
+    g.fillRect(x1 + 38, 2.2 * TILE_SIZE + 2, 2, 6);
+  };
+  drawCellWing(1, 3);
+  drawCellWing(roomW - 4, roomW - 2);
+
+  // Guard Inspection Corridor Mat
+  g.fillStyle = '#5c4b3b';
+  g.fillRect(Math.floor(roomW / 2) * TILE_SIZE - 16, 5.2 * TILE_SIZE, 32, 3 * TILE_SIZE - 6);
+
+  specialRoomCache.set(key, c);
+  return c;
+}
+
 export function renderHouseInterior(
   ctx: CanvasRenderingContext2D,
   canvasW: number,
@@ -1022,7 +1282,13 @@ export function renderHouseInterior(
   ctx.fillStyle = '#0d0908';
   ctx.fillRect(-10, -10, roomWpx + 20, roomHpx + 20);
 
-  if (isAbandonedRoom) {
+  const isCastleRoom = interior.interiorType === 'castle';
+  const isPrisonRoom = interior.interiorType === 'prison';
+  if (isCastleRoom) {
+    ctx.drawImage(getCastleStaticCanvas(interior.roomW, interior.roomH, isNight), 0, 0);
+  } else if (isPrisonRoom) {
+    ctx.drawImage(getPrisonStaticCanvas(interior.roomW, interior.roomH, isNight), 0, 0);
+  } else if (isAbandonedRoom) {
     // Ultra-lightweight single drawImage blit from cached offscreen abandoned room base
     ctx.drawImage(getAbandonedRoomStaticCanvas(interior.roomW, interior.roomH, isNight, pal), 0, 0);
   } else {
@@ -1182,9 +1448,8 @@ export function renderHouseInterior(
     });
   }
 
-  const snapScale = scale * dpr;
-  const pX = Math.round((playerRenderX ?? player.x) * snapScale) / snapScale;
-  const pY = Math.round((playerRenderY ?? player.y) * snapScale) / snapScale;
+  const pX = Math.floor(playerRenderX ?? player.x);
+  const pY = Math.floor(playerRenderY ?? player.y);
   drawables.push({
     y: pY,
     draw: () =>
@@ -1202,7 +1467,7 @@ export function renderHouseInterior(
         player.sitting,
         false,
         false,
-        false
+        true
       ),
   });
 

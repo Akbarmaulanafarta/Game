@@ -122,9 +122,13 @@ function drawOval(
   ctx.fillStyle = col;
   const w = Math.max(1, Math.round(rx * 2));
   const h = Math.max(1, Math.round(ry * 2));
-  const x = Math.round(cx - w * 0.5);
-  const y = Math.round(cy - h * 0.5);
-  if (w >= 6 && h >= 5) {
+  const x = Math.floor(cx - w * 0.5);
+  const y = Math.floor(cy - h * 0.5);
+  if (w >= 12 && h >= 8) {
+    ctx.fillRect(x + 2, y, w - 4, h);
+    ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
+    ctx.fillRect(x, y + 2, w, h - 4);
+  } else if (w >= 5 && h >= 4) {
     ctx.fillRect(x + 1, y, w - 2, h);
     ctx.fillRect(x, y + 1, w, h - 2);
   } else {
@@ -138,22 +142,33 @@ function fillRoundRect(
   y: number,
   w: number,
   h: number,
-  _r: number,
+  r: number,
   fill: string,
   stroke?: string,
   lineWidth = 1.1
 ) {
-  const rx = Math.round(x);
-  const ry = Math.round(y);
+  const rx = Math.floor(x);
+  const ry = Math.floor(y);
   const rw = Math.max(1, Math.round(w));
   const rh = Math.max(1, Math.round(h));
+  const roundCorners = r >= 1.5 && rw >= 5 && rh >= 5;
   if (stroke) {
     const pad = Math.max(1, Math.round(lineWidth));
     ctx.fillStyle = stroke;
-    ctx.fillRect(rx - pad, ry - pad, rw + pad * 2, rh + pad * 2);
+    if (roundCorners) {
+      ctx.fillRect(rx - pad + 1, ry - pad, rw + pad * 2 - 2, rh + pad * 2);
+      ctx.fillRect(rx - pad, ry - pad + 1, rw + pad * 2, rh + pad * 2 - 2);
+    } else {
+      ctx.fillRect(rx - pad, ry - pad, rw + pad * 2, rh + pad * 2);
+    }
   }
   ctx.fillStyle = fill;
-  ctx.fillRect(rx, ry, rw, rh);
+  if (roundCorners) {
+    ctx.fillRect(rx + 1, ry, rw - 2, rh);
+    ctx.fillRect(rx, ry + 1, rw, rh - 2);
+  } else {
+    ctx.fillRect(rx, ry, rw, rh);
+  }
 }
 
 function drawGrassTile(variant: number, palette: string[], seedOffset: number): HTMLCanvasElement {
@@ -3298,99 +3313,275 @@ export function drawVillageBuilding(
   isNight: boolean,
   hpRatio = 1
 ): void {
+  const bx = Math.floor(cx);
+  const by = Math.floor(footY);
   ctx.save();
-  ctx.translate(Math.round(cx), Math.round(footY));
+  ctx.translate(bx, by);
 
   if (type === 'well') {
-    px(ctx, -14, -10, 28, 12, '#6d7573');
-    px(ctx, -11, -12, 22, 6, '#8f9996');
-    px(ctx, -8, -10, 16, 4, '#2f7db3');
-    px(ctx, -12, -26, 3, 16, '#5c3c20');
-    px(ctx, 9, -26, 3, 16, '#5c3c20');
-    px(ctx, -15, -30, 30, 6, '#8f4c34');
+    // Ground contact shadow
+    drawOval(ctx, 1, -1, 16, 6, 'rgba(24, 30, 26, 0.3)');
+    // Rounded stone well base with mortar courses
+    drawOval(ctx, 0, -4, 15, 7, OUTLINE_STONE);
+    drawOval(ctx, 0, -5, 13.5, 6, '#7b8486');
+    drawOval(ctx, 0, -7, 13, 5.5, '#9ea7a8');
+    // Subtle stone block ticks around rim
+    px(ctx, -9, -4, 1, 4, '#565e61');
+    px(ctx, -2, -2, 1, 4, '#565e61');
+    px(ctx, 6, -3, 1, 4, '#565e61');
+    // Deep shimmering water pool
+    drawOval(ctx, 0, -7, 9.5, 3.8, '#1e4f73');
+    drawOval(ctx, -1, -7.5, 7, 2.4, '#3687bd');
+    px(ctx, -4, -9, 4, 1, '#9ad9ff');
+    px(ctx, 2, -7, 2, 1, '#7cc2f0');
+    // Timber posts + cross braces + windlass rope
+    px(ctx, -12, -27, 3, 20, '#3a2416');
+    px(ctx, -11, -26, 2, 18, '#6e4728');
+    px(ctx, -11, -26, 1, 18, '#8f603a');
+    px(ctx, 9, -27, 3, 20, '#3a2416');
+    px(ctx, 10, -26, 2, 18, '#5c3a20');
+    px(ctx, -10, -18, 20, 2, '#4f311b');
+    px(ctx, -1, -18, 1, 9, '#c7b085');
+    px(ctx, -2, -10, 4, 3, '#754e2c');
+    // Pitched shingled well roof
+    px(ctx, -16, -29, 32, 3, OUTLINE_WARM);
+    px(ctx, -15, -28, 30, 2, '#753929');
+    px(ctx, -13, -31, 26, 3, '#964c37');
+    px(ctx, -9, -34, 18, 3, '#ad5b42');
+    px(ctx, -4, -36, 8, 2, '#c47154');
+    // Roof ridge line highlight
+    px(ctx, -13, -29, 13, 1, '#b8684e');
     ctx.restore();
     return;
   }
 
-  // Stage 0: Foundation & stakes
+  // Stage 0: Stone foundation & timber stakes
   if (stage <= 0) {
-    px(ctx, -20, -12, 40, 14, '#7d7569');
-    px(ctx, -18, -10, 36, 10, '#9e927f');
-    px(ctx, -20, -16, 3, 16, '#6e4522');
-    px(ctx, 17, -16, 3, 16, '#6e4522');
+    drawOval(ctx, 1, -2, 22, 6, 'rgba(24, 30, 26, 0.24)');
+    px(ctx, -21, -12, 42, 13, OUTLINE_STONE);
+    px(ctx, -20, -11, 40, 11, '#7e776b');
+    px(ctx, -18, -9, 36, 8, '#a19683');
+    px(ctx, -9, -9, 1, 8, '#6e675c');
+    px(ctx, 3, -9, 1, 8, '#6e675c');
+    px(ctx, -18, -4, 36, 1, '#70685d');
+    px(ctx, -21, -17, 4, 17, '#3a2416');
+    px(ctx, -20, -16, 2, 15, '#7a4e2a');
+    px(ctx, 17, -17, 4, 17, '#3a2416');
+    px(ctx, 18, -16, 2, 15, '#7a4e2a');
     ctx.restore();
     return;
   }
 
-  const roofCol =
-    type === 'blacksmith_workshop' || type === 'blacksmith_house'
-      ? '#4d5259'
-      : type === 'guard_tower' || type === 'guard_house'
-        ? '#5e6b73'
-        : type === 'market'
-          ? '#b8423c'
-          : type === 'merchant_house'
-            ? '#7a4b75'
-            : type === 'community_hall'
-              ? '#3d5c8c'
-              : type === 'farmer_house'
-                ? '#5c8c42'
-                : type === 'stone_house'
-                  ? '#68737d'
-                  : '#9e4733';
-
-  const wallCol =
+  const isStone =
     type === 'blacksmith_workshop' ||
     type === 'blacksmith_house' ||
     type === 'guard_tower' ||
     type === 'guard_house' ||
-    type === 'stone_house'
-      ? '#8c9491'
-      : '#d9ba8f';
-  const h = type === 'guard_tower' ? 46 : type === 'community_hall' ? 36 : 28;
+    type === 'stone_house';
 
-  // Stage 1: Timber frame
+  const roofCol =
+    type === 'blacksmith_workshop' || type === 'blacksmith_house'
+      ? '#4c545e'
+      : type === 'guard_tower' || type === 'guard_house'
+        ? '#586975'
+        : type === 'market'
+          ? '#b33f3b'
+          : type === 'merchant_house'
+            ? '#7c4b78'
+            : type === 'community_hall'
+              ? '#3b5d8f'
+              : type === 'farmer_house'
+                ? '#648f45'
+                : type === 'stone_house'
+                  ? '#577087'
+                  : '#a34a38';
+  const roofHi = adjustHex(roofCol, 1.2);
+  const roofDk = adjustHex(roofCol, 0.72);
+  const wallCol = isStone ? '#959d9e' : '#dfbe93';
+  const wallHi = isStone ? '#aeb7b8' : '#edd2ac';
+  const wallShade = isStone ? '#747d80' : '#be9c72';
+  const trimWood = isStone ? '#4c5256' : '#633e22';
+  const trimHi = isStone ? '#666e73' : '#855834';
+  const h = type === 'guard_tower' ? 46 : type === 'community_hall' ? 36 : 30;
+  const hw = type === 'community_hall' ? 23 : type === 'guard_tower' ? 18 : 21;
+
+  // Ground contact shadow
+  drawOval(ctx, 2, -1, hw + 5, 6, 'rgba(24, 30, 26, 0.3)');
+
+  // Stage 1: Timber frame with cross-bracing
   if (stage === 1) {
-    px(ctx, -20, -10, 40, 12, '#7d7569');
-    px(ctx, -19, -h, 3, h, '#6e4522');
-    px(ctx, 16, -h, 3, h, '#6e4522');
-    px(ctx, -19, -h, 38, 3, '#8c5a32');
-    px(ctx, -19, -Math.round(h / 2), 38, 2, '#8c5a32');
+    px(ctx, -hw, -10, hw * 2, 11, OUTLINE_STONE);
+    px(ctx, -hw + 1, -9, hw * 2 - 2, 9, '#857d70');
+    px(ctx, -hw + 1, -h, 4, h, OUTLINE_WARM);
+    px(ctx, -hw + 2, -h + 1, 2, h - 2, '#855630');
+    px(ctx, hw - 5, -h, 4, h, OUTLINE_WARM);
+    px(ctx, hw - 4, -h + 1, 2, h - 2, '#6b4324');
+    px(ctx, -hw + 1, -h, hw * 2 - 2, 3, OUTLINE_WARM);
+    px(ctx, -hw + 2, -h + 1, hw * 2 - 4, 2, '#966138');
+    px(ctx, -hw + 1, -Math.floor(h * 0.5), hw * 2 - 2, 2, '#7d4f2b');
+    px(ctx, -2, -h + 2, 3, h - 4, '#6e4522');
     ctx.restore();
     return;
   }
 
-  // Stage 2+: Walls + Door
-  px(ctx, -20, -h, 40, h, '#2b1b12');
-  px(ctx, -18, -h + 2, 36, h - 2, wallCol);
-  px(ctx, -5, -14, 10, 14, '#59361d');
-  px(ctx, 2, -8, 2, 2, '#e8c45f');
+  // Stage 2+: Stone plinth + Shaded textured walls + Corner timber posts
+  px(ctx, -hw, -h, hw * 2, h, OUTLINE_WARM);
+  px(ctx, -hw + 1, -h + 1, hw * 2 - 2, h - 2, wallCol);
+  // Subtle left sunlit highlight & right wall shade
+  px(ctx, -hw + 2, -h + 2, Math.floor(hw * 0.55), h - 8, wallHi);
+  px(ctx, hw - 8, -h + 2, 6, h - 8, wallShade);
+  // Wall texture courses (stone blocks or horizontal timber planks)
+  ctx.fillStyle = isStone ? 'rgba(42, 48, 52, 0.2)' : 'rgba(92, 58, 30, 0.16)';
+  for (let wy = -h + 6; wy < -7; wy += 5) {
+    ctx.fillRect(-hw + 2, wy, hw * 2 - 4, 1);
+  }
+  if (isStone) {
+    ctx.fillStyle = 'rgba(42, 48, 52, 0.18)';
+    for (let wy = -h + 6; wy < -7; wy += 10) {
+      for (let wx = -hw + 6; wx < hw - 5; wx += 9) {
+        ctx.fillRect(wx, wy, 1, 5);
+        ctx.fillRect(wx + 4, wy + 5, 1, 5);
+      }
+    }
+  }
+  // Stone plinth foundation band along bottom
+  px(ctx, -hw, -6, hw * 2, 6, OUTLINE_STONE);
+  px(ctx, -hw + 1, -5, hw * 2 - 2, 4, '#7d8587');
+  px(ctx, -hw + 1, -5, hw * 2 - 2, 1, '#a0a8aa');
+  for (let sx = -hw + 7; sx < hw - 3; sx += 7) {
+    px(ctx, sx, -5, 1, 4, '#565e61');
+  }
+  // Corner timber framing posts
+  px(ctx, -hw + 1, -h + 1, 3, h - 6, trimWood);
+  px(ctx, -hw + 1, -h + 1, 1, h - 6, trimHi);
+  px(ctx, hw - 4, -h + 1, 3, h - 6, trimWood);
+  // Half-timber mid beam on plaster houses
+  if (!isStone && stage >= 3) {
+    px(ctx, -hw + 2, -h + 7, hw * 2 - 4, 2, trimWood);
+  }
+  // Under-eaves shadow strip
+  if (stage >= 3) {
+    px(ctx, -hw + 1, -h + 1, hw * 2 - 2, 3, 'rgba(34, 20, 14, 0.34)');
+  }
 
-  // Windows (glowing warm yellow at night!)
-  const winCol = isNight && stage >= 4 ? '#ffda66' : '#5e88a6';
-  px(ctx, -14, -h + 10, 7, 7, '#382416');
-  px(ctx, -13, -h + 11, 5, 5, winCol);
-  px(ctx, 7, -h + 10, 7, 7, '#382416');
-  px(ctx, 8, -h + 11, 5, 5, winCol);
+  // Arched recessed wooden door + threshold step + brass knob
+  const dw = type === 'community_hall' ? 12 : 10;
+  const dh = type === 'community_hall' ? 17 : 15;
+  px(ctx, -Math.floor(dw / 2) - 1, -dh - 1, dw + 2, dh + 1, OUTLINE_WARM);
+  px(ctx, -Math.floor(dw / 2) + 1, -dh - 2, dw - 2, 2, OUTLINE_WARM);
+  px(ctx, -Math.floor(dw / 2), -dh, dw, dh, '#59361c');
+  px(ctx, -Math.floor(dw / 2) + 1, -dh - 1, dw - 2, dh, '#6b4223');
+  px(ctx, -Math.floor(dw / 2) + 1, -dh, 3, dh - 1, '#855632');
+  px(ctx, 0, -dh + 1, 1, dh - 2, '#3d2412');
+  px(ctx, 2, -7, 2, 2, '#ebc865');
+  // Door stone threshold step
+  px(ctx, -Math.floor(dw / 2) - 2, -1, dw + 4, 2, '#9fa8aa');
+  px(ctx, -Math.floor(dw / 2) - 2, 0, dw + 4, 1, '#687173');
 
-  // Stage 3+: Roof
+  // Mullioned windows with sills, shutters & warm night glow halo
+  const winGlow = isNight && stage >= 4;
+  const winBase = winGlow ? '#ffda6b' : '#5884a3';
+  const winPaneHi = winGlow ? '#fff4c4' : '#8cb9d9';
+  const winOffsets = type === 'guard_tower' ? [-11, 4] : [-hw + 5, hw - 13];
+  const winY = -h + (type === 'guard_tower' ? 15 : 10);
+  for (const wx of winOffsets) {
+    if (winGlow) {
+      drawOval(ctx, wx + 4, winY + 4, 9, 8, 'rgba(255, 204, 92, 0.22)');
+    }
+    // Side shutters
+    px(ctx, wx - 2, winY, 2, 8, adjustHex(roofCol, 0.86));
+    px(ctx, wx + 8, winY, 2, 8, adjustHex(roofCol, 0.72));
+    // Window frame
+    px(ctx, wx - 1, winY - 1, 10, 10, OUTLINE_WARM);
+    px(ctx, wx, winY, 8, 8, winBase);
+    px(ctx, wx + 1, winY + 1, 3, 3, winPaneHi);
+    // Crossbar mullions
+    px(ctx, wx + 3, winY, 1, 8, '#54351e');
+    px(ctx, wx, winY + 3, 8, 1, '#54351e');
+    // Sill
+    px(ctx, wx - 2, winY + 8, 12, 2, trimHi);
+    // Cozy flower box on homes
+    if (!isStone && (type === 'farmer_house' || type === 'merchant_house' || type === 'small_house')) {
+      px(ctx, wx - 1, winY + 9, 10, 3, '#6e4524');
+      px(ctx, wx + 1, winY + 7, 2, 2, '#5a9942');
+      px(ctx, wx + 4, winY + 7, 2, 2, '#e86f78');
+      px(ctx, wx + 7, winY + 7, 2, 2, '#f4d35e');
+    }
+  }
+
+  // Stage 3+: Shingled pitched gable roof with ridge cap & warm outline
   if (stage === 3) {
-    px(ctx, -22, -h - 8, 44, 9, '#7a5230');
-    px(ctx, -16, -h - 14, 32, 7, adjustHex(roofCol, 0.9));
+    px(ctx, -hw - 3, -h - 8, hw * 2 + 6, 9, OUTLINE_WARM);
+    px(ctx, -hw - 2, -h - 7, hw * 2 + 4, 7, '#7a5230');
+    px(ctx, -hw + 3, -h - 14, hw * 2 - 6, 8, OUTLINE_WARM);
+    px(ctx, -hw + 4, -h - 13, hw * 2 - 8, 6, roofDk);
+    px(ctx, -hw + 4, -h - 13, hw - 4, 5, roofCol);
   } else {
-    px(ctx, -24, -h - 7, 48, 9, adjustHex(roofCol, 0.78));
-    px(ctx, -20, -h - 13, 40, 8, roofCol);
-    px(ctx, -14, -h - 18, 28, 6, adjustHex(roofCol, 1.18));
+    const rw = hw + 5;
+    // Outer silhouette outline
+    px(ctx, -rw, -h - 6, rw * 2, 8, OUTLINE_WARM);
+    px(ctx, -rw + 3, -h - 11, rw * 2 - 6, 6, OUTLINE_WARM);
+    px(ctx, -rw + 6, -h - 16, rw * 2 - 12, 6, OUTLINE_WARM);
+    px(ctx, -rw + 10, -h - 20, rw * 2 - 20, 5, OUTLINE_WARM);
+    // Right-shaded / base slope
+    px(ctx, -rw + 1, -h - 5, rw * 2 - 2, 6, roofDk);
+    px(ctx, -rw + 4, -h - 10, rw * 2 - 8, 5, roofCol);
+    px(ctx, -rw + 7, -h - 15, rw * 2 - 14, 5, roofCol);
+    px(ctx, -rw + 11, -h - 19, rw * 2 - 22, 4, roofHi);
+    // Sunlit left slope highlight
+    px(ctx, -rw + 1, -h - 5, rw - 1, 5, roofCol);
+    px(ctx, -rw + 4, -h - 10, rw - 4, 5, roofHi);
+    px(ctx, -rw + 7, -h - 15, rw - 7, 4, roofHi);
+    // Shingle course notch lines
+    ctx.fillStyle = 'rgba(30, 18, 12, 0.24)';
+    for (let sx = -rw + 5; sx < rw - 3; sx += 5) {
+      ctx.fillRect(sx, -h - 3, 1, 4);
+      if (Math.abs(sx) < rw - 5) ctx.fillRect(sx + 2, -h - 8, 1, 4);
+      if (Math.abs(sx) < rw - 8) ctx.fillRect(sx, -h - 13, 1, 4);
+    }
+    // Crisp eaves beam & ridge cap highlight
+    px(ctx, -rw + 1, -h, rw * 2 - 2, 2, adjustHex(roofCol, 0.58));
+    px(ctx, -rw + 11, -h - 19, rw * 2 - 22, 1, '#f4e6d2');
+
+    // Type-specific architectural silhouettes
     if (type === 'blacksmith_workshop' || type === 'blacksmith_house' || type === 'community_hall') {
-      px(ctx, 10, -h - 24, 6, 12, '#4d5259');
+      px(ctx, 8, -h - 27, 8, 13, OUTLINE_STONE);
+      px(ctx, 9, -h - 26, 6, 11, '#5d656b');
+      px(ctx, 9, -h - 26, 2, 11, '#7c858c');
+      px(ctx, 7, -h - 28, 10, 3, OUTLINE_STONE);
+      px(ctx, 8, -h - 27, 8, 2, '#7c858c');
+      if (type === 'blacksmith_workshop') {
+        px(ctx, 10, -h - 29, 4, 1, '#f59c42');
+      }
     }
     if (type === 'guard_tower' || type === 'guard_house') {
-      px(ctx, -2, -h - 26, 2, 10, '#5e3c20');
-      px(ctx, 0, -h - 26, 10, 6, '#e04f48');
+      // Stone crenelated battlements along top
+      for (let cx2 = -hw + 2; cx2 < hw - 2; cx2 += 7) {
+        px(ctx, cx2, -h - 22, 5, 4, OUTLINE_STONE);
+        px(ctx, cx2 + 1, -h - 21, 3, 2, '#8b979e');
+      }
+      // Flagpole + waving red pennant
+      px(ctx, -2, -h - 33, 2, 13, '#47301e');
+      px(ctx, 0, -h - 32, 11, 6, '#361a18');
+      px(ctx, 0, -h - 31, 10, 4, '#d94c45');
+      px(ctx, 2, -h - 30, 5, 2, '#f49a6e');
     }
     if (type === 'market') {
-      px(ctx, -22, -h - 5, 11, 5, '#f2ead3');
-      px(ctx, 0, -h - 5, 11, 5, '#f2ead3');
+      // Striped red-and-cream scalloped awning + small produce crates
+      for (let ax = -hw - 1; ax < hw + 1; ax += 6) {
+        px(ctx, ax, -h - 4, 3, 6, '#f7efe0');
+        px(ctx, ax + 3, -h - 4, 3, 6, '#c4413b');
+      }
+      px(ctx, -hw - 2, -h + 2, hw * 2 + 4, 1, '#5e231e');
+      px(ctx, -hw - 4, -7, 8, 7, OUTLINE_WARM);
+      px(ctx, -hw - 3, -6, 6, 5, '#9e6f40');
+      px(ctx, -hw - 2, -7, 2, 2, '#e04f48');
+      px(ctx, -hw + 1, -7, 2, 2, '#f0c441');
+    }
+    if (type === 'community_hall') {
+      // Small royal crest emblem over the door
+      px(ctx, -3, -dh - 8, 6, 6, '#243a5e');
+      px(ctx, -2, -dh - 7, 4, 4, '#f0cc66');
     }
   }
 
@@ -3404,8 +3595,8 @@ export function drawVillageBuilding(
       px(ctx, 4, -h - 8, 6, 4, 'rgba(30,24,22,0.55)');
     }
     // Small HP bar above damaged building
-    px(ctx, -16, -h - 25, 32, 4, '#241a14');
-    px(ctx, -15, -h - 24, Math.max(1, Math.round(30 * Math.max(0, hpRatio))), 2, hpRatio < 0.4 ? '#e04f48' : '#f2c14e');
+    px(ctx, -16, -h - 32, 32, 4, '#241a14');
+    px(ctx, -15, -h - 31, Math.max(1, Math.round(30 * Math.max(0, hpRatio))), 2, hpRatio < 0.4 ? '#e04f48' : '#f2c14e');
   }
 
   ctx.restore();
@@ -3742,6 +3933,84 @@ export function drawAnimalSprite(
   ctx.restore();
 }
 
+// Cached pixel-art crescent slash arc canvases (zero per-frame GC allocations)
+let cachedSlashArcs: HTMLCanvasElement[] | null = null;
+function getCachedSlashArcs(): HTMLCanvasElement[] {
+  if (cachedSlashArcs) return cachedSlashArcs;
+  const makeFrame = (phase: 0 | 1 | 2): HTMLCanvasElement => {
+    const c = document.createElement('canvas');
+    c.width = 40;
+    c.height = 44;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    if (phase === 0) {
+      // Peak wide bright crescent arc (pointing right, origin around (6, 22))
+      // Outer cyan-blue energy halo
+      px(g, 14, 3, 6, 2, 'rgba(110, 215, 255, 0.72)');
+      px(g, 19, 5, 7, 2, 'rgba(110, 215, 255, 0.80)');
+      px(g, 24, 7, 6, 3, 'rgba(110, 215, 255, 0.85)');
+      px(g, 28, 10, 5, 4, 'rgba(110, 215, 255, 0.88)');
+      px(g, 30, 14, 5, 5, 'rgba(110, 215, 255, 0.90)');
+      px(g, 31, 19, 5, 7, 'rgba(110, 215, 255, 0.92)');
+      px(g, 30, 26, 5, 5, 'rgba(110, 215, 255, 0.88)');
+      px(g, 28, 31, 5, 4, 'rgba(110, 215, 255, 0.82)');
+      px(g, 23, 35, 6, 3, 'rgba(110, 215, 255, 0.74)');
+      px(g, 17, 38, 6, 2, 'rgba(110, 215, 255, 0.60)');
+      // Mid pale steel-ice sweep
+      px(g, 17, 4, 5, 2, '#c8f1ff');
+      px(g, 22, 6, 5, 2, '#d9f6ff');
+      px(g, 26, 8, 4, 3, '#dcf8ff');
+      px(g, 29, 11, 4, 4, '#e3f9ff');
+      px(g, 31, 15, 4, 5, '#e8fbff');
+      px(g, 32, 20, 4, 6, '#e8fbff');
+      px(g, 30, 26, 4, 5, '#dcf8ff');
+      px(g, 27, 31, 4, 3, '#c8f1ff');
+      px(g, 22, 34, 5, 2, '#b6e8ff');
+      px(g, 17, 36, 4, 2, '#9edcff');
+      // Razor-sharp pure white inner core
+      px(g, 21, 7, 4, 1, '#ffffff');
+      px(g, 25, 8, 3, 2, '#ffffff');
+      px(g, 28, 10, 3, 4, '#ffffff');
+      px(g, 30, 14, 3, 5, '#ffffff');
+      px(g, 31, 19, 3, 7, '#ffffff');
+      px(g, 29, 26, 3, 4, '#ffffff');
+      px(g, 26, 30, 3, 3, '#f0fcff');
+      px(g, 21, 33, 4, 2, '#dcf8ff');
+      // Trailing crisp pixel speed streaks & sparks
+      px(g, 12, 6, 3, 1, 'rgba(220, 248, 255, 0.72)');
+      px(g, 20, 11, 2, 1, 'rgba(255, 255, 255, 0.85)');
+      px(g, 24, 17, 2, 1, 'rgba(255, 255, 255, 0.8)');
+      px(g, 23, 27, 2, 1, 'rgba(210, 245, 255, 0.75)');
+      px(g, 14, 35, 2, 1, 'rgba(200, 240, 255, 0.6)');
+      px(g, 36, 17, 2, 2, '#ffffff');
+      px(g, 34, 29, 2, 2, '#d9f6ff');
+    } else if (phase === 1) {
+      // Mid-fade dissipating crescent (thinner, slightly pushed outward)
+      px(g, 21, 6, 5, 2, 'rgba(135, 224, 255, 0.56)');
+      px(g, 26, 8, 4, 3, 'rgba(170, 238, 255, 0.64)');
+      px(g, 29, 11, 4, 4, 'rgba(210, 246, 255, 0.7)');
+      px(g, 31, 15, 3, 6, 'rgba(235, 252, 255, 0.72)');
+      px(g, 32, 21, 3, 5, 'rgba(235, 252, 255, 0.68)');
+      px(g, 29, 26, 4, 5, 'rgba(180, 240, 255, 0.58)');
+      px(g, 25, 31, 4, 3, 'rgba(140, 225, 255, 0.48)');
+      px(g, 19, 34, 5, 2, 'rgba(120, 215, 255, 0.34)');
+      px(g, 32, 19, 2, 5, 'rgba(255, 255, 255, 0.85)');
+      px(g, 35, 13, 2, 2, 'rgba(255, 255, 255, 0.72)');
+      px(g, 36, 24, 2, 1, 'rgba(220, 248, 255, 0.65)');
+      px(g, 31, 33, 2, 2, 'rgba(180, 238, 255, 0.55)');
+    } else {
+      // Anticipation glint spark (small crisp 4-point star at blade wind-up)
+      px(g, 5, 2, 2, 8, 'rgba(255, 255, 255, 0.85)');
+      px(g, 2, 5, 8, 2, 'rgba(255, 255, 255, 0.85)');
+      px(g, 4, 4, 4, 4, '#fff8c9');
+      px(g, 5, 5, 2, 2, '#ffffff');
+    }
+    return c;
+  };
+  cachedSlashArcs = [makeFrame(0), makeFrame(1), makeFrame(2)];
+  return cachedSlashArcs;
+}
+
 export function drawPlayerSprite(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -3759,13 +4028,39 @@ export function drawPlayerSprite(
   roundPos = true
 ): void {
   ctx.save();
-  const tx = roundPos ? Math.round(cx) : cx;
-  const ty = (roundPos ? Math.round(footY) : footY) + (sitting ? 4 : swimming ? 7 : 0);
+  ctx.imageSmoothingEnabled = false;
+  const tx = roundPos ? Math.floor(cx) : cx;
+  const ty = (roundPos ? Math.floor(footY) : footY) + (sitting ? 4 : swimming ? 7 : 0);
   ctx.translate(tx, ty);
   ctx.scale(scale, scale);
 
+  const OL = '#241612';
+  const skin = appearance.skin;
+  const skinHi = adjustHex(skin, 1.12);
+  const skinShade = adjustHex(skin, 0.82);
+  const hair = appearance.hairColor;
+  const hairHi = adjustHex(hair, 1.28);
+  const hairDk = adjustHex(hair, 0.68);
+  const shirt = appearance.shirtColor;
+  const shirtShade = adjustHex(shirt, 0.74);
+  const shirtHi = adjustHex(shirt, 1.22);
+  const pants = appearance.pantsColor;
+  const pantsShade = adjustHex(pants, 0.72);
+  const boot = '#5e3b24';
+  const bootDk = '#3f2616';
+  const bootHi = '#845736';
+  const belt = '#54331d';
+  const buckle = '#f2cc66';
+  const cape = adjustHex(shirt, 0.62);
+
+  // Subtle grounded contact shadow anchored strictly at footY (never bounces or sways)
+  if (!swimming && !diving) {
+    px(ctx, -7, -2, 14, 3, 'rgba(20, 26, 20, 0.30)');
+    px(ctx, -5, -3, 10, 1, 'rgba(20, 26, 20, 0.18)');
+    px(ctx, -5, 1, 10, 1, 'rgba(20, 26, 20, 0.18)');
+  }
+
   if (diving) {
-    // Subtle underwater submerged ring & bubble puff
     ctx.strokeStyle = 'rgba(180, 235, 255, 0.72)';
     ctx.lineWidth = 1.5;
     const r = 10 + Math.sin(walkPhase * 12) * 3;
@@ -3774,7 +4069,7 @@ export function drawPlayerSprite(
     ctx.stroke();
     ctx.globalAlpha = 0.52;
   } else if (swimming) {
-    ctx.strokeStyle = 'rgba(210, 244, 255, 0.62)';
+    ctx.strokeStyle = 'rgba(210, 244, 255, 0.64)';
     ctx.lineWidth = 1.3;
     const r = 11 + Math.sin(walkPhase * 10) * 2.5;
     ctx.beginPath();
@@ -3782,141 +4077,370 @@ export function drawPlayerSprite(
     ctx.stroke();
   }
 
-  const skin = appearance.skin;
-  const skinShade = adjustHex(skin, 0.85);
-  const hair = appearance.hairColor;
-  const hairHi = adjustHex(hair, 1.24);
-  const hairDk = adjustHex(hair, 0.72);
-  const shirt = appearance.shirtColor;
-  const shirtShade = adjustHex(shirt, 0.78);
-  const shirtHi = adjustHex(shirt, 1.18);
-  const pants = appearance.pantsColor;
-  const pantsShade = adjustHex(pants, 0.74);
+  // Fluid 4-frame cyclic pixel-art walk cycle (contact L, passing, contact R, passing)
+  // Vertical 1px integer bob on passing frames ONLY — zero horizontal body/head jitter.
+  const gaitFrame = moving ? (Math.floor(walkPhase * 8) & 3) : -1;
+  const bob = gaitFrame === 1 || gaitFrame === 3 ? -1 : 0;
+  const leftLegY = gaitFrame === 0 ? -2 : gaitFrame === 1 ? -1 : 0;
+  const rightLegY = gaitFrame === 2 ? -2 : gaitFrame === 3 ? -1 : 0;
+  const leftLegX = gaitFrame === 0 ? 3 : gaitFrame === 2 ? -3 : gaitFrame === 1 ? 1 : gaitFrame === 3 ? -1 : 0;
+  const rightLegX = gaitFrame === 2 ? 3 : gaitFrame === 0 ? -3 : gaitFrame === 3 ? 1 : gaitFrame === 1 ? -1 : 0;
+  const leftArmY = gaitFrame === 0 ? 1 : gaitFrame === 2 ? -1 : 0;
+  const rightArmY = gaitFrame === 2 ? 1 : gaitFrame === 0 ? -1 : 0;
+  const leftArmX = gaitFrame === 0 ? -2 : gaitFrame === 2 ? 2 : 0;
+  const rightArmX = gaitFrame === 0 ? 2 : gaitFrame === 2 ? -2 : 0;
+  const capeLift = gaitFrame === 0 || gaitFrame === 2 ? -1 : 0;
 
-  const step = moving ? Math.sin(walkPhase * 10) : 0;
-  const bob = moving ? Math.round(Math.abs(Math.cos(walkPhase * 10)) * -1.8) : 0;
-  const leftLegY = Math.round(step * 2.5);
-  const rightLegY = Math.round(-step * 2.5);
-  const leftArmY = Math.round(-step * 2);
-  const rightArmY = Math.round(step * 2);
-
-  if (!swimming && !diving) {
-    drawOval(ctx, 1.5, -0.5, 9.5, 3.8, 'rgba(32, 42, 34, 0.28)');
-  }
-
-  const yOff = bob;
   const isSide = dir === 'left' || dir === 'right';
+  const yOff = bob;
+
+  // Draw sword slash arc BEHIND body when attacking upward so depth reads naturally
+  const tSwing = swingProgress > 0 ? Math.max(0, Math.min(1, 1 - swingProgress)) : -1;
+  const isSwordArcActive = swingProgress > 0 && swingKind === 'sword' && tSwing >= 0.22 && tSwing < 0.80;
+
+  ctx.save();
   if (dir === 'left') ctx.scale(-1, 1);
 
-  if (!swimming && !diving) {
-    if (!isSide) {
-      fillRoundRect(ctx, -5.2, -10.5 + leftLegY, 4.4, 7.5, 1.6, pants, OUTLINE_WARM, 0.9);
-      fillRoundRect(ctx, -5.4, -4.5 + leftLegY, 4.6, 3.5, 1.4, '#6b482e', OUTLINE_WARM, 0.8);
-      fillRoundRect(ctx, 0.8, -10.5 + rightLegY, 4.4, 7.5, 1.6, pantsShade, OUTLINE_WARM, 0.9);
-      fillRoundRect(ctx, 0.8, -4.5 + rightLegY, 4.6, 3.5, 1.4, '#543824', OUTLINE_WARM, 0.8);
-    } else {
-      fillRoundRect(ctx, -3.2, -10.5 + rightLegY, 5, 7.5, 1.8, pantsShade, OUTLINE_WARM, 0.9);
-      fillRoundRect(ctx, -3.2, -4.5 + rightLegY, 6, 3.5, 1.5, '#543824', OUTLINE_WARM, 0.8);
-      fillRoundRect(ctx, -2, -10.5 + leftLegY, 5, 7.5, 1.8, pants, OUTLINE_WARM, 0.9);
-      fillRoundRect(ctx, -2, -4.5 + leftLegY, 6, 3.5, 1.5, '#6b482e', OUTLINE_WARM, 0.8);
-    }
-  }
-
-  if (!isSide) {
-    fillRoundRect(ctx, -8.5, -19 + yOff + leftArmY, 3.6, 7.2, 1.7, shirtShade, OUTLINE_WARM, 0.9);
-    drawOval(ctx, -6.7, -11.5 + yOff + leftArmY, 1.8, 1.8, skin);
-    fillRoundRect(ctx, 4.9, -19 + yOff + rightArmY, 3.6, 7.2, 1.7, shirt, OUTLINE_WARM, 0.9);
-    drawOval(ctx, 6.7, -11.5 + yOff + rightArmY, 1.8, 1.8, skin);
-    fillRoundRect(ctx, -6, -20.5 + yOff, 12, 11.5, 3.6, shirt, OUTLINE_WARM, 1.15);
-    fillRoundRect(ctx, -4.8, -19.2 + yOff, 3.6, 8.2, 1.6, shirtHi);
-    fillRoundRect(ctx, 1.8, -19.2 + yOff, 3, 8.2, 1.4, shirtShade);
-    fillRoundRect(ctx, -5.2, -11.8 + yOff, 10.4, 2.3, 1, '#6f4a2e');
-    fillRoundRect(ctx, -1.5, -12 + yOff, 3, 2.6, 0.8, '#e8c468');
-  } else {
-    fillRoundRect(ctx, -5, -20.5 + yOff, 10, 11.5, 3.5, shirt, OUTLINE_WARM, 1.15);
-    fillRoundRect(ctx, -3.8, -19.2 + yOff, 3.2, 8.2, 1.4, shirtHi);
-    fillRoundRect(ctx, -4.2, -11.8 + yOff, 8.4, 2.3, 1, '#6f4a2e');
-    fillRoundRect(ctx, -1.2, -19 + yOff + leftArmY, 4.2, 7.2, 1.8, shirtShade, OUTLINE_WARM, 0.9);
-    drawOval(ctx, 1.1, -11.5 + yOff + leftArmY, 1.8, 1.8, skin);
-  }
-
-  // Smooth rounded illustrated head
-  drawOval(ctx, 0, -27.5 + yOff, 7.2, 7.0, OUTLINE_WARM);
-  drawOval(ctx, 0, -27.6 + yOff, 6.1, 5.9, skin);
-  drawOval(ctx, 0.6, -23.5 + yOff, 4.6, 1.8, skinShade);
-
-  if (dir === 'down') {
-    drawOval(ctx, -2.6, -26.8 + yOff, 1.25, 1.65, '#33241c');
-    drawOval(ctx, 2.6, -26.8 + yOff, 1.25, 1.65, '#33241c');
-    drawOval(ctx, -3, -27.5 + yOff, 0.55, 0.55, '#fffdf5');
-    drawOval(ctx, 2.2, -27.5 + yOff, 0.55, 0.55, '#fffdf5');
-    drawOval(ctx, -4.2, -24.4 + yOff, 1.6, 0.9, 'rgba(224, 128, 122, 0.36)');
-    drawOval(ctx, 4.2, -24.4 + yOff, 1.6, 0.9, 'rgba(224, 128, 122, 0.36)');
-  } else if (isSide) {
-    drawOval(ctx, 2.9, -26.8 + yOff, 1.2, 1.6, '#33241c');
-    drawOval(ctx, 3.3, -27.4 + yOff, 0.5, 0.5, '#fffdf5');
-  }
-
-  // Soft layered hair silhouette
-  drawOval(ctx, 0, -31.2 + yOff, 7.2, 4.2, OUTLINE_WARM);
-  drawOval(ctx, 0, -31.2 + yOff, 6.2, 3.4, hair);
-  drawOval(ctx, -1.6, -32.8 + yOff, 3.6, 1.6, hairHi);
-  if (dir === 'up') {
-    fillRoundRect(ctx, -6.8, -32 + yOff, 13.6, 10, 4.2, hair, OUTLINE_WARM, 1.0);
-    fillRoundRect(ctx, -5.6, -25 + yOff, 11.2, 2.8, 1.2, hairDk);
-    if (appearance.hairStyle === 'long') {
-      fillRoundRect(ctx, -7, -24 + yOff, 14, 7.5, 3, hair, OUTLINE_WARM, 0.9);
-    }
-  } else if (dir === 'down') {
-    fillRoundRect(ctx, -7.2, -31 + yOff, 2.5, 5.5, 1.2, hair);
-    fillRoundRect(ctx, 4.7, -31 + yOff, 2.5, 5.5, 1.2, hair);
-    if (appearance.hairStyle === 'bob') {
-      fillRoundRect(ctx, -7.8, -29 + yOff, 3, 7.2, 1.5, hair, OUTLINE_WARM, 0.8);
-      fillRoundRect(ctx, 4.8, -29 + yOff, 3, 7.2, 1.5, hair, OUTLINE_WARM, 0.8);
-    } else if (appearance.hairStyle === 'long') {
-      fillRoundRect(ctx, -8, -29 + yOff, 3.2, 13.5, 1.6, hair, OUTLINE_WARM, 0.8);
-      fillRoundRect(ctx, 4.8, -29 + yOff, 3.2, 13.5, 1.6, hair, OUTLINE_WARM, 0.8);
-    } else if (appearance.hairStyle === 'spiky') {
-      drawOval(ctx, -4.5, -35.8 + yOff, 2.2, 2.2, hairHi);
-      drawOval(ctx, 0.5, -37 + yOff, 2.4, 2.8, hair);
-      drawOval(ctx, 5, -35.2 + yOff, 2, 2, hairHi);
-    }
-  } else {
-    fillRoundRect(ctx, -7.2, -32 + yOff, 6.8, 9.5, 3, hair, OUTLINE_WARM, 0.9);
-    if (appearance.hairStyle === 'long') fillRoundRect(ctx, -8, -25 + yOff, 5.8, 9.5, 2.6, hair, OUTLINE_WARM, 0.8);
-    else if (appearance.hairStyle === 'spiky') drawOval(ctx, -3, -36 + yOff, 2.5, 2.2, hairHi);
-  }
-
-  if (swingProgress > 0 && swingKind !== 'hand') {
-    const t = 1 - swingProgress;
-    const angle = -1.25 + t * 2.4;
+  if (isSwordArcActive && dir === 'up') {
+    const arcs = getCachedSlashArcs();
+    const arcImg = tSwing < 0.56 ? arcs[0] : arcs[1];
     ctx.save();
-    ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
-    ctx.rotate(angle);
-    if (swingKind === 'sword') {
-      px(ctx, 0, -2, 6, 3, '#5e3c20');
-      px(ctx, 5, -5, 2, 9, '#e3be5d');
-      px(ctx, 7, -2, 16, 4, '#d9eef2');
-      px(ctx, 19, -1, 4, 2, '#ffffff');
-    } else if (swingKind === 'water') {
-      px(ctx, 2, -4, 9, 8, '#5e88b0');
-      px(ctx, 11, -1, 4, 2, '#9ed9ff');
-    } else if (swingKind === 'fish') {
-      px(ctx, 0, -1, 20, 2, '#7d5230');
-    } else {
-      px(ctx, 0, -2, 13, 3, '#7d5230');
-      if (swingKind === 'axe') {
-        px(ctx, 10, -6, 6, 8, '#c2ccd1');
-        px(ctx, 13, -7, 3, 10, '#eef5f7');
-      } else if (swingKind === 'hoe') {
-        px(ctx, 11, -5, 3, 9, '#b8c4c9');
-      } else {
-        px(ctx, 11, -7, 3, 13, '#b8c4c9');
-        px(ctx, 13, -5, 2, 9, '#eef5f7');
-      }
-    }
+    ctx.translate(0, -18 + yOff);
+    ctx.rotate(-Math.PI / 2);
+    ctx.drawImage(arcImg, -10, -22);
     ctx.restore();
   }
 
+  // ---- LEGS & BOOTS (crisp 1px dark outline + shaded leather boots) ----
+  if (!swimming && !diving) {
+    if (!isSide) {
+      // Left leg
+      const lly = -10 + leftLegY;
+      px(ctx, -6, lly, 5, 10, OL);
+      px(ctx, -5, lly, 3, 6, pants);
+      px(ctx, -5, lly, 1, 5, adjustHex(pants, 1.15));
+      px(ctx, -5, lly + 5, 3, 1, bootHi);
+      px(ctx, -5, lly + 6, 3, 3, boot);
+      px(ctx, -6, lly + 8, 4, 2, OL);
+      px(ctx, -5, lly + 8, 3, 1, bootDk);
+      // Right leg
+      const rly = -10 + rightLegY;
+      px(ctx, 1, rly, 5, 10, OL);
+      px(ctx, 2, rly, 3, 6, pantsShade);
+      px(ctx, 2, rly + 5, 3, 1, boot);
+      px(ctx, 2, rly + 6, 3, 3, bootDk);
+      px(ctx, 1, rly + 8, 4, 2, OL);
+      px(ctx, 2, rly + 8, 3, 1, bootDk);
+    } else {
+      // Far leg (back)
+      const rlx = -2 + rightLegX;
+      const rly = -10 + rightLegY;
+      px(ctx, rlx - 1, rly, 6, 10, OL);
+      px(ctx, rlx, rly, 4, 6, pantsShade);
+      px(ctx, rlx, rly + 6, 4, 3, bootDk);
+      px(ctx, rlx + 1, rly + 7, 4, 2, OL);
+      px(ctx, rlx + 1, rly + 7, 3, 1, bootDk);
+      // Near leg (front)
+      const llx = -2 + leftLegX;
+      const lly = -10 + leftLegY;
+      px(ctx, llx - 1, lly, 6, 10, OL);
+      px(ctx, llx, lly, 4, 6, pants);
+      px(ctx, llx, lly, 1, 5, adjustHex(pants, 1.15));
+      px(ctx, llx, lly + 5, 4, 1, bootHi);
+      px(ctx, llx, lly + 6, 4, 3, boot);
+      px(ctx, llx + 1, lly + 7, 4, 2, OL);
+      px(ctx, llx + 1, lly + 7, 3, 1, boot);
+    }
+  }
+
+  // ---- TORSO, CAPE & ARMS ----
+  if (!isSide) {
+    if (dir === 'up') {
+      // Back cloak/cape hem (subtle lift while striding)
+      px(ctx, -6, -19 + yOff, 12, 9 - capeLift, OL);
+      px(ctx, -5, -18 + yOff, 10, 7 - capeLift, cape);
+      px(ctx, -5, -18 + yOff, 4, 6 - capeLift, shirt);
+      px(ctx, -4, -12 + yOff - capeLift, 8, 1, shirtShade);
+    }
+
+    // Left arm
+    const lax = -9;
+    const lay = -19 + yOff + leftArmY;
+    px(ctx, lax, lay, 4, 9, OL);
+    px(ctx, lax + 1, lay + 1, 2, 5, shirtShade);
+    px(ctx, lax + 1, lay + 6, 2, 2, skinShade);
+    // Right arm
+    const rax = 5;
+    const ray = -19 + yOff + rightArmY;
+    px(ctx, rax, ray, 4, 9, OL);
+    px(ctx, rax + 1, ray + 1, 2, 5, shirt);
+    px(ctx, rax + 1, ray + 6, 2, 2, skin);
+
+    // Tunic torso
+    px(ctx, -6, -21 + yOff, 12, 12, OL);
+    px(ctx, -5, -20 + yOff, 10, 10, shirt);
+    // Left highlight / right shade
+    px(ctx, -5, -20 + yOff, 3, 9, shirtHi);
+    px(ctx, 2, -20 + yOff, 3, 9, shirtShade);
+    // Shoulder trim
+    px(ctx, -5, -20 + yOff, 10, 1, shirtHi);
+    if (dir === 'down') {
+      // Adventurer collar & V-neck
+      px(ctx, -3, -20 + yOff, 6, 2, '#efe3c8');
+      px(ctx, -1, -20 + yOff, 2, 2, skinShade);
+      px(ctx, -1, -18 + yOff, 2, 4, shirtShade);
+      // Leather satchel cross-strap
+      px(ctx, -4, -19 + yOff, 2, 2, '#6b4326');
+      px(ctx, -2, -17 + yOff, 2, 2, '#6b4326');
+      px(ctx, 0, -15 + yOff, 2, 2, '#6b4326');
+      px(ctx, 2, -13 + yOff, 2, 2, '#6b4326');
+      // Belt + golden buckle
+      px(ctx, -5, -12 + yOff, 10, 2, belt);
+      px(ctx, -1, -12 + yOff, 3, 2, buckle);
+      px(ctx, 0, -12 + yOff, 1, 1, '#fff3b8');
+      // Tunic bottom hem split
+      px(ctx, -5, -10 + yOff, 4, 1, shirtShade);
+      px(ctx, 1, -10 + yOff, 4, 1, shirtShade);
+    } else {
+      // Back collar & belt
+      px(ctx, -4, -20 + yOff, 8, 1, '#efe3c8');
+      px(ctx, -5, -12 + yOff, 10, 2, belt);
+      px(ctx, -2, -13 + yOff, 4, 3, '#6b4326'); // small traveler pouch on back
+      px(ctx, -1, -12 + yOff, 2, 1, buckle);
+    }
+  } else {
+    // Side view far arm
+    const fax = -1 + rightArmX;
+    const fay = -19 + yOff + rightArmY;
+    px(ctx, fax, fay, 4, 8, OL);
+    px(ctx, fax + 1, fay + 1, 2, 4, shirtShade);
+    px(ctx, fax + 1, fay + 5, 2, 2, skinShade);
+    // Side torso with small back traveler pack
+    px(ctx, -7, -19 + yOff, 3, 7, OL);
+    px(ctx, -6, -18 + yOff, 2, 5, '#7c5130');
+    px(ctx, -6, -15 + yOff, 2, 1, '#54331d');
+    px(ctx, -5, -21 + yOff, 10, 12, OL);
+    px(ctx, -4, -20 + yOff, 8, 10, shirt);
+    px(ctx, -4, -20 + yOff, 3, 9, shirtShade);
+    px(ctx, 1, -20 + yOff, 3, 9, shirtHi);
+    px(ctx, -4, -20 + yOff, 8, 1, '#efe3c8');
+    px(ctx, -4, -12 + yOff, 8, 2, belt);
+    px(ctx, 2, -12 + yOff, 2, 2, buckle);
+    // Near swinging arm
+    const nax = -1 + leftArmX;
+    const nay = -19 + yOff + leftArmY;
+    px(ctx, nax, nay, 4, 9, OL);
+    px(ctx, nax + 1, nay + 1, 2, 5, shirt);
+    px(ctx, nax + 1, nay + 6, 2, 2, skin);
+  }
+
+  // ---- HEAD (crisp rounded pixel-art silhouette with 1px dark outline) ----
+  const hy = -33 + yOff;
+  px(ctx, -6, hy + 1, 12, 11, OL);
+  px(ctx, -5, hy, 10, 13, OL);
+  px(ctx, -7, hy + 3, 14, 7, OL);
+  // Inner face skin fill
+  px(ctx, -5, hy + 1, 10, 10, skin);
+  px(ctx, -6, hy + 3, 12, 6, skin);
+  px(ctx, -4, hy + 10, 8, 2, skinShade);
+  px(ctx, -4, hy + 1, 5, 2, skinHi);
+
+  // Face features
+  if (dir === 'down') {
+    // Expressive pixel eyes with bright catchlight
+    px(ctx, -4, hy + 6, 2, 3, '#261812');
+    px(ctx, 2, hy + 6, 2, 3, '#261812');
+    px(ctx, -4, hy + 6, 1, 1, '#ffffff');
+    px(ctx, 2, hy + 6, 1, 1, '#ffffff');
+    // Subtle eyebrows
+    px(ctx, -4, hy + 5, 2, 1, hairDk);
+    px(ctx, 2, hy + 5, 2, 1, hairDk);
+    // Soft cheek blush
+    px(ctx, -5, hy + 8, 1, 1, 'rgba(228, 120, 112, 0.55)');
+    px(ctx, 4, hy + 8, 1, 1, 'rgba(228, 120, 112, 0.55)');
+    // Subtle mouth pixel
+    px(ctx, -1, hy + 10, 2, 1, adjustHex(skin, 0.72));
+  } else if (isSide) {
+    // Side eye + ear + subtle cheek tint
+    px(ctx, 2, hy + 6, 2, 3, '#261812');
+    px(ctx, 3, hy + 6, 1, 1, '#ffffff');
+    px(ctx, 2, hy + 5, 2, 1, hairDk);
+    px(ctx, 1, hy + 9, 1, 1, 'rgba(228, 120, 112, 0.48)');
+    px(ctx, -2, hy + 6, 2, 2, skinShade); // ear
+  }
+
+  // ---- HAIR (crisp outlined layered styles) ----
+  if (dir === 'up') {
+    px(ctx, -6, hy - 1, 12, 10, OL);
+    px(ctx, -7, hy + 2, 14, 7, OL);
+    px(ctx, -5, hy, 10, 8, hair);
+    px(ctx, -6, hy + 2, 12, 6, hair);
+    px(ctx, -4, hy, 6, 2, hairHi);
+    px(ctx, -5, hy + 7, 10, 2, hairDk);
+    if (appearance.hairStyle === 'long') {
+      px(ctx, -6, hy + 8, 12, 6, OL);
+      px(ctx, -5, hy + 8, 10, 5, hair);
+      px(ctx, -5, hy + 11, 10, 2, hairDk);
+    } else if (appearance.hairStyle === 'spiky') {
+      px(ctx, -5, hy - 3, 3, 3, OL);
+      px(ctx, -4, hy - 2, 2, 2, hairHi);
+      px(ctx, 0, hy - 4, 3, 4, OL);
+      px(ctx, 1, hy - 3, 2, 3, hair);
+      px(ctx, 4, hy - 2, 2, 2, hairHi);
+    }
+  } else if (dir === 'down') {
+    // Crown + side framing bangs
+    px(ctx, -6, hy - 1, 12, 5, OL);
+    px(ctx, -7, hy + 1, 14, 4, OL);
+    px(ctx, -5, hy, 10, 4, hair);
+    px(ctx, -6, hy + 2, 12, 2, hair);
+    px(ctx, -4, hy, 6, 1, hairHi);
+    // Layered front bangs
+    px(ctx, -6, hy + 4, 3, 3, OL);
+    px(ctx, -5, hy + 4, 2, 2, hair);
+    px(ctx, -2, hy + 4, 2, 1, hairDk);
+    px(ctx, 1, hy + 4, 2, 2, hair);
+    px(ctx, 4, hy + 4, 3, 3, OL);
+    px(ctx, 4, hy + 4, 2, 2, hair);
+    if (appearance.hairStyle === 'bob') {
+      px(ctx, -7, hy + 4, 2, 6, OL);
+      px(ctx, -6, hy + 4, 1, 5, hair);
+      px(ctx, 5, hy + 4, 2, 6, OL);
+      px(ctx, 5, hy + 4, 1, 5, hair);
+    } else if (appearance.hairStyle === 'long') {
+      px(ctx, -8, hy + 4, 3, 12, OL);
+      px(ctx, -7, hy + 4, 2, 11, hair);
+      px(ctx, 5, hy + 4, 3, 12, OL);
+      px(ctx, 5, hy + 4, 2, 11, hair);
+    } else if (appearance.hairStyle === 'spiky') {
+      px(ctx, -5, hy - 3, 3, 3, OL);
+      px(ctx, -4, hy - 2, 2, 2, hairHi);
+      px(ctx, 0, hy - 4, 3, 4, OL);
+      px(ctx, 1, hy - 3, 2, 3, hair);
+      px(ctx, 3, hy - 3, 3, 3, OL);
+      px(ctx, 4, hy - 2, 2, 2, hairHi);
+    }
+  } else {
+    // Side hair mass
+    px(ctx, -6, hy - 1, 12, 5, OL);
+    px(ctx, -7, hy + 1, 7, 9, OL);
+    px(ctx, -5, hy, 10, 4, hair);
+    px(ctx, -6, hy + 2, 5, 7, hair);
+    px(ctx, -4, hy, 5, 1, hairHi);
+    px(ctx, 3, hy + 3, 3, 2, hairDk); // front fringe tip
+    if (appearance.hairStyle === 'long') {
+      px(ctx, -8, hy + 6, 4, 9, OL);
+      px(ctx, -7, hy + 6, 3, 8, hair);
+    } else if (appearance.hairStyle === 'spiky') {
+      px(ctx, -4, hy - 3, 3, 3, OL);
+      px(ctx, -3, hy - 2, 2, 2, hairHi);
+      px(ctx, 0, hy - 3, 3, 3, OL);
+      px(ctx, 1, hy - 2, 2, 2, hair);
+    }
+  }
+
+  // ---- TOOLS & 3-PHASE SWORD SLASH ARC ----
+  if (swingProgress > 0 && swingKind !== 'hand') {
+    const t = Math.max(0, Math.min(1, 1 - swingProgress));
+    if (swingKind === 'sword') {
+      // 3-phase slash timing: anticipation (0..0.22) -> snappy slash arc (0.22..0.68) -> recovery (0.68..1.0)
+      let angle: number;
+      if (t < 0.22) {
+        const p = t / 0.22;
+        const ease = p * p;
+        angle = -1.25 - ease * 0.9; // wind back to -2.15 rad
+      } else if (t < 0.68) {
+        const p = (t - 0.22) / 0.46;
+        const ease = 1 - Math.pow(1 - p, 3);
+        angle = -2.15 + ease * 3.55; // fast sweeping arc to +1.4 rad
+      } else {
+        const p = (t - 0.68) / 0.32;
+        angle = 1.4 - p * 0.45; // smooth settle to +0.95 rad
+      }
+
+      // Draw cached crescent arc in front of character (for down/side)
+      const arcs = getCachedSlashArcs();
+      if (t < 0.22) {
+        ctx.save();
+        ctx.translate(isSide ? -4 : -3, -24 + yOff);
+        ctx.drawImage(arcs[2], -6, -6);
+        ctx.restore();
+      } else if (dir !== 'up' && t < 0.80) {
+        const arcImg = t < 0.56 ? arcs[0] : arcs[1];
+        ctx.save();
+        ctx.translate(isSide ? 3 : 0, -16 + yOff);
+        if (dir === 'down') {
+          ctx.rotate(Math.PI / 2);
+          ctx.drawImage(arcImg, -10, -22);
+        } else {
+          ctx.drawImage(arcImg, -8, -22);
+        }
+        ctx.restore();
+      }
+
+      // Detailed pixel-art sword rotated around hand pivot
+      ctx.save();
+      const pivotX = isSide ? 3 : dir === 'down' ? 4 : -2;
+      const pivotY = -16 + yOff;
+      ctx.translate(pivotX, pivotY);
+      ctx.rotate(angle);
+      // Pommel + grip
+      px(ctx, -2, -2, 7, 4, OL);
+      px(ctx, -1, -1, 2, 2, '#f2cc66');
+      px(ctx, 1, -1, 4, 2, '#7c4b27');
+      // Crossguard
+      px(ctx, 5, -5, 3, 10, OL);
+      px(ctx, 6, -4, 1, 8, '#f2cc66');
+      px(ctx, 6, -1, 1, 2, '#fff7c2');
+      // Steel blade with dark outline, fuller, and gleaming tip
+      px(ctx, 8, -3, 16, 6, OL);
+      px(ctx, 8, -2, 15, 4, '#a6c4d4');
+      px(ctx, 8, -2, 14, 2, '#e2f4fa');
+      px(ctx, 9, 0, 11, 1, '#7391a3');
+      px(ctx, 21, -2, 4, 4, OL);
+      px(ctx, 21, -1, 3, 2, '#ffffff');
+      ctx.restore();
+    } else if (swingKind === 'water') {
+      const angle = -0.9 + t * 1.6;
+      ctx.save();
+      ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
+      ctx.rotate(angle);
+      px(ctx, 2, -4, 10, 9, OL);
+      px(ctx, 3, -3, 8, 7, '#5e88b0');
+      px(ctx, 11, -2, 5, 3, '#9ed9ff');
+      ctx.restore();
+    } else if (swingKind === 'fish') {
+      const angle = -1.25 + t * 2.2;
+      ctx.save();
+      ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
+      ctx.rotate(angle);
+      px(ctx, 0, -1, 21, 3, OL);
+      px(ctx, 1, 0, 19, 1, '#9e6b3f');
+      ctx.restore();
+    } else {
+      const angle = -1.25 + t * 2.4;
+      ctx.save();
+      ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
+      ctx.rotate(angle);
+      px(ctx, -1, -2, 15, 4, OL);
+      px(ctx, 0, -1, 13, 2, '#8a5b35');
+      if (swingKind === 'axe') {
+        px(ctx, 10, -7, 7, 10, OL);
+        px(ctx, 11, -6, 5, 8, '#c2ccd1');
+        px(ctx, 14, -6, 2, 8, '#eef5f7');
+      } else if (swingKind === 'hoe') {
+        px(ctx, 11, -6, 4, 11, OL);
+        px(ctx, 12, -5, 2, 9, '#b8c4c9');
+      } else {
+        px(ctx, 10, -8, 5, 15, OL);
+        px(ctx, 11, -7, 3, 13, '#b8c4c9');
+        px(ctx, 13, -5, 1, 9, '#eef5f7');
+      }
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
   ctx.restore();
 }
+

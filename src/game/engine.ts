@@ -79,6 +79,8 @@ import {
   FURNITURE_ITEM_TO_KIND,
   createAbandonedHouseInterior,
   createCulturalInterior,
+  createImperialCastleInterior,
+  createImperialPrisonInterior,
   createLivestockBarnInterior,
   createPlayerHouseInterior,
   createVillageInterior,
@@ -94,6 +96,19 @@ import {
   makeDefaultChildAppearance,
   renderHouseInterior,
 } from './interior';
+import {
+  COMMODITY_LABELS,
+  COMMODITY_SAMPLE_ITEMS,
+  classifyItemCommodity,
+  ensureCapitalEconomyState,
+  getVillageTradeTrend,
+  isEligibleShopStaffNpc,
+  isEligibleShopStaffVillager,
+  tickCapitalEconomy,
+  type CommodityCategory,
+  type ShopStaffRole,
+  type ShopStaffShift,
+} from './capitalEconomy';
 import {
   ROAD_MERCHANT_TITLES,
   buildActiveWorldNpcSnapshot,
@@ -424,10 +439,29 @@ import {
   advanceWorldPopulationDay,
   drawDistantSettlementBuildings,
   drawSettlementNpcSprite,
+  drawUnifiedVillagerSprite,
   ensureWorldPopulation,
   getWorldPopulationPerfStats,
   stepWorldPopulation,
+  type UnifiedVillagerDrawParams,
 } from './worldPopulation';
+
+const VILLAGER_RENDER_SCRATCH: UnifiedVillagerDrawParams = {
+  role: 'villager',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e8c49e',
+  hairColor: '#4f3524',
+  hairStyle: 'short',
+  tunicColor: '#4a789c',
+  pantsColor: '#4f3b2e',
+  accentColor: '#e8c468',
+  badgeColor: '#69c27d',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+};
 import {
   advancePoliticalIntrigueDay,
   decaySocialGrudgesDay,
@@ -643,7 +677,14 @@ interface RenderEntry {
     | 'drop'
     | 'stalker'
     | 'imperial_struct'
-    | 'grave';
+    | 'grave'
+    | 'settlement_npc'
+    | 'goblin'
+    | 'elf'
+    | 'child'
+    | 'npc_hero'
+    | 'patrol'
+    | 'caravan';
   ref: unknown;
 }
 
@@ -742,6 +783,7 @@ export class ElariaEngine {
   private civilization: CivilizationState;
   private activeVillagerId: string | null = null;
   private activeWorldNpcId: string | null = null;
+  private activeCapitalShopId: string | null = null;
   private pendingWorldDoorMap = new Map<string, WorldDoorDescriptor>();
   private minimapCacheCanvas: HTMLCanvasElement;
   private minimapDirty = true;
@@ -839,6 +881,7 @@ export class ElariaEngine {
   private monsterSpawnTimer = 14;
   private ecosystem!: EcosystemState;
   private ecoSimAccum = 0;
+  private capitalEconomyAccum = 0;
   private lastScheduleHour = -1;
   private activeGoblins: ActiveGoblin[] = [];
   private nextGoblinId = 1;
@@ -864,6 +907,9 @@ export class ElariaEngine {
   private fixedAccum = 0;
   private renderAlpha = 0;
   private readonly FIXED_DT = 1 / 60;
+  private readonly interiorChildrenPool: ChildState[] = [];
+  private playerSmoothSpeed = 0;
+  private playerMoveHoldTimer = 0;
   private dpr = 1;
   private viewWidth = 1;
   private viewHeight = 1;
@@ -1432,25 +1478,13 @@ export class ElariaEngine {
     const tick = (now: number) => {
       const rawDt = Math.max(0, (now - this.lastFrameTime) / 1000);
       this.lastFrameTime = now;
-      // Snap tiny 60 Hz vsync jitter to exact FIXED_DT so frames never alternate 0/2 updates (rubberbanding)
-      let frameDt = Math.min(rawDt, 0.05);
-      if (frameDt >= 0.0148 && frameDt <= 0.0185) {
-        frameDt = this.FIXED_DT;
-      }
-      this.fixedAccum = Math.min(this.fixedAccum + frameDt, this.FIXED_DT * 3);
+      // Single stable dt per frame (max 0.033s) — eliminates accumulator 0/2/3-step bursts ("lag lalu cepat")
+      const dt = Math.min(rawDt, 0.033);
+      this.fixedAccum = 0;
+      this.renderAlpha = 1;
 
       const t0 = performance.now();
-      let steps = 0;
-      while (this.fixedAccum >= this.FIXED_DT && steps < 3) {
-        this.update(this.FIXED_DT);
-        this.fixedAccum -= this.FIXED_DT;
-        steps++;
-      }
-      // Flush leftover backlog after a heavy hitch so one lag spike doesn't cascade across next frames
-      if (steps >= 3) {
-        this.fixedAccum = 0;
-      }
-      this.renderAlpha = Math.max(0, Math.min(1, this.fixedAccum / this.FIXED_DT));
+      this.update(dt);
       if (this.mode === 'PLAYING' && this.spiritRealm.worldId !== 'spirit_realm') {
         this.currentTarget = this.findInteractTarget();
         this.currentAttackTarget = this.activeInteriorId ? null : this.findAttackTarget();
@@ -1461,7 +1495,7 @@ export class ElariaEngine {
       const t2 = performance.now();
 
       this.perfFrames++;
-      this.perfAccumTime += rawDt > 0 && rawDt < 1 ? rawDt : frameDt;
+      this.perfAccumTime += rawDt > 0 && rawDt < 1 ? rawDt : dt;
       this.perfUpdateMsAccum += t1 - t0;
       this.perfRenderMsAccum += t2 - t1;
       if (this.perfAccumTime >= 0.5) {
@@ -1636,6 +1670,7 @@ export class ElariaEngine {
     this.civilization = createInitialCivilization(this.world.width, this.world.height, seed);
     this.ecosystem = createInitialEcosystem(this.world.width, this.world.height, seed, this.world.landmarks);
     this.ecoSimAccum = 0;
+    this.capitalEconomyAccum = 0;
     this.goblinSpawnAccum = 0;
     this.mythicCheckAccum = 0;
     this.watchtowerFireAccum = 0;
@@ -1736,6 +1771,9 @@ export class ElariaEngine {
     this.stalker = null;
     this.npc = createStarterNpc(this.world);
     this.player = this.createInitialPlayer(this.world.spawnX, this.world.spawnY, savedAppearance);
+    this.touchVec = { x: 0, y: 0 };
+    this.touchSprint = false;
+    this.speedBuffTimer = 0;
     this.initialSpawn = { x: this.world.spawnX, y: this.world.spawnY };
     this.homeVillageSpawn = {
       x: (this.village.centerTx + 0.5) * TILE_SIZE,
@@ -2149,6 +2187,7 @@ export class ElariaEngine {
         this.ecosystem.goblinTribes
       );
       this.ecoSimAccum = 0;
+      this.capitalEconomyAccum = 0;
       this.activeGoblins = [];
       this.activeElves = [];
       this.elfSpawnAccum = 0;
@@ -2216,6 +2255,13 @@ export class ElariaEngine {
       this.shakingObjects.clear();
       this.burningObjects.clear();
       this.buildingDamageMap.clear();
+      this.touchVec = { x: 0, y: 0 };
+      this.touchSprint = false;
+      this.speedBuffTimer = 0;
+      this.player.sprinting = false;
+      this.player.dodgeTimer = 0;
+      this.player.dodgeDirX = 0;
+      this.player.dodgeDirY = 0;
       this.unlockedInteriorChests = new Set(Array.isArray(data.unlockedInteriorChests) ? data.unlockedInteriorChests : []);
       this.lootedToolRacks = new Set(Array.isArray(data.lootedToolRacks) ? data.lootedToolRacks : []);
       this.enteredAbandonedHouses = new Set(Array.isArray(data.enteredAbandonedHouses) ? data.enteredAbandonedHouses : []);
@@ -2278,6 +2324,8 @@ export class ElariaEngine {
         }
         this.addedObjectMap.set(`${ao.tx},${ao.ty}`, ao);
       }
+      // Fallback cleanup for old saves: remove natural props overlapping houses, barns (TERNAK), or village buildings
+      this.clearPropsInBuildingFootprints();
       for (const cf of data.campfireFuels ?? []) {
         const objId = this.world.objectGrid[cf.ty * this.world.width + cf.tx];
         const obj = this.objectById.get(objId);
@@ -2691,6 +2739,12 @@ export class ElariaEngine {
     if (mode !== 'PLAYING') {
       this.keys.clear();
       this.touchVec = { x: 0, y: 0 };
+      this.touchSprint = false;
+      this.player.sprinting = false;
+      this.player.dodgeTimer = 0;
+      this.player.dodgeDirX = 0;
+      this.player.dodgeDirY = 0;
+      this.player.moving = false;
     }
     this.syncWeatherAudioNow();
     this.emitHud();
@@ -4485,6 +4539,8 @@ export class ElariaEngine {
         this.unlockAchievement('first_shelter');
       }
       if (def.placesObject === 'wooden_house' || def.placesObject === 'stone_house') {
+        this.clearPropsAroundTile(tx, ty, -1, 1, -1, 0);
+        this.clearPropsAroundTile(tx, ty, 0, 0, 1, 1);
         const hid = `player_h_${tx}_${ty}`;
         if (!this.interiors.has(hid)) {
           const pType = def.placesObject === 'stone_house' ? 'stone_house' : 'wooden_cabin';
@@ -4498,6 +4554,7 @@ export class ElariaEngine {
         this.showToast(`Built ${def.name}! Tap the door to enter & sleep in your Bed.`);
       }
       if (def.placesObject === 'livestock_barn') {
+        this.clearPropsAroundTile(tx, ty, -1, 1, -1, 1);
         const hid = `barn_${tx}_${ty}`;
         if (!this.interiors.has(hid)) {
           this.interiors.set(hid, createLivestockBarnInterior(hid, tx, ty));
@@ -5049,6 +5106,17 @@ export class ElariaEngine {
   public ensureOrEnterCulturalDoor(interiorId: string): void {
     let intr = this.interiors.get(interiorId);
     const door = this.pendingWorldDoorMap.get(interiorId);
+    // Dedicated Castle & Prison interiors when entering from Capital doors via USE
+    if (door && door.culture === 'imperial' && door.settlementId === 'emp_capital') {
+      if (door.houseType === 'palace') {
+        this.enterImperialCastle();
+        return;
+      }
+      if (door.houseType === 'prison') {
+        this.enterImperialPrison();
+        return;
+      }
+    }
     if (!intr && door) {
       const initialLit = door.permanentLight || isNightHour(this.minute);
       intr = createCulturalInterior({
@@ -6952,7 +7020,7 @@ export class ElariaEngine {
     }
 
     const doRefresh = this.labelLayoutRefreshFrame;
-    const MAX_DRAWN_LABELS = len > 18 ? 9 : 12;
+    const MAX_DRAWN_LABELS = len > 14 ? 7 : 10;
     if (doRefresh) {
       this.overheadLabelCount = 0;
     }
@@ -7031,8 +7099,8 @@ export class ElariaEngine {
       } else {
         st.currentOffsetY += diff * 0.24;
       }
-      const drawX = Math.round(c.x);
-      const drawY = Math.round(c.baseY + Math.round(st.currentOffsetY));
+      const drawX = Math.floor(c.x);
+      const drawY = Math.floor(c.baseY + Math.floor(st.currentOffsetY));
       drawSingleNameLabel(ctx, c.name, drawX, drawY, c.nameColor, 6);
     }
 
@@ -7841,6 +7909,7 @@ export class ElariaEngine {
     // Advance Empire, Taxes, Law/Prison, NPC Trials, Regional Economy & Succession Politics
     const emp = this.ensureEmpire();
     const empRes = advanceEmpireDay(emp, this.day, this.village.reputation);
+    this.runCapitalEconomyTick(35, true);
     for (const ev of empRes.events) {
       addEcosystemEvent(this.ecosystem, {
         day: this.day,
@@ -7988,7 +8057,17 @@ export class ElariaEngine {
   }
 
   public triggerDodge(): void {
-    if (this.mode !== 'PLAYING' || this.player.dodgeCooldown > 0 || this.player.stamina < 8) return;
+    if (
+      this.mode !== 'PLAYING' ||
+      this.modalOpen ||
+      this.player.sitting ||
+      this.player.isDiving ||
+      this.player.dodgeTimer > 0 ||
+      this.player.dodgeCooldown > 0 ||
+      this.player.stamina < 8
+    ) {
+      return;
+    }
     sound.unlock();
     sound.playDodge();
     this.player.stamina = Math.max(0, this.player.stamina - 8);
@@ -7998,7 +8077,10 @@ export class ElariaEngine {
     this.player.dodgeTimer = 0.22;
     this.player.dodgeCooldown = 0.85;
     this.player.invulnTimer = 0.32;
-    this.spawnParticles(this.player.x, this.player.y, '#e8e0cf', 8, 50);
+    // Cap wind puff particles to avoid frame hitching when Wind dodge activates
+    if (!this.lowFx && this.particleCount < 120) {
+      this.spawnParticles(this.player.x, this.player.y, '#e8e0cf', 5, 48);
+    }
   }
 
   public clearSelectedTile(): void {
@@ -8231,6 +8313,15 @@ export class ElariaEngine {
       placed.isOpen = mv.isOpen;
       this.objectById.set(placed.id, placed);
       this.chunks.addObject(placed);
+      if (
+        mv.type === 'wooden_house' ||
+        mv.type === 'stone_house' ||
+        mv.type === 'abandoned_house' ||
+        mv.type === 'livestock_barn'
+      ) {
+        this.clearPropsAroundTile(destTx, destTy, -1, 1, -1, 0);
+        this.clearPropsAroundTile(destTx, destTy, mv.type === 'livestock_barn' ? -1 : 0, mv.type === 'livestock_barn' ? 1 : 0, 1, 1);
+      }
     }
     this.addedObjectMap.set(`${destTx},${destTy}`, {
       type: mv.type,
@@ -8605,6 +8696,10 @@ export class ElariaEngine {
     }
     if (target.actionType === 'world_npc' && target.worldNpcId) {
       this.openWorldNpc(target.worldNpcId);
+      return;
+    }
+    if (target.actionType === 'capital_shop' && target.shopPlotId) {
+      this.openCapitalShop(target.shopPlotId);
       return;
     }
     if (target.actionType === 'white_mythic') {
@@ -10773,6 +10868,47 @@ export class ElariaEngine {
       );
     }
 
+    // Physical purchasable/owned Capital shop plots via USE button
+    const empShops = this.ecosystem.empire;
+    if (empShops && !this.demonRealmState.active) {
+      const cap = empShops.locations.find((l) => l.kind === 'capital');
+      if (cap) {
+        const capX = (cap.mapTx + 0.5) * TILE_SIZE;
+        const capY = (cap.mapTy + 0.5) * TILE_SIZE;
+        if (Math.abs(px - capX) <= 460 && Math.abs(py - capY) <= 420) {
+          const layout = getCachedImperialLayout(cap);
+          const ce = ensureCapitalEconomyState(empShops, this.day);
+          for (let si = 0; si < layout.structures.length; si++) {
+            const st = layout.structures[si];
+            if (st.kind !== 'shop_plot' || !st.shopPlotId) continue;
+            const sx = capX + st.dx;
+            const sy = capY + st.dy + 6;
+            const sd = Math.hypot(sx - px, sy - py);
+            if (sd <= 58) {
+              const plot = ce.plots.find((p) => p.id === st.shopPlotId);
+              if (plot) {
+                pushCandidate(
+                  this.makeTarget({
+                    objectId: null,
+                    tx: Math.floor(sx / TILE_SIZE),
+                    ty: Math.floor(sy / TILE_SIZE),
+                    label: plot.owned
+                      ? `Kelola ${plot.name}`
+                      : `Beli ${plot.name} (${plot.purchasePrice}g)`,
+                    actionType: 'capital_shop',
+                    shopPlotId: plot.id,
+                  }),
+                  sd,
+                  sx,
+                  sy
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Nearby World Population NPCs across ALL civilizations (trade, talk, quests, social!)
     const wPopNear = this.ecosystem.livingWorld?.worldPopulation;
     if (wPopNear) {
@@ -10952,6 +11088,23 @@ export class ElariaEngine {
     if (!blocked && !this.activeInteriorId && isSpiritGateBlocked(this.spiritRealm.spiritGatePos, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
       blocked = true;
     }
+    if (!blocked && !this.activeInteriorId) {
+      const buildings = this.village.buildings;
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        const bx = (b.tx + 0.5) * TILE_SIZE;
+        const by = (b.ty + 0.92) * TILE_SIZE;
+        if (b.type === 'well') {
+          if (pBox.right > bx - 11 && pBox.left < bx + 11 && pBox.bottom > by - 12 && pBox.top < by + 1) {
+            blocked = true;
+            break;
+          }
+        } else if (pBox.right > bx - 18 && pBox.left < bx + 18 && pBox.bottom > by - 20 && pBox.top < by - 7) {
+          blocked = true;
+          break;
+        }
+      }
+    }
     return blocked;
   }
 
@@ -11102,14 +11255,16 @@ export class ElariaEngine {
   private centerCameraImmediate(): void {
     const viewWWorld = this.viewWidth / this.pixelScale;
     const viewHWorld = this.viewHeight / this.pixelScale;
+    const halfViewW = Math.floor(viewWWorld * 0.5);
+    const halfViewH = Math.floor(viewHWorld * 0.5);
     const worldPxW = this.world.width * TILE_SIZE;
     const worldPxH = this.world.height * TILE_SIZE;
-    this.camX = Math.max(0, Math.min(Math.max(0, worldPxW - viewWWorld), this.player.x - viewWWorld / 2));
-    this.camY = Math.max(0, Math.min(Math.max(0, worldPxH - viewHWorld), this.player.y - 10 - viewHWorld / 2));
+    this.camX = Math.max(0, Math.min(Math.max(0, worldPxW - viewWWorld), this.player.x - halfViewW));
+    this.camY = Math.max(0, Math.min(Math.max(0, worldPxH - viewHWorld), this.player.y - 10 - halfViewH));
     this.prevCamX = this.camX;
     this.prevCamY = this.camY;
-    this.lastRenderCamX = this.camX;
-    this.lastRenderCamY = this.camY;
+    this.lastRenderCamX = Math.floor(this.camX);
+    this.lastRenderCamY = Math.floor(this.camY);
     this.syncPlayerPrevPos();
   }
 
@@ -11120,28 +11275,9 @@ export class ElariaEngine {
     resetSpiritSakuraPool();
   }
 
-  private decayScreenShake(dt: number): void {
-    if (!Number.isFinite(this.shakeTimer) || !Number.isFinite(this.shakeStrength)) {
-      this.shakeTimer = 0;
-      this.shakeStrength = 0;
-      return;
-    }
-    if (this.shakeTimer <= 0 || this.shakeStrength <= 0.25) {
-      this.shakeTimer = 0;
-      this.shakeStrength = 0;
-      return;
-    }
-    if (this.player.moving && this.shakeStrength < 1.5) {
-      this.shakeTimer = 0;
-      this.shakeStrength = 0;
-      return;
-    }
-    this.shakeTimer = Math.max(0, this.shakeTimer - dt);
-    this.shakeStrength *= Math.exp(-9 * dt);
-    if (this.shakeTimer <= 0 || this.shakeStrength <= 0.25) {
-      this.shakeTimer = 0;
-      this.shakeStrength = 0;
-    }
+  private decayScreenShake(_dt: number): void {
+    this.shakeTimer = 0;
+    this.shakeStrength = 0;
   }
 
   private update(dt: number): void {
@@ -11961,14 +12097,22 @@ export class ElariaEngine {
       this.movePlayerWithSlide(this.player.vx * dt, this.player.vy * dt);
     }
 
-    // Sync walk animation and footsteps strictly to ACTUAL displacement after collision
+    // Drive walk cycle directly from input + dt so sliding along tiles/walls never freezes legs
     const movedDist = Math.hypot(this.player.x - preMoveX, this.player.y - preMoveY);
     const actualSpeed = dt > 0 ? movedDist / dt : 0;
-    if (!this.player.sitting && !this.player.isDiving) {
-      if (actualSpeed > 4) {
+    const speedBlend = 1 - Math.exp(-16 * dt);
+    this.playerSmoothSpeed += (actualSpeed - this.playerSmoothSpeed) * speedBlend;
+    if (!this.player.sitting && !this.player.isDiving && (this.player.knockbackTimer ?? 0) <= 0) {
+      const inputActive = len > 0.08;
+      if (inputActive || this.player.dodgeTimer > 0) {
         this.player.moving = true;
-        this.player.animTime += dt * Math.min(1.45, actualSpeed / 114);
-        if (this.player.dodgeTimer <= 0) {
+        this.playerMoveHoldTimer = 0.08;
+        const inputRate =
+          this.player.dodgeTimer > 0
+            ? 1.4
+            : Math.max(0.75, Math.min(1.45, Math.min(1, len) * (this.player.sprinting ? 1.35 : 1.0)));
+        this.player.animTime += dt * inputRate;
+        if (this.player.dodgeTimer <= 0 && actualSpeed > 8) {
           this.player.footstepTimer -= dt;
           if (this.player.footstepTimer <= 0) {
             if (this.player.isSwimming || this.player.inShallowWater) {
@@ -11993,10 +12137,17 @@ export class ElariaEngine {
             }
           }
         }
+      } else if (this.playerMoveHoldTimer > 0) {
+        this.playerMoveHoldTimer = Math.max(0, this.playerMoveHoldTimer - dt);
+        this.player.moving = true;
+        this.player.animTime += dt * 0.75;
       } else if (!this.player.isSwimming && !this.player.inBoat) {
-        // Pressed against a wall/obstacle: keep stance calm instead of vibrating legs in place
         this.player.moving = false;
+        this.playerSmoothSpeed = 0;
       }
+    } else {
+      this.playerSmoothSpeed = 0;
+      this.playerMoveHoldTimer = 0;
     }
 
     // Record visited biome in journal + exploration achievements (outdoor ONLY!)
@@ -12081,7 +12232,8 @@ export class ElariaEngine {
           this.spawnFloatingText(guard.x, guard.y - 40, '!', '#ff944d');
           this.showToast(`Guard ${guard.name}: "Yang Mulia, hamba murka... namun kami tak berani menyentuh Raja!"`);
         }
-      }
+      },
+      (x, y) => this.isSolidAt(x, y)
     );
     if (!this.achievements.village_founder?.unlocked) {
       let doneCnt = 0;
@@ -12187,6 +12339,13 @@ export class ElariaEngine {
           }
         }
       }
+      // Periodic Village -> Capital commodity economy, shop delivery ETA & merchant stock cap tick (every 12s, never per frame)
+      this.capitalEconomyAccum += dt;
+      if (this.capitalEconomyAccum >= 12) {
+        const econDt = this.capitalEconomyAccum;
+        this.capitalEconomyAccum = 0;
+        this.runCapitalEconomyTick(econDt, false);
+      }
       this.updateActiveGoblins(dt);
       this.updateActiveElves(dt, isNight);
       // LOD-culled living world NPC simulation (only NPCs within 980px run smooth AI)
@@ -12236,7 +12395,8 @@ export class ElariaEngine {
           this.weather,
           this.ecosystem.elfCiv,
           this.ecosystem.goblinTribes,
-          tCount
+          tCount,
+          (x, y) => this.isSolidAt(x, y)
         );
       }
       this.updateMythicThreatsAndDefenses(dt, isNight);
@@ -12349,24 +12509,15 @@ export class ElariaEngine {
       }
     }
 
-    // Camera follow (fixed-timestep smooth exponential damp — constant lag, no snap jump)
+    // Camera direct follow, floored once per frame (no deadzone, no lag, no stuck-then-jump)
     const viewWWorld = this.viewWidth / this.pixelScale;
     const viewHWorld = this.viewHeight / this.pixelScale;
+    const halfViewW = Math.floor(viewWWorld * 0.5);
+    const halfViewH = Math.floor(viewHWorld * 0.5);
     const maxCamX = Math.max(0, this.world.width * TILE_SIZE - viewWWorld);
     const maxCamY = Math.max(0, this.world.height * TILE_SIZE - viewHWorld);
-    const targetCamX = Math.max(0, Math.min(maxCamX, this.player.x - viewWWorld / 2));
-    const targetCamY = Math.max(0, Math.min(maxCamY, this.player.y - 10 - viewHWorld / 2));
-    const dxCam = targetCamX - this.camX;
-    const dyCam = targetCamY - this.camY;
-    // Lock camera directly during normal walking so player & ground never drift out of phase +/-1px
-    if (Math.abs(dxCam) < 36 && Math.abs(dyCam) < 36) {
-      this.camX = targetCamX;
-      this.camY = targetCamY;
-    } else {
-      const camLerp = 1 - Math.exp(-14 * dt);
-      this.camX = Math.abs(dxCam) < 0.05 ? targetCamX : this.camX + dxCam * camLerp;
-      this.camY = Math.abs(dyCam) < 0.05 ? targetCamY : this.camY + dyCam * camLerp;
-    }
+    this.camX = Math.floor(Math.max(0, Math.min(maxCamX, this.player.x - halfViewW)));
+    this.camY = Math.floor(Math.max(0, Math.min(maxCamY, this.player.y - 10 - halfViewH)));
 
     // Direction-aware budgeted chunk pre-warming (at most 1 chunk per frame off-screen)
     if (!this.activeInteriorId) {
@@ -13447,6 +13598,14 @@ export class ElariaEngine {
         const ownerNpc = intr.settlementId && intr.isTrespassRestricted && isNightHour(this.minute)
           ? this.ecosystem.livingWorld?.worldPopulation?.npcs.find((n) => n.alive && n.settlementId === intr.settlementId && n.lifeStage !== 'child') ?? null
           : null;
+        const interiorKids = this.interiorChildrenPool;
+        interiorKids.length = 0;
+        if (intr.ownerType === 'player') {
+          for (let ci = 0; ci < this.family.children.length; ci++) {
+            const c = this.family.children[ci];
+            if (c.alive !== false && c.isInsideHouse === true) interiorKids.push(c);
+          }
+        }
         renderHouseInterior(
           ctx,
           this.viewWidth,
@@ -13454,9 +13613,7 @@ export class ElariaEngine {
           intr,
           this.player,
           spouse,
-          intr.ownerType === 'player'
-            ? this.family.children.filter((c) => c.alive !== false && c.isInsideHouse === true)
-            : [],
+          interiorKids,
           this.worldAnimTime,
           isNightHour(this.minute),
           sel,
@@ -13495,41 +13652,29 @@ export class ElariaEngine {
     ctx.fillStyle = '#1b476e';
     ctx.fillRect(0, 0, this.viewWidth, this.viewHeight);
 
-    const hasActiveShake =
-      Number.isFinite(this.shakeTimer) &&
-      Number.isFinite(this.shakeStrength) &&
-      this.shakeTimer > 0 &&
-      this.shakeStrength >= 0.5;
-    const shakeX = hasActiveShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
-    const shakeY = hasActiveShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
+    // Camera shake locked to 0 so movement & combat never introduce screen jitter
+    const shakeX = 0;
+    const shakeY = 0;
 
-    // Single source of truth for camera & entities (device-pixel snapped, zero phase drift or jitter)
-    const totalScale = Math.max(0.5, this.pixelScale * this.dpr);
+    // Single source of truth for camera & entities (direct player anchor, floored once per frame)
     const viewWWorld = this.viewWidth / this.pixelScale;
     const viewHWorld = this.viewHeight / this.pixelScale;
+    const halfViewW = Math.floor(viewWWorld * 0.5);
+    const halfViewH = Math.floor(viewHWorld * 0.5);
     const maxCamX = Math.max(0, this.world.width * TILE_SIZE - viewWWorld);
     const maxCamY = Math.max(0, this.world.height * TILE_SIZE - viewHWorld);
-    const interpPx = this.prevPlayerX + (this.player.x - this.prevPlayerX) * this.renderAlpha;
-    const interpPy = this.prevPlayerY + (this.player.y - this.prevPlayerY) * this.renderAlpha;
-    const rawBaseCamX = this.prevCamX + (this.camX - this.prevCamX) * this.renderAlpha;
-    const rawBaseCamY = this.prevCamY + (this.camY - this.prevCamY) * this.renderAlpha;
-    const targetInterpCamX = Math.max(0, Math.min(maxCamX, interpPx - viewWWorld / 2));
-    const targetInterpCamY = Math.max(0, Math.min(maxCamY, interpPy - 10 - viewHWorld / 2));
-    const useLockedCam =
-      Math.abs(targetInterpCamX - rawBaseCamX) < 36 &&
-      Math.abs(targetInterpCamY - rawBaseCamY) < 36;
-    const smoothCamX = useLockedCam ? targetInterpCamX : rawBaseCamX;
-    const smoothCamY = useLockedCam ? targetInterpCamY : rawBaseCamY;
-    const baseCamX = Math.round(smoothCamX * totalScale) / totalScale;
-    const baseCamY = Math.round(smoothCamY * totalScale) / totalScale;
-    const camX = baseCamX + shakeX;
-    const camY = baseCamY + shakeY;
+    const interpPx = this.player.x;
+    const interpPy = this.player.y;
+    const camX = Math.floor(Math.max(0, Math.min(maxCamX, interpPx - halfViewW))) + shakeX;
+    const camY = Math.floor(Math.max(0, Math.min(maxCamY, interpPy - 10 - halfViewH))) + shakeY;
+    this.camX = camX;
+    this.camY = camY;
     this.lastRenderCamX = camX;
     this.lastRenderCamY = camY;
-    const snapRelX = (wx: number) => camX + Math.round((wx - smoothCamX) * totalScale) / totalScale;
-    const snapRelY = (wy: number) => camY + Math.round((wy - smoothCamY) * totalScale) / totalScale;
-    const pDrawX = camX + Math.round((interpPx - smoothCamX) * totalScale) / totalScale;
-    const pDrawY = camY + Math.round((interpPy - smoothCamY) * totalScale) / totalScale;
+    const snapRelX = (wx: number) => Math.floor(wx - camX) + camX;
+    const snapRelY = (wy: number) => Math.floor(wy - camY) + camY;
+    const pDrawX = Math.floor(interpPx - camX) + camX;
+    const pDrawY = Math.floor(interpPy - camY) + camY;
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -13552,6 +13697,7 @@ export class ElariaEngine {
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       drawDemonRealmBackdrop(ctx, this.viewWidth, this.viewHeight, this.worldAnimTime);
       ctx.restore();
+      ctx.imageSmoothingEnabled = false;
     } else {
       this.chunks.drawVisibleTerrain(ctx, camX, camY, viewWWorld, viewHWorld, waterFrame, this.lowFx);
     }
@@ -13754,7 +13900,7 @@ export class ElariaEngine {
     // Pooled closure-free Y-sorted render queue
     this.renderQueueLen = 0;
 
-    this.chunks.forEachVisibleObject(startTx - 1, endTx + 1, startTy - 1, endTy + 2, (obj) => {
+    this.chunks.forEachVisibleObject(startTx - 3, endTx + 3, startTy - 3, endTy + 3, (obj) => {
       if (obj.type === 'lilypad') {
         ctx.drawImage(this.atlas.lilypad[Math.abs(obj.variant) % 2], obj.tx * TILE_SIZE, obj.ty * TILE_SIZE);
         return;
@@ -13774,16 +13920,16 @@ export class ElariaEngine {
       this.pushRenderEntry(sortY, 'obj', obj);
     }, true);
 
-    // Village buildings
+    // Village buildings (generous offscreen margin to eliminate edge pop-in)
     for (const b of this.village.buildings) {
-      if (b.tx < startTx - 2 || b.tx > endTx + 2 || b.ty < startTy - 2 || b.ty > endTy + 3) continue;
+      if (b.tx < startTx - 3 || b.tx > endTx + 3 || b.ty < startTy - 3 || b.ty > endTy + 4) continue;
       this.pushRenderEntry((b.ty + 0.92) * TILE_SIZE, 'building', b);
     }
 
     // Physical graves in Makam Elaria (Y-sorted so trees/NPCs/player layer cleanly around tombstones!)
     if (this.village.cemetery && Array.isArray(this.village.cemetery.graves)) {
       for (const g of this.village.cemetery.graves) {
-        if (g.x < camX - 48 || g.x > camX + viewWWorld + 48 || g.y < camY - 48 || g.y > camY + viewHWorld + 48) continue;
+        if (g.x < camX - 96 || g.x > camX + viewWWorld + 96 || g.y < camY - 96 || g.y > camY + viewHWorld + 96) continue;
         this.pushRenderEntry(g.y + 4, 'grave', g);
       }
     }
@@ -13791,42 +13937,113 @@ export class ElariaEngine {
     // Autonomous villagers (skip abducted captives & villagers resting indoors at night)
     for (const v of this.village.villagers) {
       if (this.abductedVillagerIds.has(v.id) || v.isIndoors) continue;
-      if (v.x < camX - 40 || v.x > camX + viewWWorld + 40 || v.y < camY - 40 || v.y > camY + viewHWorld + 40) continue;
-      this.pushRenderEntry(v.y + 4, 'villager', v);
+      if (v.x < camX - 96 || v.x > camX + viewWWorld + 96 || v.y < camY - 96 || v.y > camY + viewHWorld + 96) continue;
+      this.pushRenderEntry(v.y + 6, 'villager', v);
     }
 
     // Elder Rowan
     if (!this.elderDead && !this.demonRealmState.active) {
-      this.pushRenderEntry(this.npc.y + 4, 'npc', this.npc);
+      this.pushRenderEntry(this.npc.y + 6, 'npc', this.npc);
     }
 
     // Monsters & Boss
     for (const m of this.monsters) {
-      if (m.x < camX - 48 || m.x > camX + viewWWorld + 48 || m.y < camY - 48 || m.y > camY + viewHWorld + 48) continue;
-      this.pushRenderEntry(m.y + 3, 'monster', m);
+      if (m.x < camX - 96 || m.x > camX + viewWWorld + 96 || m.y < camY - 96 || m.y > camY + viewHWorld + 96) continue;
+      this.pushRenderEntry(m.y + 4, 'monster', m);
     }
 
     // The Stalker
     if (this.stalker?.active) {
       const s = this.stalker;
-      if (s.x >= camX - 60 && s.x <= camX + viewWWorld + 60 && s.y >= camY - 60 && s.y <= camY + viewHWorld + 60) {
-        this.pushRenderEntry(s.y + 4, 'stalker', s);
+      if (s.x >= camX - 104 && s.x <= camX + viewWWorld + 104 && s.y >= camY - 104 && s.y <= camY + viewHWorld + 104) {
+        this.pushRenderEntry(s.y + 6, 'stalker', s);
       }
     }
 
     // Passive Wildlife
     for (const a of this.animals) {
-      if (a.x < camX - 36 || a.x > camX + viewWWorld + 36 || a.y < camY - 36 || a.y > camY + viewHWorld + 36) continue;
-      this.pushRenderEntry(a.y + 2, 'animal', a);
+      if (a.x < camX - 96 || a.x > camX + viewWWorld + 96 || a.y < camY - 96 || a.y > camY + viewHWorld + 96) continue;
+      this.pushRenderEntry(a.y + 4, 'animal', a);
+    }
+
+    // Active Goblins (Y-sorted with trees, buildings & player)
+    for (let gi = 0; gi < this.activeGoblins.length; gi++) {
+      const g = this.activeGoblins[gi];
+      if (g.x < camX - 96 || g.x > camX + viewWWorld + 96 || g.y < camY - 96 || g.y > camY + viewHWorld + 96) continue;
+      this.pushRenderEntry(g.y + 6, 'goblin', g);
+    }
+
+    // Active Elves (Y-sorted with trees, buildings & player)
+    for (let ei = 0; ei < this.activeElves.length; ei++) {
+      const e = this.activeElves[ei];
+      if (e.x < camX - 96 || e.x > camX + viewWWorld + 96 || e.y < camY - 96 || e.y > camY + viewHWorld + 96) continue;
+      this.pushRenderEntry(e.y + 6, 'elf', e);
+    }
+
+    // Living World Settlement NPCs (Y-sorted with trees, buildings & player!)
+    const wPopDraw = this.ecosystem.livingWorld?.worldPopulation;
+    if (wPopDraw && wPopDraw.npcs.length > 0) {
+      const npcMinX = camX - 96;
+      const npcMaxX = camX + viewWWorld + 96;
+      const npcMinY = camY - 96;
+      const npcMaxY = camY + viewHWorld + 96;
+      for (let ni = 0; ni < wPopDraw.npcs.length; ni++) {
+        const n = wPopDraw.npcs[ni];
+        if (!n.alive || n.isIndoors) continue;
+        if (n.x < npcMinX || n.x > npcMaxX || n.y < npcMinY || n.y > npcMaxY) continue;
+        this.pushRenderEntry(n.y + 3, 'settlement_npc', n);
+      }
+    }
+
+    // Active True Hero NPC (Y-sorted with trees & structures)
+    const activeHero = this.civilization.npcHero?.active;
+    if (
+      activeHero &&
+      activeHero.x >= camX - 96 &&
+      activeHero.x <= camX + viewWWorld + 96 &&
+      activeHero.y >= camY - 96 &&
+      activeHero.y <= camY + viewHWorld + 96
+    ) {
+      this.pushRenderEntry(activeHero.y + 4, 'npc_hero', activeHero);
+    }
+
+    // Outdoor Player Children & Descendants (Y-sorted with trees & structures)
+    for (let ci = 0; ci < this.family.children.length; ci++) {
+      const ch = this.family.children[ci];
+      if (ch.alive === false || ch.isInsideHouse) continue;
+      const wx = ch.worldX ?? ch.x;
+      const wy = ch.worldY ?? ch.y;
+      if (wx >= camX - 96 && wx <= camX + viewWWorld + 96 && wy >= camY - 96 && wy <= camY + viewHWorld + 96) {
+        this.pushRenderEntry(wy + 2, 'child', ch);
+      }
+    }
+
+    // Imperial Patrols & Traveling Caravans (Y-sorted with trees & buildings)
+    const empRender = this.ecosystem.empire;
+    if (empRender) {
+      for (let pi = 0; pi < empRender.patrols.length; pi++) {
+        const p = empRender.patrols[pi];
+        const px = (p.tx + 0.5) * TILE_SIZE;
+        const py = (p.ty + 0.5) * TILE_SIZE;
+        if (px < camX - 96 || px > camX + viewWWorld + 96 || py < camY - 96 || py > camY + viewHWorld + 96) continue;
+        this.pushRenderEntry(py + 8, 'patrol', p);
+      }
+      for (let ci = 0; ci < empRender.economy.caravans.length; ci++) {
+        const c = empRender.economy.caravans[ci];
+        const cx = (c.tx + 0.5) * TILE_SIZE;
+        const cy = (c.ty + 0.5) * TILE_SIZE;
+        if (cx < camX - 104 || cx > camX + viewWWorld + 104 || cy < camY - 104 || cy > camY + viewHWorld + 104) continue;
+        this.pushRenderEntry(cy + 10, 'caravan', c);
+      }
     }
 
     // Player
-    this.pushRenderEntry(interpPy + 4, 'player', this.player);
+    this.pushRenderEntry(interpPy + 6, 'player', this.player);
 
-    // Drops (viewport culled!)
+    // Drops (viewport culled with 2-tile margin!)
     for (let i = 0; i < this.drops.length; i++) {
       const d = this.drops[i];
-      if (d.x < camX - 24 || d.x > camX + viewWWorld + 24 || d.y < camY - 24 || d.y > camY + viewHWorld + 24) continue;
+      if (d.x < camX - 64 || d.x > camX + viewWWorld + 64 || d.y < camY - 64 || d.y > camY + viewHWorld + 64) continue;
       this.pushRenderEntry(d.y + 2, 'drop', d);
     }
 
@@ -13885,14 +14102,14 @@ export class ElariaEngine {
           break;
         case 'building': {
           const b = entry.ref as VillageBuilding;
-          const bx = (b.tx + 0.5) * TILE_SIZE;
-          const by = (b.ty + 0.92) * TILE_SIZE;
+          const bx = Math.floor((b.tx + 0.5) * TILE_SIZE);
+          const by = Math.floor((b.ty + 0.92) * TILE_SIZE);
           drawVillageBuilding(ctx, b.type, b.stage, bx, by, isNight, b.maxHp > 0 ? b.hp / b.maxHp : 1);
           if (this.season === 'Winter' && b.stage >= 3) {
-            ctx.fillStyle = 'rgba(240, 248, 255, 0.78)';
-            ctx.fillRect(Math.floor(bx - 18), Math.floor(by - 38), 36, 5);
-            ctx.fillStyle = 'rgba(220, 236, 252, 0.65)';
-            ctx.fillRect(Math.floor(bx - 14), Math.floor(by - 41), 28, 3);
+            ctx.fillStyle = 'rgba(240, 248, 255, 0.84)';
+            ctx.fillRect(bx - 18, by - 40, 36, 5);
+            ctx.fillStyle = 'rgba(220, 236, 252, 0.72)';
+            ctx.fillRect(bx - 14, by - 44, 28, 4);
           }
           if (b.stage < 4) {
             const pbx = (b.tx + 0.5) * TILE_SIZE;
@@ -13909,6 +14126,33 @@ export class ElariaEngine {
           if (v.marriedToPlayer) break;
           const vx = snapRelX(v.x);
           const vy = snapRelY(v.y);
+          const vKneeling = this.isEntityKneeling(v.x, v.y);
+          const vAlerting = Boolean(v.surrendered || (v.panicTimer && v.panicTimer > 0) || (v.angryTimer && v.angryTimer > 0) || v.isEvacuating || vKneeling);
+          const vdx = v.x - interpPx;
+          const vdy = v.y - interpPy;
+          const vDistSq = vdx * vdx + vdy * vdy;
+          const vLod: 0 | 1 = vDistSq > 25600 && !vAlerting ? 1 : 0;
+          const vs = VILLAGER_RENDER_SCRATCH;
+          vs.role = v.profession === 'guard' ? 'guard' : v.profession;
+          vs.isChild = v.lifeStage === 'child' || v.lifeStage === 'infant';
+          vs.isElder = v.lifeStage === 'elder';
+          vs.skinColor = v.appearance.skin;
+          vs.hairColor = v.appearance.hairColor;
+          vs.hairStyle = v.appearance.hairStyle;
+          vs.tunicColor = v.appearance.shirtColor;
+          vs.pantsColor = v.appearance.pantsColor;
+          vs.accentColor = v.profession === 'guard' ? '#d94d48' : v.profession === 'merchant' ? '#f0c24b' : '#e8c468';
+          vs.badgeColor = v.originVillageId ? '#d6a45e' : '#69c27d';
+          vs.facing = v.dir;
+          vs.moving = isVillagerActuallyMoving(v);
+          vs.animTime = this.worldAnimTime;
+          vs.phaseOffset = v.animTime;
+          vs.faction = 'village';
+          vs.activity = v.panicTimer && v.panicTimer > 0 ? 'fleeing' : v.activity;
+          vs.carryingTorch = Boolean(isNight && !v.isIndoors && v.activity !== 'sleeping' && (v.profession === 'guard' || v.profession === 'merchant'));
+          vs.speechText = undefined;
+          vs.speechTimer = 0;
+          vs.name = v.name;
           this.drawWithKnockbackTransform(
             ctx,
             vx,
@@ -13917,43 +14161,21 @@ export class ElariaEngine {
             v.knockbackDuration,
             v.knockbackDirX,
             () => {
-              drawPlayerSprite(
+              drawUnifiedVillagerSprite(
                 ctx,
+                vs,
                 vx,
                 vy + 6,
-                v.dir,
-                v.animTime,
-                isVillagerActuallyMoving(v),
-                v.appearance,
+                this.worldAnimTime,
+                this.season === 'Winter',
+                false,
+                vLod,
                 0,
-                'hand',
-                1,
-                false,
-                false,
-                false,
-                false
+                this.season
               );
             }
           );
-          if (v.profession === 'guard') {
-            // Crisp steel guard helmet accent
-            ctx.fillStyle = '#8b99a3';
-            ctx.fillRect(vx - 5, vy - 25, 10, 4);
-            ctx.fillStyle = '#d94d48';
-            ctx.fillRect(vx - 1, vy - 28, 2, 3);
-          }
-          if (this.season === 'Winter') {
-            // Cozy winter wool scarf accent so villagers visibly bundle up!
-            ctx.fillStyle = v.profession === 'guard' ? '#b83c3c' : '#d96b43';
-            ctx.fillRect(vx - 5, vy - 12, 10, 3);
-            ctx.fillRect(vx + 2, vy - 9, 2, 4);
-          }
-          const vKneeling = this.isEntityKneeling(v.x, v.y);
-          const vAlerting = Boolean(v.surrendered || (v.panicTimer && v.panicTimer > 0) || (v.angryTimer && v.angryTimer > 0) || v.isEvacuating || vKneeling);
-          const vdx = v.x - interpPx;
-          const vdy = v.y - interpPy;
-          const vDistSq = vdx * vdx + vdy * vdy;
-          const vNearPlayer = vDistSq < 128 * 128;
+          const vNearPlayer = vDistSq < 110 * 110;
           const vInViewport =
             vx >= camX + 20 &&
             vx <= camX + viewWWorld - 20 &&
@@ -13977,8 +14199,8 @@ export class ElariaEngine {
               v.id,
               v.name,
               nameColor,
-              Math.floor(vx),
-              Math.floor(vy) - 34,
+              vx,
+              vy - 28,
               vDistSq,
               priority
             );
@@ -13993,6 +14215,27 @@ export class ElariaEngine {
         case 'npc': {
           const nx = snapRelX(this.npc.x);
           const ny = snapRelY(this.npc.y);
+          const rs = VILLAGER_RENDER_SCRATCH;
+          rs.role = 'priest';
+          rs.isChild = false;
+          rs.isElder = true;
+          rs.skinColor = '#e8c49e';
+          rs.hairColor = '#cfd6db';
+          rs.hairStyle = 'bob';
+          rs.tunicColor = '#7a4b75';
+          rs.pantsColor = '#4a3d36';
+          rs.accentColor = '#f0cc66';
+          rs.badgeColor = '#69c27d';
+          rs.facing = this.npc.dir;
+          rs.moving = Math.hypot(this.npc.targetX - this.npc.x, this.npc.targetY - this.npc.y) > 4;
+          rs.animTime = this.worldAnimTime;
+          rs.phaseOffset = this.npc.animTime;
+          rs.faction = 'village';
+          rs.activity = 'idle';
+          rs.carryingTorch = isNight;
+          rs.speechText = undefined;
+          rs.speechTimer = 0;
+          rs.name = 'Rowan';
           this.drawWithKnockbackTransform(
             ctx,
             nx,
@@ -14001,21 +14244,17 @@ export class ElariaEngine {
             this.npc.knockbackDuration,
             this.npc.knockbackDirX,
             () => {
-              drawPlayerSprite(
+              drawUnifiedVillagerSprite(
                 ctx,
+                rs,
                 nx,
                 ny + 6,
-                this.npc.dir,
-                this.npc.animTime,
-                Math.hypot(this.npc.targetX - this.npc.x, this.npc.targetY - this.npc.y) > 4,
-                { skin: '#e8c49e', hairStyle: 'bob', hairColor: '#cfd6db', shirtColor: '#7a4b75', pantsColor: '#4a3d36' },
+                this.worldAnimTime,
+                this.season === 'Winter',
+                false,
                 0,
-                'hand',
-                1,
-                false,
-                false,
-                false,
-                false
+                0,
+                this.season
               );
             }
           );
@@ -14026,8 +14265,8 @@ export class ElariaEngine {
             'rowan',
             'Rowan',
             '#fff5b8',
-            Math.floor(nx),
-            Math.floor(ny) - 34,
+            nx,
+            ny - 29,
             rdx * rdx + rdy * rdy,
             0
           );
@@ -14140,7 +14379,7 @@ export class ElariaEngine {
                   this.player.sitting || this.player.inBoat,
                   this.player.isSwimming,
                   this.player.isDiving,
-                  false
+                  true
                 );
               }
             );
@@ -14169,7 +14408,11 @@ export class ElariaEngine {
         }
         case 'imperial_struct': {
           const ir = entry.ref as { st: ImperialStructure; x: number; y: number };
-          drawImperialStructure(ctx, ir.st, ir.x, ir.y, this.worldAnimTime, isNight);
+          const shopPlot =
+            ir.st.kind === 'shop_plot' && ir.st.shopPlotId && this.ecosystem.empire?.capitalEconomy
+              ? this.ecosystem.empire.capitalEconomy.plots.find((p) => p.id === ir.st.shopPlotId)
+              : undefined;
+          drawImperialStructure(ctx, ir.st, ir.x, ir.y, this.worldAnimTime, isNight, shopPlot);
           if (
             this.season === 'Winter' &&
             ir.st.kind !== 'harbor_pier' &&
@@ -14179,6 +14422,104 @@ export class ElariaEngine {
             ctx.fillStyle = 'rgba(238, 246, 255, 0.55)';
             ctx.fillRect(Math.round(ir.x - ir.st.w * 0.36), Math.round(ir.y - ir.st.h - 2), Math.round(ir.st.w * 0.72), 4);
           }
+          break;
+        }
+        case 'settlement_npc': {
+          const n = entry.ref as NonNullable<typeof wPopDraw>['npcs'][number];
+          const ndx = n.x - interpPx;
+          const ndy = n.y - interpPy;
+          const ndSq = ndx * ndx + ndy * ndy;
+          const nearPlayer = ndSq < 110 * 110;
+          const distLod: 0 | 1 = ndSq > 25600 ? 1 : 0;
+          const snx = snapRelX(n.x);
+          const sny = snapRelY(n.y);
+          drawSettlementNpcSprite(ctx, n, snx, sny, this.worldAnimTime, isWinDraw, false, distLod, 0, this.season);
+          const nInViewport =
+            snx >= camX + 20 &&
+            snx <= camX + viewWWorld - 20 &&
+            sny >= camY + 30 &&
+            sny <= camY + viewHWorld - 10;
+          if (nearPlayer && distLod === 0 && nInViewport && !(n.speechText && n.speechTimer && n.speechTimer > 0)) {
+            const isChild = n.role === 'child' || n.lifeStage === 'child';
+            const isAuthority =
+              n.role === 'emperor' ||
+              n.role === 'monarch' ||
+              n.role === 'village_chief' ||
+              n.role === 'guard' ||
+              n.role === 'soldier';
+            const nameColor =
+              n.role === 'emperor' || n.role === 'monarch'
+                ? '#ffe680'
+                : n.role === 'guard' || n.role === 'soldier'
+                  ? '#ffb3a8'
+                  : '#f0f8ff';
+            this.pushOverheadLabelCandidate(
+              n,
+              n.id,
+              n.name,
+              nameColor,
+              snx,
+              sny - (isChild ? 21 : 25),
+              ndSq,
+              isAuthority ? 1 : 2
+            );
+          }
+          break;
+        }
+        case 'goblin': {
+          const g = entry.ref as (typeof this.activeGoblins)[number];
+          const gx = snapRelX(g.x);
+          const gy = snapRelY(g.y);
+          drawGoblinSprite(ctx, g.role, gx, gy + 6, g.phase, g.hurtTimer > 0, g.facingLeft, g.disposition, false);
+          if (g.hp < g.maxHp) {
+            const bx = gx - 10;
+            const by = gy - 29;
+            ctx.fillStyle = '#1b110d';
+            ctx.fillRect(bx, by, 20, 3);
+            ctx.fillStyle = g.isRaider ? '#ff574a' : '#7ac756';
+            ctx.fillRect(bx + 1, by + 1, Math.max(0, Math.round(18 * (g.hp / g.maxHp))), 1);
+          }
+          if (g.stunTimer && g.stunTimer > 0) {
+            drawStunStars(ctx, gx, gy - 34, this.worldAnimTime);
+          }
+          break;
+        }
+        case 'elf': {
+          const e = entry.ref as (typeof this.activeElves)[number];
+          const ex = snapRelX(e.x);
+          const ey = snapRelY(e.y);
+          drawElfSprite(ctx, e.faction, e.role, ex, ey + 6, e.phase, e.hurtTimer > 0, e.facingLeft);
+          if (e.hp < e.maxHp) {
+            ctx.fillStyle = '#140f1c';
+            ctx.fillRect(ex - 10, ey - 32, 20, 3);
+            ctx.fillStyle = e.isRaider ? '#ff4a6b' : e.isAlliedAid ? '#52d6b6' : '#c75eff';
+            ctx.fillRect(ex - 9, ey - 31, Math.max(0, Math.round(18 * (e.hp / e.maxHp))), 1);
+          }
+          if (e.stunTimer && e.stunTimer > 0) {
+            drawStunStars(ctx, ex, ey - 37, this.worldAnimTime);
+          }
+          break;
+        }
+        case 'npc_hero': {
+          const h = entry.ref as NonNullable<typeof activeHero>;
+          const hdx = h.x - interpPx;
+          const hdy = h.y - interpPy;
+          drawNpcHeroSprite(ctx, h, snapRelX(h.x), snapRelY(h.y), this.worldAnimTime, hdx * hdx + hdy * hdy < 12100);
+          break;
+        }
+        case 'child': {
+          const ch = entry.ref as (typeof this.family.children)[number];
+          drawChildSprite(ctx, ch, this.worldAnimTime, snapRelX(ch.worldX ?? ch.x), snapRelY(ch.worldY ?? ch.y));
+          break;
+        }
+        case 'patrol': {
+          const p = entry.ref as NonNullable<typeof empRender>['patrols'][number];
+          drawImperialPatrolSprite(ctx, p, this.worldAnimTime);
+          break;
+        }
+        case 'caravan': {
+          const c = entry.ref as NonNullable<typeof empRender>['economy']['caravans'][number];
+          drawCaravanSprite(ctx, c, this.worldAnimTime);
           break;
         }
       }
@@ -14202,25 +14543,7 @@ export class ElariaEngine {
       }
       drawGoblinSettlementProps(ctx, tribe, this.worldAnimTime, isNight, hasCaptive);
     }
-    for (let gi = 0; gi < this.activeGoblins.length; gi++) {
-      const g = this.activeGoblins[gi];
-      if (g.x < camX - 40 || g.x > camX + viewWWorld + 40 || g.y < camY - 40 || g.y > camY + viewHWorld + 40) continue;
-      const gx = snapRelX(g.x);
-      const gy = snapRelY(g.y);
-      drawGoblinSprite(ctx, g.role, gx, gy + 6, g.phase, g.hurtTimer > 0, g.facingLeft, g.disposition, false);
-      if (g.hp < g.maxHp) {
-        const bx = gx - 10;
-        const by = gy - 29;
-        ctx.fillStyle = '#1b110d';
-        ctx.fillRect(bx, by, 20, 3);
-        ctx.fillStyle = g.isRaider ? '#ff574a' : '#7ac756';
-        ctx.fillRect(bx + 1, by + 1, Math.max(0, Math.round(18 * (g.hp / g.maxHp))), 1);
-      }
-      if (g.stunTimer && g.stunTimer > 0) {
-        drawStunStars(ctx, gx, gy - 34, this.worldAnimTime);
-      }
-    }
-    // Elf Settlements & Active Elf NPCs (strict viewport culling)
+    // Elf Settlements (strict viewport culling; active Elf NPCs are Y-sorted in renderQueue)
     const elfSettles = this.ecosystem.elfCiv?.settlements ?? [];
     const elfCaps = this.ecosystem.elfCiv?.captives ?? [];
     for (let si = 0; si < elfSettles.length; si++) {
@@ -14237,22 +14560,6 @@ export class ElariaEngine {
         }
       }
       drawElfSettlementProps(ctx, s, this.worldAnimTime, hasCap);
-    }
-    for (let ei = 0; ei < this.activeElves.length; ei++) {
-      const e = this.activeElves[ei];
-      if (e.x < camX - 40 || e.x > camX + viewWWorld + 40 || e.y < camY - 40 || e.y > camY + viewHWorld + 40) continue;
-      const ex = snapRelX(e.x);
-      const ey = snapRelY(e.y);
-      drawElfSprite(ctx, e.faction, e.role, ex, ey + 6, e.phase, e.hurtTimer > 0, e.facingLeft);
-      if (e.hp < e.maxHp) {
-        ctx.fillStyle = '#140f1c';
-        ctx.fillRect(ex - 10, ey - 32, 20, 3);
-        ctx.fillStyle = e.isRaider ? '#ff4a6b' : e.isAlliedAid ? '#52d6b6' : '#c75eff';
-        ctx.fillRect(ex - 9, ey - 31, Math.max(0, Math.round(18 * (e.hp / e.maxHp))), 1);
-      }
-      if (e.stunTimer && e.stunTimer > 0) {
-        drawStunStars(ctx, ex, ey - 37, this.worldAnimTime);
-      }
     }
     const ecoDragons = this.ecosystem.dragons;
     for (let di = 0; di < ecoDragons.length; di++) {
@@ -14283,25 +14590,6 @@ export class ElariaEngine {
       }
     }
 
-    // Imperial Patrols & Traveling Caravans (buildings are Y-sorted cleanly above)
-    const empRender = this.ecosystem.empire;
-    if (empRender) {
-      for (let pi = 0; pi < empRender.patrols.length; pi++) {
-        const p = empRender.patrols[pi];
-        const px = (p.tx + 0.5) * TILE_SIZE;
-        const py = (p.ty + 0.5) * TILE_SIZE;
-        if (px < camX - 48 || px > camX + viewWWorld + 48 || py < camY - 48 || py > camY + viewHWorld + 48) continue;
-        drawImperialPatrolSprite(ctx, p, this.worldAnimTime);
-      }
-      for (let ci = 0; ci < empRender.economy.caravans.length; ci++) {
-        const c = empRender.economy.caravans[ci];
-        const cx = (c.tx + 0.5) * TILE_SIZE;
-        const cy = (c.ty + 0.5) * TILE_SIZE;
-        if (cx < camX - 64 || cx > camX + viewWWorld + 64 || cy < camY - 64 || cy > camY + viewHWorld + 64) continue;
-        drawCaravanSprite(ctx, c, this.worldAnimTime);
-      }
-    }
-
     // Active Hunter's Snare Traps & Carcasses (strictly culled)
     for (let ti = 0; ti < this.activeTraps.length; ti++) {
       const tr = this.activeTraps[ti];
@@ -14323,105 +14611,8 @@ export class ElariaEngine {
       ctx.fillRect(Math.round(c.x - 3), Math.round(c.y - 4), 6, 2);
     }
 
-    // Living World Settlement NPCs (strict viewport culling + pooled array for zero GC stutter!)
-    const wPopDraw = this.ecosystem.livingWorld?.worldPopulation;
-    if (wPopDraw && wPopDraw.npcs.length > 0) {
-      const visNpcs = this.visNpcsPool;
-      visNpcs.length = 0;
-      const npcMinX = camX - 48;
-      const npcMaxX = camX + viewWWorld + 48;
-      const npcMinY = camY - 48;
-      const npcMaxY = camY + viewHWorld + 48;
-      for (let ni = 0; ni < wPopDraw.npcs.length; ni++) {
-        const n = wPopDraw.npcs[ni];
-        if (!n.alive || n.isIndoors) continue;
-        if (n.x < npcMinX || n.x > npcMaxX || n.y < npcMinY || n.y > npcMaxY) continue;
-        visNpcs.push(n);
-      }
-      for (let i = 1; i < visNpcs.length; i++) {
-        const cur = visNpcs[i];
-        let j = i - 1;
-        while (j >= 0 && visNpcs[j].y > cur.y) {
-          visNpcs[j + 1] = visNpcs[j];
-          j--;
-        }
-        visNpcs[j + 1] = cur;
-      }
-      const isWinNpc = this.season === 'Winter';
-      for (let ni = 0; ni < visNpcs.length; ni++) {
-        const n = visNpcs[ni];
-        const ndx = n.x - this.player.x;
-        const ndy = n.y - this.player.y;
-        const ndSq = ndx * ndx + ndy * ndy;
-        const nearPlayer = ndSq < 118 * 118;
-        const distLod: 0 | 1 = ndSq > 25600 ? 1 : 0;
-        const snx = snapRelX(n.x);
-        const sny = snapRelY(n.y);
-        // Always draw sprite without inline label — unified pass renders rock-steady sorted labels above all sprites
-        drawSettlementNpcSprite(ctx, n, snx, sny, this.worldAnimTime, isWinNpc, false, distLod, 0, this.season);
-        const nInViewport =
-          snx >= camX + 20 &&
-          snx <= camX + viewWWorld - 20 &&
-          sny >= camY + 30 &&
-          sny <= camY + viewHWorld - 10;
-        if (nearPlayer && distLod === 0 && nInViewport && !(n.speechText && n.speechTimer && n.speechTimer > 0)) {
-          const isChild = n.role === 'child' || n.lifeStage === 'child';
-          const isAuthority =
-            n.role === 'emperor' ||
-            n.role === 'monarch' ||
-            n.role === 'village_chief' ||
-            n.role === 'guard' ||
-            n.role === 'soldier';
-          const nameColor =
-            n.role === 'emperor' || n.role === 'monarch'
-              ? '#ffe680'
-              : n.role === 'guard' || n.role === 'soldier'
-                ? '#ffb3a8'
-                : '#f0f8ff';
-          this.pushOverheadLabelCandidate(
-            n,
-            n.id,
-            n.name,
-            nameColor,
-            Math.floor(snx),
-            Math.floor(sny) - (isChild ? 21 : 25),
-            ndSq,
-            isAuthority ? 1 : 2
-          );
-        }
-      }
-    }
+    // Unified rock-steady overhead label pass after all Y-sorted entities are rendered
     this.renderOverheadLabels(ctx, camX, camY, viewWWorld, viewHWorld);
-
-    // Active True Hero NPC (short-lived child -> adult -> elder cycle)
-    const activeHero = this.civilization.npcHero?.active;
-    if (
-      activeHero &&
-      activeHero.x >= camX - 48 &&
-      activeHero.x <= camX + viewWWorld + 48 &&
-      activeHero.y >= camY - 48 &&
-      activeHero.y <= camY + viewHWorld + 48
-    ) {
-      const hdx = activeHero.x - this.player.x;
-      const hdy = activeHero.y - this.player.y;
-      drawNpcHeroSprite(ctx, activeHero, snapRelX(activeHero.x), snapRelY(activeHero.y), this.worldAnimTime, hdx * hdx + hdy * hdy < 16900);
-    }
-
-    // Outdoor Player Children & Descendants (rendered directly from family registry so culling never skips them!)
-    for (let ci = 0; ci < this.family.children.length; ci++) {
-      const ch = this.family.children[ci];
-      if (ch.alive === false || ch.isInsideHouse) continue;
-      const wx = ch.worldX ?? ch.x;
-      const wy = ch.worldY ?? ch.y;
-      if (
-        wx >= camX - 120 &&
-        wx <= camX + viewWWorld + 120 &&
-        wy >= camY - 120 &&
-        wy <= camY + viewHWorld + 120
-      ) {
-        drawChildSprite(ctx, ch, this.worldAnimTime, snapRelX(wx), snapRelY(wy));
-      }
-    }
 
     // Hero NPC Combat Skill VFX (AoE shockwaves, dash trails, barrier pulses, stun bursts)
     for (let vi = 0; vi < this.heroSkillVfx.length; vi++) {
@@ -14499,10 +14690,10 @@ export class ElariaEngine {
       const viewWWorld = this.viewWidth / this.pixelScale;
       const viewHWorld = this.viewHeight / this.pixelScale;
       if (
-        gx >= baseCamX - 96 &&
-        gx <= baseCamX + viewWWorld + 96 &&
-        gy >= baseCamY - 96 &&
-        gy <= baseCamY + viewHWorld + 96
+        gx >= camX - 96 &&
+        gx <= camX + viewWWorld + 96 &&
+        gy >= camY - 96 &&
+        gy <= camY + viewHWorld + 96
       ) {
         // Lock gate to unshaken integer screen pixels aligned with ground interpolation & imageSmoothingEnabled = false
         ctx.save();
@@ -14511,8 +14702,8 @@ export class ElariaEngine {
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
         ctx.imageSmoothingEnabled = false;
-        const sx = Math.round((gx - baseCamX) * totalScale) / totalScale;
-        const sy = Math.round((gy - baseCamY) * totalScale) / totalScale;
+        const sx = Math.floor(gx - camX);
+        const sy = Math.floor(gy - camY);
         drawAncientSpiritGate(
           ctx,
           sx,
@@ -14933,6 +15124,7 @@ export class ElariaEngine {
     }
 
     ctx.restore();
+    ctx.imageSmoothingEnabled = false;
 
     // Subtle seasonal atmosphere tint & WORLD-SPACE object-pooled ambient particles (zero per-frame allocations)
     const sDt =
@@ -14956,7 +15148,7 @@ export class ElariaEngine {
       ctx.fillRect(0, 0, vw, vh);
       if (!this.lowFx) {
         const lPool = this.worldLeafPool;
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 8; i++) {
           const p = lPool[i];
           if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
             p.x = minWX + (((i * 197 + 31) % 1000) / 1000) * spanWX;
@@ -14972,12 +15164,11 @@ export class ElariaEngine {
             p.y -= spanWY;
             p.x = minWX + ((p.x - minWX + spanWX * 0.37) % spanWX);
           } else if (p.y < minWY) p.y += spanWY;
-          const sx = (p.x - camX) * ps;
-          const sy = (p.y - camY) * ps;
+          const sx = Math.floor((p.x - camX) * ps);
+          const sy = Math.floor((p.y - camY) * ps);
+          const sz = Math.max(2, Math.floor(p.size * Math.min(1.3, ps * 0.62)));
           ctx.fillStyle = p.tone === 0 ? 'rgba(244, 198, 210, 0.74)' : p.tone === 1 ? 'rgba(250, 236, 230, 0.68)' : 'rgba(232, 184, 198, 0.68)';
-          ctx.beginPath();
-          ctx.ellipse(sx, sy, p.size * 1.25 * ps * 0.55, p.size * 0.65 * ps * 0.55, p.rot, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillRect(sx, sy, sz + 1, Math.max(2, sz - 1));
         }
       }
     } else if (this.season === 'Sakura') {
@@ -14985,7 +15176,10 @@ export class ElariaEngine {
       ctx.fillRect(0, 0, vw, vh);
       if (this.sakuraRainEnabled) {
         const pPool = this.worldSakuraPool;
-        const petalCount = this.lowFx || this.perfFps < 38 ? 16 : this.perfFps >= 52 ? pPool.length : 28;
+        const petalCount = Math.min(
+          pPool.length,
+          this.lowFx || this.perfFps < 30 ? 10 : this.perfFps >= 50 ? 22 : 16
+        );
         const windBoost = this.weather === 'storm' ? 2.1 : this.weather === 'rain' ? 1.3 : 1;
         for (let i = 0; i < petalCount; i++) {
           const p = pPool[i];
@@ -15020,7 +15214,8 @@ export class ElariaEngine {
       ctx.fillRect(0, 0, vw, vh);
       if (!this.lowFx) {
         const lPool = this.worldLeafPool;
-        for (let i = 0; i < lPool.length; i++) {
+        const leafCount = Math.min(lPool.length, this.perfFps < 30 ? 10 : 18);
+        for (let i = 0; i < leafCount; i++) {
           const p = lPool[i];
           if (!p.init || p.x < minWX - spanWX * 0.5 || p.x > maxWX + spanWX * 0.5 || p.y < minWY - spanWY * 0.5 || p.y > maxWY + spanWY * 0.5) {
             p.x = minWX + (((i * 197 + 31) % 1000) / 1000) * spanWX;
@@ -15037,12 +15232,11 @@ export class ElariaEngine {
             p.y -= spanWY;
             p.x = minWX + ((p.x - minWX + spanWX * 0.43) % spanWX);
           } else if (p.y < minWY) p.y += spanWY;
-          const sx = (p.x - camX) * ps;
-          const sy = (p.y - camY) * ps;
+          const sx = Math.floor((p.x - camX) * ps);
+          const sy = Math.floor((p.y - camY) * ps);
+          const sz = Math.max(2, Math.floor(p.size * Math.min(1.4, ps * 0.68)));
           ctx.fillStyle = p.tone === 0 ? 'rgba(204, 98, 52, 0.8)' : p.tone === 1 ? 'rgba(218, 156, 62, 0.8)' : 'rgba(168, 86, 48, 0.78)';
-          ctx.beginPath();
-          ctx.ellipse(sx, sy, p.size * 1.45 * ps * 0.55, p.size * 0.62 * ps * 0.55, p.rot, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillRect(sx, sy, sz + (i % 2), Math.max(2, sz - 1));
         }
       }
     } else if (this.season === 'Winter') {
@@ -15050,7 +15244,7 @@ export class ElariaEngine {
       ctx.fillStyle = 'rgba(128, 162, 196, 0.11)';
       ctx.fillRect(0, 0, vw, vh);
       if (this.weather !== 'snow') {
-        const sc = this.lowFx ? 16 : 30;
+        const sc = this.lowFx ? 12 : 20;
         const sPool = this.worldSnowPool;
         ctx.fillStyle = 'rgba(224, 236, 246, 0.62)';
         ctx.beginPath();
@@ -15151,9 +15345,9 @@ export class ElariaEngine {
       const isStorm = this.weather === 'storm';
       ctx.fillStyle = isStorm ? 'rgba(22, 34, 54, 0.24)' : 'rgba(38, 58, 80, 0.13)';
       ctx.fillRect(0, 0, w, h);
-      // Entry-level optimized WORLD-SPACE rain: max 44 streaks (26 lowFx), single beginPath()/stroke()!
+      // Entry-level optimized WORLD-SPACE rain: max 28 streaks (14 lowFx), single beginPath()/stroke()!
       const rPool = this.weatherRainPool;
-      const count = this.lowFx ? (isStorm ? 26 : 18) : isStorm ? 44 : 34;
+      const count = this.lowFx ? (isStorm ? 14 : 10) : isStorm ? 28 : 22;
       const windMult = isStorm ? 1.85 : 1.0;
       const speedMult = isStorm ? 1.32 : 1.0;
       ctx.strokeStyle = isStorm ? 'rgba(198, 228, 255, 0.48)' : 'rgba(190, 225, 255, 0.4)';
@@ -15187,7 +15381,7 @@ export class ElariaEngine {
       // WORLD-SPACE rain ripples: pinned to ground (worldX, worldY), max 14, single beginPath()/stroke()!
       if (!this.lowFx) {
         const ripPool = this.weatherRipplePool;
-        const rippleCount = isStorm ? 14 : 9;
+        const rippleCount = isStorm ? 8 : 5;
         ctx.strokeStyle = isStorm ? 'rgba(182, 218, 246, 0.28)' : 'rgba(170, 210, 240, 0.22)';
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -15215,7 +15409,7 @@ export class ElariaEngine {
       }
     } else if (this.weather === 'snow') {
       ctx.fillStyle = 'rgba(222, 234, 244, 0.66)';
-      const snowCount = this.lowFx ? 20 : 36;
+      const snowCount = this.lowFx ? 12 : 24;
       const sPool = this.worldSnowPool;
       ctx.beginPath();
       for (let i = 0; i < snowCount; i++) {
@@ -18751,7 +18945,373 @@ export class ElariaEngine {
       this.rebuildObjectIndex();
       this.chunks.resetWorld(this.world);
     }
+    ensureCapitalEconomyState(this.ecosystem.empire, this.day);
     return this.ecosystem.empire;
+  }
+
+  private runCapitalEconomyTick(elapsedSeconds: number, isNewDay: boolean): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const res = tickCapitalEconomy(ce, {
+      day: this.day,
+      elapsedSeconds,
+      season: this.season,
+      roadNetwork: this.roadNetwork,
+      empire: emp,
+      settlements: this.civilization.settlements.map((s) => ({
+        id: s.id,
+        name: s.name,
+        mapTx: s.mapTx,
+        mapTy: s.mapTy,
+        specialty: s.specialty,
+      })),
+      homeVillage: {
+        id: 'village',
+        name: 'Desa Elaria',
+        productionBonus: Math.max(0.85, Math.min(1.25, 0.92 + (this.village.level ?? 1) * 0.06)),
+        underRaid: this.village.raidActive,
+      },
+      floodIntensity: this.flood.intensity,
+      tornadoActive: this.tornado.active,
+      raidActive: this.village.raidActive,
+      isNewDay,
+    });
+    // Also mirror home village market under 'home_village' key for roadNetwork lookup consistency
+    if (ce.villageMarkets['village']) {
+      ce.villageMarkets['home_village'] = ce.villageMarkets['village'];
+    }
+    // Sync finite merchant stock caps periodically (never per frame)
+    const npcs = this.ecosystem.livingWorld?.worldPopulation?.npcs;
+    if (npcs) {
+      for (let i = 0; i < npcs.length; i++) {
+        const npc = npcs[i];
+        if (!npc.alive || !npc.shopStock || npc.shopStock.length === 0) continue;
+        for (let si = 0; si < npc.shopStock.length; si++) {
+          const entry = npc.shopStock[si];
+          const tr = getVillageTradeTrend(emp, npc.settlementId, entry.item, this.season);
+          if (entry.count > tr.stockCap) {
+            entry.count = tr.stockCap;
+          } else if (isNewDay && entry.count < tr.stockCap && tr.routeStatus !== 'crisis') {
+            entry.count = Math.min(tr.stockCap, entry.count + 2);
+          }
+        }
+      }
+    }
+    if (res.deliveredOrders.length > 0) {
+      for (const ord of res.deliveredOrders) {
+        const itemName = ITEMS[ord.itemId]?.name ?? ord.itemId;
+        this.showToast(`Pengiriman tiba di ${ord.plotName}: +${ord.qty} ${itemName}`);
+      }
+      this.hudSlowCacheDirty = true;
+    }
+    if (isNewDay) {
+      this.hudSlowCacheDirty = true;
+    }
+  }
+
+  public enterImperialCastle(): void {
+    const emp = this.ensureEmpire();
+    const cap = emp.locations.find((l) => l.kind === 'capital');
+    const outTx = cap ? cap.mapTx : this.village.centerTx;
+    const outTy = cap ? cap.mapTy - 6 : this.village.centerTy;
+    const id = 'imperial_castle';
+    if (!this.interiors.has(id)) {
+      this.interiors.set(id, createImperialCastleInterior(id, outTx, outTy));
+    }
+    this.enterInterior(id);
+    this.showToast('Memasuki Istana Aurelia Grandis');
+  }
+
+  public enterImperialPrison(): void {
+    const emp = this.ensureEmpire();
+    const cap = emp.locations.find((l) => l.kind === 'capital');
+    const outTx = cap ? cap.mapTx + 6 : this.village.centerTx;
+    const outTy = cap ? cap.mapTy + 5 : this.village.centerTy;
+    const id = 'imperial_prison';
+    if (!this.interiors.has(id)) {
+      this.interiors.set(id, createImperialPrisonInterior(id, outTx, outTy));
+    }
+    this.enterInterior(id);
+    this.showToast('Memasuki Penjara Kekaisaran Aurelia');
+  }
+
+  public buyCapitalShopPlot(plotId: string): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId);
+    if (!plot) return;
+    if (plot.owned) {
+      this.showToast(`${plot.name} sudah kamu miliki.`);
+      return;
+    }
+    if (this.player.coins < plot.purchasePrice) {
+      this.showToast(`Butuh ${plot.purchasePrice}g untuk membeli kapling ${plot.name}.`);
+      return;
+    }
+    this.player.coins -= plot.purchasePrice;
+    plot.owned = true;
+    plot.stock = Math.max(plot.stock, 8);
+    sound.playLevelUp();
+    this.showToast(`Selamat! Kamu membeli kapling ${plot.name} di ${plot.district}.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public updateCapitalShopSettings(
+    plotId: string,
+    patch: { commodity?: CommodityCategory; priceMultiplier?: number }
+  ): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    if (!plot) return;
+    if (patch.commodity) {
+      plot.commodity = patch.commodity;
+    }
+    if (typeof patch.priceMultiplier === 'number' && Number.isFinite(patch.priceMultiplier)) {
+      plot.priceMultiplier = Math.max(0.7, Math.min(2.2, Math.round(patch.priceMultiplier * 20) / 20));
+    }
+    sound.playClick();
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  public supplyCapitalShopFromInventory(plotId: string, qty = 5): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    if (!plot) return;
+    const room = plot.maxStock - plot.stock;
+    if (room <= 0) {
+      this.showToast(`Gudang ${plot.name} penuh.`);
+      return;
+    }
+    let supplied = 0;
+    const targetQty = Math.min(room, Math.max(1, Math.floor(qty)));
+    for (let i = 0; i < this.inventory.length && supplied < targetQty; i++) {
+      const slot = this.inventory[i];
+      if (!slot || slot.count <= 0) continue;
+      if (classifyItemCommodity(slot.item) !== plot.commodity) continue;
+      const take = Math.min(slot.count, targetQty - supplied);
+      this.removeItemAt(i, take);
+      supplied += take;
+    }
+    if (supplied <= 0) {
+      this.showToast(`Tidak ada barang kategori ${COMMODITY_LABELS[plot.commodity]} di tasmu.`);
+      return;
+    }
+    plot.stock += supplied;
+    sound.playClick();
+    this.showToast(`Mensuplai +${supplied} stok ${COMMODITY_LABELS[plot.commodity]} ke ${plot.name}.`);
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  public orderCapitalShopDelivery(plotId: string, qty = 12): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    if (!plot) return;
+    if (plot.pendingOrders.length >= 3) {
+      this.showToast('Maksimal 3 pesanan pengiriman aktif per toko.');
+      return;
+    }
+    const comm = ce.commodities[plot.commodity];
+    const orderQty = Math.max(4, Math.min(25, Math.floor(qty)));
+    // Wholesale cost discounted vs retail capitalPrice, scaled with route health (disruption raises cost & ETA!)
+    const wholesaleUnit = Math.max(5, Math.round(comm.capitalPrice * 0.68));
+    const totalCost = wholesaleUnit * orderQty;
+    if (this.player.coins < totalCost) {
+      this.showToast(`Butuh ${totalCost}g untuk memesan ${orderQty} ${comm.label}.`);
+      return;
+    }
+    this.player.coins -= totalCost;
+    const baseEta = comm.routeHealth >= 80 ? 36 : comm.routeHealth >= 55 ? 60 : 96;
+    plot.pendingOrders.push({
+      id: `ord_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      category: plot.commodity,
+      itemId: COMMODITY_SAMPLE_ITEMS[plot.commodity],
+      qty: orderQty,
+      totalCost,
+      etaSeconds: baseEta,
+      totalEtaSeconds: baseEta,
+    });
+    sound.playClick();
+    this.showToast(`Pesanan ${orderQty} ${comm.label} dikirim (ETA ~${baseEta} dtk).`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public withdrawCapitalShopCash(plotId: string): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    if (!plot || plot.cashRegister <= 0) return;
+    const amt = Math.floor(plot.cashRegister);
+    plot.cashRegister = 0;
+    this.player.coins += amt;
+    sound.playClick();
+    this.showToast(`Mengambil ${amt}g dari kas ${plot.name}.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public openCapitalShop(plotId: string): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    if (!ce.plots.some((p) => p.id === plotId)) return;
+    this.activeCapitalShopId = plotId;
+    sound.playClick();
+    this.emitHud();
+  }
+
+  public closeCapitalShop(): void {
+    if (!this.activeCapitalShopId) return;
+    this.activeCapitalShopId = null;
+    this.emitHud();
+  }
+
+  private buildCurrentActiveCapitalShopSnapshot(): HudSnapshot['activeCapitalShop'] {
+    if (!this.activeCapitalShopId || !this.ecosystem.empire) return null;
+    const ce = ensureCapitalEconomyState(this.ecosystem.empire, this.day);
+    const plot = ce.plots.find((p) => p.id === this.activeCapitalShopId);
+    if (!plot) return null;
+    const comm = ce.commodities[plot.commodity];
+    const inventoryCounts: Record<CommodityCategory, number> = { food: 0, materials: 0, tools: 0 };
+    for (let i = 0; i < this.inventory.length; i++) {
+      const sl = this.inventory[i];
+      if (!sl || sl.count <= 0) continue;
+      inventoryCounts[classifyItemCommodity(sl.item)] += sl.count;
+    }
+    return {
+      plot: {
+        ...plot,
+        staff: plot.staff.map((s) => ({ ...s })),
+        pendingOrders: plot.pendingOrders.map((o) => ({ ...o })),
+      },
+      commodity: { ...comm },
+      routeHealth: ce.commodities.food.routeHealth,
+      availableStaff: this.getAvailableShopStaff(),
+      inventoryCounts,
+    };
+  }
+
+  public getAvailableShopStaff(): { source: 'villager' | 'npc'; entityId: string; name: string; label: string }[] {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const assigned = new Set<string>();
+    for (const p of ce.plots) {
+      for (const s of p.staff) assigned.add(`${s.source}:${s.entityId}`);
+    }
+    const list: { source: 'villager' | 'npc'; entityId: string; name: string; label: string }[] = [];
+    for (const v of this.village.villagers) {
+      if (!isEligibleShopStaffVillager(v)) continue;
+      if (assigned.has(`villager:${v.id}`)) continue;
+      list.push({ source: 'villager', entityId: v.id, name: v.name, label: 'Budak Pekerja' });
+    }
+    const wNpcs = this.ecosystem.livingWorld?.worldPopulation?.npcs ?? [];
+    for (const n of wNpcs) {
+      if (!isEligibleShopStaffNpc(n)) continue;
+      if (assigned.has(`npc:${n.id}`)) continue;
+      // Only allow commoners / workers / citizens (already strictly filtered above)
+      if ((n.friendship ?? 0) >= 25 || n.settlementKind === 'empire') {
+        list.push({
+          source: 'npc',
+          entityId: n.id,
+          name: n.name,
+          label: n.role === 'citizen' ? 'Warga Biasa' : n.role === 'farmer' ? 'Petani' : n.role === 'artisan' ? 'Pengrajin' : 'Pekerja',
+        });
+      }
+      if (list.length >= 16) break;
+    }
+    return list;
+  }
+
+  public assignStaffToCapitalShop(
+    plotId: string,
+    source: 'villager' | 'npc',
+    entityId: string,
+    role: ShopStaffRole = 'cashier',
+    shift: ShopStaffShift = 'pagi'
+  ): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    if (!plot) return;
+    if (plot.staff.length >= 4) {
+      this.showToast('Maksimal 4 pegawai per toko.');
+      return;
+    }
+    if (ce.plots.some((p) => p.staff.some((s) => s.source === source && s.entityId === entityId))) {
+      this.showToast('Pegawai ini sudah ditugaskan di toko lain.');
+      return;
+    }
+    let name = 'Pegawai';
+    if (source === 'villager') {
+      const v = this.village.villagers.find((x) => x.id === entityId);
+      if (!v || !isEligibleShopStaffVillager(v)) {
+        this.showToast('NPC ini tidak dapat ditugaskan sebagai pegawai toko.');
+        return;
+      }
+      name = v.name;
+    } else {
+      const n = this.ecosystem.livingWorld?.worldPopulation?.npcs.find((x) => x.id === entityId);
+      if (!n || !isEligibleShopStaffNpc(n)) {
+        this.showToast('Peran penting/bangsawan/unik tidak dapat ditugaskan sebagai pegawai toko.');
+        return;
+      }
+      name = n.name;
+    }
+    plot.staff.push({
+      id: `st_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      source,
+      entityId,
+      name,
+      role,
+      shift,
+      morale: source === 'villager' ? 68 : 84,
+      efficiency: 1.0,
+      wagePerDay: source === 'villager' ? 0 : 12,
+    });
+    sound.playClick();
+    this.showToast(`${name} ditugaskan di ${plot.name}.`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public updateCapitalShopStaff(
+    plotId: string,
+    staffId: string,
+    patch: { role?: ShopStaffRole; shift?: ShopStaffShift }
+  ): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    const staff = plot?.staff.find((s) => s.id === staffId);
+    if (!staff) return;
+    if (patch.role) staff.role = patch.role;
+    if (patch.shift) staff.shift = patch.shift;
+    sound.playClick();
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
+  }
+
+  public removeStaffFromCapitalShop(plotId: string, staffId: string): void {
+    const emp = this.ensureEmpire();
+    const ce = ensureCapitalEconomyState(emp, this.day);
+    const plot = ce.plots.find((p) => p.id === plotId && p.owned);
+    if (!plot) return;
+    const idx = plot.staff.findIndex((s) => s.id === staffId);
+    if (idx === -1) return;
+    const removed = plot.staff.splice(idx, 1)[0];
+    sound.playClick();
+    this.showToast(`${removed.name} dibebastugaskan dari ${plot.name}.`);
+    this.hudSlowCacheDirty = true;
+    this.emitHud();
   }
 
   public claimImperialHeroRecognition(): void {
@@ -22188,6 +22748,23 @@ export class ElariaEngine {
                 activeWars: this.ecosystem.empire.politics.activeWars.map((w) => ({ ...w })),
                 successionHistory: [...this.ecosystem.empire.politics.successionHistory],
               },
+              capitalEconomy: (() => {
+                const ce = ensureCapitalEconomyState(this.ecosystem.empire, this.day);
+                return {
+                  ...ce,
+                  commodities: {
+                    food: { ...ce.commodities.food },
+                    materials: { ...ce.commodities.materials },
+                    tools: { ...ce.commodities.tools },
+                  },
+                  plots: ce.plots.map((p) => ({
+                    ...p,
+                    staff: p.staff.map((s) => ({ ...s })),
+                    pendingOrders: p.pendingOrders.map((o) => ({ ...o })),
+                  })),
+                  villageMarkets: { ...ce.villageMarkets },
+                };
+              })(),
             }
           : undefined,
         livingWorld: this.ecosystem.livingWorld
@@ -22490,6 +23067,7 @@ export class ElariaEngine {
       npcDialogue: this.npcDialogue,
       activeVillager: activeV ? { ...activeV, shopStock: activeV.shopStock.map((e) => ({ ...e })) } : null,
       activeWorldNpc: this.buildCurrentActiveWorldNpcSnapshot(),
+      activeCapitalShop: this.buildCurrentActiveCapitalShopSnapshot(),
       villageSummary: this.cachedVillageSummaryHud!,
       villagersList: (() => {
         if (
@@ -25922,6 +26500,7 @@ export class ElariaEngine {
       fuel: obj.fuel,
     });
     this.removedObjectKeys.delete(key);
+    this.clearPropsAroundTile(placedTx, placedTy, -1, 1, -1, 1);
     const hid = `barn_${placedTx}_${placedTy}`;
     this.interiors.set(hid, createLivestockBarnInterior(hid, placedTx, placedTy));
     // Start cozy with 1 Ayam, 1 Sapi, 1 Domba inside so the player sees it alive right away!
@@ -26230,6 +26809,78 @@ export class ElariaEngine {
     return true;
   }
 
+  private isClearableBuildingFootprintProp(type: WorldObject['type']): boolean {
+    return (
+      type === 'oak_tree' ||
+      type === 'pine_tree' ||
+      type === 'berry_bush' ||
+      type === 'fiber_tuft' ||
+      type === 'wildflower' ||
+      type === 'mushroom' ||
+      type === 'rock' ||
+      type === 'ore_rock' ||
+      type === 'iron_rock' ||
+      type === 'coal_rock' ||
+      type === 'log'
+    );
+  }
+
+  private clearPropsAroundTile(
+    centerTx: number,
+    centerTy: number,
+    minDx: number,
+    maxDx: number,
+    minDy: number,
+    maxDy: number
+  ): number {
+    const toRemove: WorldObject[] = [];
+    for (let dy = minDy; dy <= maxDy; dy++) {
+      for (let dx = minDx; dx <= maxDx; dx++) {
+        const tx = centerTx + dx;
+        const ty = centerTy + dy;
+        if (tx < 1 || ty < 1 || tx >= this.world.width - 1 || ty >= this.world.height - 1) continue;
+        const oid = this.world.objectGrid[ty * this.world.width + tx];
+        if (oid === -1) continue;
+        const obj = this.objectById.get(oid);
+        if (obj && this.isClearableBuildingFootprintProp(obj.type)) {
+          toRemove.push(obj);
+        }
+      }
+    }
+    for (let i = 0; i < toRemove.length; i++) {
+      this.destroyObject(toRemove[i]);
+    }
+    return toRemove.length;
+  }
+
+  private clearPropsInBuildingFootprints(): number {
+    let removed = 0;
+    // Village buildings: clear interior/roof footprint (-1..1, -1..0) plus 2–3 tile doorway clearance (-1..1, 1..3)
+    for (let i = 0; i < this.village.buildings.length; i++) {
+      const b = this.village.buildings[i];
+      removed += this.clearPropsAroundTile(b.tx, b.ty, -1, 1, -1, 3);
+    }
+    // World-object houses & livestock barns (TERNAK): snapshot centers first so destroyObject never skips entries
+    const centers: { tx: number; ty: number; isBarn: boolean }[] = [];
+    for (let i = 0; i < this.world.objects.length; i++) {
+      const obj = this.world.objects[i];
+      if (
+        obj.type === 'wooden_house' ||
+        obj.type === 'stone_house' ||
+        obj.type === 'abandoned_house' ||
+        obj.type === 'livestock_barn'
+      ) {
+        centers.push({ tx: obj.tx, ty: obj.ty, isBarn: obj.type === 'livestock_barn' });
+      }
+    }
+    for (let i = 0; i < centers.length; i++) {
+      const c = centers[i];
+      removed += this.clearPropsAroundTile(c.tx, c.ty, -1, 1, -1, 0);
+      removed += this.clearPropsAroundTile(c.tx, c.ty, c.isBarn ? -1 : 0, c.isBarn ? 1 : 0, 1, 1);
+    }
+    return removed;
+  }
+
   private applyRoadTerrainClearance(): void {
     const changed = stampImperialRoadTiles(
       this.roadNetwork,
@@ -26254,32 +26905,8 @@ export class ElariaEngine {
     if (changed > 0) {
       this.minimapDirty = true;
     }
-    // Keep 2–3 tiles directly in front of every village building door free of regrown soft props
-    for (let i = 0; i < this.village.buildings.length; i++) {
-      const b = this.village.buildings[i];
-      for (let dy = 1; dy <= 3; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const tx = b.tx + dx;
-          const ty = b.ty + dy;
-          if (tx < 1 || ty < 1 || tx >= this.world.width - 1 || ty >= this.world.height - 1) continue;
-          const oid = this.world.objectGrid[ty * this.world.width + tx];
-          if (oid === -1) continue;
-          const obj = this.objectById.get(oid);
-          if (
-            obj &&
-            (obj.type === 'oak_tree' ||
-              obj.type === 'pine_tree' ||
-              obj.type === 'berry_bush' ||
-              obj.type === 'fiber_tuft' ||
-              obj.type === 'wildflower' ||
-              obj.type === 'rock' ||
-              obj.type === 'log')
-          ) {
-            this.destroyObject(obj);
-          }
-        }
-      }
-    }
+    // Keep all village buildings, houses, and livestock barns (TERNAK) free of natural/regrown props
+    this.clearPropsInBuildingFootprints();
     this.chunks.setRoadMask(buildRoadMask(this.roadNetwork, this.world.width, this.world.height));
     this.ensureRoadMerchants();
   }
@@ -27923,16 +28550,11 @@ export class ElariaEngine {
     const sr = this.spiritRealm;
     const swingProg =
       this.player.swingTimer > 0
-        ? 1 - this.player.swingTimer / Math.max(0.01, this.player.swingDuration)
+        ? this.player.swingTimer / Math.max(0.01, this.player.swingDuration)
         : 0;
     ctx.imageSmoothingEnabled = false;
-    const hasSpiritShake =
-      Number.isFinite(this.shakeTimer) &&
-      Number.isFinite(this.shakeStrength) &&
-      this.shakeTimer > 0 &&
-      this.shakeStrength >= 0.5;
-    const sShakeX = hasSpiritShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
-    const sShakeY = hasSpiritShake ? Math.floor((Math.random() - 0.5) * 2 * this.shakeStrength) : 0;
+    const sShakeX = 0;
+    const sShakeY = 0;
     const interpSpiritX = this.prevSpiritPlayerX + (sr.playerX - this.prevSpiritPlayerX) * this.renderAlpha;
     const interpSpiritY = this.prevSpiritPlayerY + (sr.playerY - this.prevSpiritPlayerY) * this.renderAlpha;
     renderSpiritRealmWorld(
@@ -27962,7 +28584,7 @@ export class ElariaEngine {
           false,
           false,
           false,
-          false
+          true
         );
       },
       sShakeX,
@@ -28256,6 +28878,14 @@ export class ElariaEngine {
     this.selectedTile = null;
     this.shakeTimer = 0;
     this.shakeStrength = 0;
+    this.touchVec = { x: 0, y: 0 };
+    this.touchSprint = false;
+    this.player.sprinting = false;
+    this.player.dodgeTimer = 0;
+    this.player.dodgeDirX = 0;
+    this.player.dodgeDirY = 0;
+    this.speedBuffTimer = 0;
+    this.player.moving = false;
     this.spiritProjectiles.forEach((p) => {
       p.active = false;
     });
@@ -28273,6 +28903,14 @@ export class ElariaEngine {
     this.selectedTile = null;
     this.shakeTimer = 0;
     this.shakeStrength = 0;
+    this.touchVec = { x: 0, y: 0 };
+    this.touchSprint = false;
+    this.player.sprinting = false;
+    this.player.dodgeTimer = 0;
+    this.player.dodgeDirX = 0;
+    this.player.dodgeDirY = 0;
+    this.speedBuffTimer = 0;
+    this.player.moving = false;
     if (sr.returnPos) {
       this.player.x = sr.returnPos.x;
       this.player.y = sr.returnPos.y;

@@ -577,6 +577,20 @@ export class ChunkManager {
               ctx.ellipse(3.6, 2.4, 1.8, 1.0, 0.8, 0, Math.PI * 2);
               ctx.fill();
               ctx.restore();
+            } else if (season === 'Sakura') {
+              // Delicate fallen sakura petals & soft moss tuft
+              ctx.fillStyle = tile === TileType.FOREST_FLOOR ? 'rgba(62, 92, 62, 0.36)' : 'rgba(94, 134, 82, 0.28)';
+              ctx.beginPath();
+              ctx.ellipse(mx, my, 4.0, 2.2, (h0 - 0.5) * 0.35, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = h0 > 0.89 ? '#f9a8c4' : '#f7d1de';
+              ctx.beginPath();
+              ctx.ellipse(mx - 2.0, my - 1.0, 2.0, 1.1, h0 * 2.4, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#fde6ee';
+              ctx.beginPath();
+              ctx.ellipse(mx + 2.4, my + 1.2, 1.5, 0.9, h0 * 1.1, 0, Math.PI * 2);
+              ctx.fill();
             } else {
               // Winter calm thin blue-gray snow drift arc
               ctx.fillStyle = 'rgba(218, 230, 240, 0.62)';

@@ -1,3 +1,12 @@
+import type {
+  CapitalEconomyState,
+  CapitalShopPlot,
+  CommodityCategory,
+  CommodityMarketEntry,
+  PriceTrendStatus,
+  VillageRouteStatus,
+} from './capitalEconomy';
+
 export type Direction = 'down' | 'up' | 'left' | 'right';
 
 export type GameMode = 'TITLE' | 'PLAYING' | 'PAUSED';
@@ -897,7 +906,7 @@ export interface HouseInterior {
   settlementId?: string;
   isPrisonCell?: boolean;
   isAbandoned?: boolean;
-  interiorType?: 'abandoned' | 'villager' | 'player' | 'barn' | 'cultural';
+  interiorType?: 'abandoned' | 'villager' | 'player' | 'barn' | 'cultural' | 'castle' | 'prison';
   isLivestockBarn?: boolean;
 }
 
@@ -2748,6 +2757,7 @@ export interface EmpireState {
   patrols: ImperialPatrolUnit[];
   lastDailySimDay: number;
   warImpactNote: string;
+  capitalEconomy?: CapitalEconomyState;
 }
 
 export interface WorldData {
@@ -2828,7 +2838,8 @@ export interface TargetInfo {
     | 'repair_building'
     | 'world_npc'
     | 'white_mythic'
-    | 'loot_tool_rack';
+    | 'loot_tool_rack'
+    | 'capital_shop';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
@@ -2836,6 +2847,7 @@ export interface TargetInfo {
   interiorId?: string;
   furnitureId?: string;
   buildingId?: number;
+  shopPlotId?: string;
   exitWorldX?: number;
   exitWorldY?: number;
 }
@@ -3009,6 +3021,13 @@ export interface HudSnapshot {
   npcDialogue: { name: string; text: string } | null;
   activeVillager: Villager | null;
   activeWorldNpc: ActiveWorldNpcSnapshot | null;
+  activeCapitalShop?: {
+    plot: CapitalShopPlot;
+    commodity: CommodityMarketEntry;
+    routeHealth: number;
+    availableStaff: { source: 'villager' | 'npc'; entityId: string; name: string; label: string }[];
+    inventoryCounts: Record<CommodityCategory, number>;
+  } | null;
   villageSummary: {
     wood: number;
     stone: number;
@@ -3713,7 +3732,17 @@ export interface ActiveWorldNpcSnapshot {
     buyPrice: number;
     sellPrice: number;
     isSpecialty: boolean;
+    trend?: PriceTrendStatus;
+    deltaPct?: number;
+    routeStatus?: VillageRouteStatus;
+    trendReason?: string;
   }[];
+  marketTrend?: {
+    trend: PriceTrendStatus;
+    deltaPct: number;
+    routeStatus: VillageRouteStatus;
+    reason: string;
+  };
   canBuyAsSlave?: boolean;
   slaveBuyPrice?: number;
   slaveLockReason?: string | null;

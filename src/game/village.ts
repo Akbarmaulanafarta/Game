@@ -1273,7 +1273,8 @@ export function updateVillageSimulation(
   extraGuardTarget = 0,
   earlyEvacuation = false,
   isPlayerKing = false,
-  onGuardAngryKing?: (guard: Villager) => void
+  onGuardAngryKing?: (guard: Villager) => void,
+  isSolidAt?: (x: number, y: number) => boolean
 ): void {
   // Plan a new building when stockpile is healthy
   const activeBuild = village.buildings.find((b) => b.stage < 4);
@@ -1948,17 +1949,33 @@ export function updateVillageSimulation(
             : 32;
       const sp = baseSp * ageMod;
       const inv = (sp * dt) / dist;
-      v.x += dx * inv;
-      v.y += dy * inv;
+      const stepX = dx * inv;
+      const stepY = dy * inv;
+      if (isSolidAt) {
+        const startBlocked = isSolidAt(v.x, v.y);
+        const candX = v.x + stepX;
+        if (startBlocked || !isSolidAt(candX, v.y)) {
+          v.x = candX;
+        }
+        const candY = v.y + stepY;
+        if (startBlocked || !isSolidAt(v.x, candY)) {
+          v.y = candY;
+        }
+      } else {
+        v.x += stepX;
+        v.y += stepY;
+      }
       if (nearCamera) {
         v.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
       }
     }
   }
 
-  // Distance-culled separation steering pass: prevent villagers & guards from stacking on the exact same tile
+  // Distance-culled separation steering pass: prevent villagers & guards from stacking on each other or crowding into the player
   const MIN_SEP = 21;
   const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
+  const MIN_PLAYER_SEP = 22;
+  const MIN_PLAYER_SEP_SQ = MIN_PLAYER_SEP * MIN_PLAYER_SEP;
   const SEP_SQ = 680 * 680;
   const MAX_PUSH = Math.max(1.0, 38 * dt);
   const vCount = village.villagers.length;
@@ -1968,8 +1985,33 @@ export function updateVillageSimulation(
     if (a.marriedToPlayer && a.livesAtPlayerHome !== false) continue;
     const dxp = a.x - playerX;
     const dyp = a.y - playerY;
-    if (!village.raidActive && dxp * dxp + dyp * dyp > SEP_SQ) continue;
+    const pDistSq = dxp * dxp + dyp * dyp;
+    if (!village.raidActive && pDistSq > SEP_SQ) continue;
     const ma = getVillagerMotion(a);
+    // Soft separation from the player so villagers never overlap or cling tightly to the player sprite
+    if (pDistSq < MIN_PLAYER_SEP_SQ) {
+      let psx = dxp;
+      let psy = dyp;
+      let pdSq = pDistSq;
+      if (pdSq < 0.01) {
+        const ang = i * 2.39996;
+        psx = Math.cos(ang);
+        psy = Math.sin(ang);
+        pdSq = 1;
+      }
+      const pd = Math.sqrt(pdSq);
+      const pPush = Math.min(MAX_PUSH * 1.4, (MIN_PLAYER_SEP - pd) * 0.55);
+      const nx = a.x + (psx / pd) * pPush;
+      const ny = a.y + (psy / pd) * pPush;
+      if (!isSolidAt || !isSolidAt(nx, ny)) {
+        a.x = nx;
+        a.y = ny;
+      } else if (!isSolidAt(nx, a.y)) {
+        a.x = nx;
+      } else if (!isSolidAt(a.x, ny)) {
+        a.y = ny;
+      }
+    }
     for (let j = i + 1; j < vCount; j++) {
       const b = village.villagers[j];
       if (b.isIndoors || (b.knockbackTimer && b.knockbackTimer > 0)) continue;
@@ -1990,10 +2032,14 @@ export function updateVillageSimulation(
       const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.42) * yieldScale;
       const nx = (sx / d) * push;
       const ny = (sy / d) * push;
-      a.x += nx;
-      a.y += ny;
-      b.x -= nx;
-      b.y -= ny;
+      if (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny)) {
+        a.x += nx;
+        a.y += ny;
+      }
+      if (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny)) {
+        b.x -= nx;
+        b.y -= ny;
+      }
     }
   }
 

@@ -3,6 +3,7 @@ import { getCachedElfLayout } from './elfCivilization';
 import { getCachedImperialLayout } from './empire';
 import { getCachedGoblinLayout } from './goblinVillage';
 import { computeLivingTradePrice, isHeroAuraActive } from './livingWorld';
+import { getVillageTradeTrend } from './capitalEconomy';
 import { getWorldNpcRealismLine } from './worldRealism';
 import type {
   ActiveWorldNpcSnapshot,
@@ -338,7 +339,12 @@ export function computeWorldNpcPrices(
     day: number;
     season: Season;
   }
-): { buyPrice: number; sellPrice: number; discountPct: number } {
+): {
+  buyPrice: number;
+  sellPrice: number;
+  discountPct: number;
+  trend: ReturnType<typeof getVillageTradeTrend>;
+} {
   const combinedRel = Math.max(-100, Math.min(100, (ctx.diplomacyRel + (npc.friendship ?? 0)) * 0.6));
   const econScore =
     npc.faction === 'empire'
@@ -351,12 +357,9 @@ export function computeWorldNpcPrices(
   const heroAura = isHeroAuraActive(ctx.lw, ctx.day);
   const hasTradeIntel = Boolean(ctx.lw?.readDocuments.includes('doc_trade_intel'));
   const warActive = Boolean((ctx.empire?.politics.activeWars.length ?? 0) > 0);
-  const seasonDemand =
-    ctx.season === 'Winter' && (itemId === 'cooked_meat' || itemId === 'vegetable_soup' || itemId === 'torch_kit' || itemId === 'wood')
-      ? 1.18
-      : warActive
-        ? 1.14
-        : 1.0;
+  const trend = getVillageTradeTrend(ctx.empire, npc.settlementId, itemId, ctx.season);
+  const seasonDemand = warActive ? Math.max(1.1, trend.buyMult * 1.06) : trend.buyMult;
+  const sellDemand = warActive ? Math.max(1.05, trend.sellMult * 1.04) : trend.sellMult;
 
   const personalityMod =
     npc.personality === 'greedy' ? 1.1 : npc.personality === 'friendly' ? 0.94 : 1.0;
@@ -377,7 +380,7 @@ export function computeWorldNpcPrices(
     merchantRelation: combinedRel,
     economyScore: econScore,
     stockCount,
-    demandMultiplier: seasonDemand,
+    demandMultiplier: sellDemand,
     heroAura,
     hasTradeIntel,
     isBuying: false,
@@ -391,6 +394,7 @@ export function computeWorldNpcPrices(
     buyPrice: Math.max(3, buyRaw),
     sellPrice: Math.max(2, Math.min(buyRaw - 1, sellRaw)),
     discountPct,
+    trend,
   };
 }
 
@@ -494,6 +498,7 @@ export function buildActiveWorldNpcSnapshot(
   });
 
   let avgDiscount = 0;
+  let marketTrend: ActiveWorldNpcSnapshot['marketTrend'];
   const shopEntries = (npc.shopStock ?? []).map((entry) => {
     const p = computeWorldNpcPrices(npc, entry.item, entry.basePrice, entry.count, {
       lw: ctx.lw,
@@ -503,14 +508,35 @@ export function buildActiveWorldNpcSnapshot(
       season: ctx.season,
     });
     avgDiscount = p.discountPct;
+    if (!marketTrend) {
+      marketTrend = {
+        trend: p.trend.trend,
+        deltaPct: p.trend.deltaPct,
+        routeStatus: p.trend.routeStatus,
+        reason: p.trend.reason,
+      };
+    }
     return {
       item: entry.item,
-      count: entry.count,
+      count: Math.max(0, Math.min(entry.count, p.trend.stockCap)),
       buyPrice: p.buyPrice,
       sellPrice: p.sellPrice,
       isSpecialty: isSpecialtyItemForFaction(entry.item, npc.faction),
+      trend: p.trend.trend,
+      deltaPct: p.trend.deltaPct,
+      routeStatus: p.trend.routeStatus,
+      trendReason: p.trend.reason,
     };
   });
+  if (!marketTrend) {
+    const fallbackTrend = getVillageTradeTrend(ctx.empire, npc.settlementId, 'apple', ctx.season);
+    marketTrend = {
+      trend: fallbackTrend.trend,
+      deltaPct: fallbackTrend.deltaPct,
+      routeStatus: fallbackTrend.routeStatus,
+      reason: fallbackTrend.reason,
+    };
+  }
 
   const isForeignSettlement = npc.settlementKind !== 'player_village';
   const isProtectedRole =
@@ -551,6 +577,7 @@ export function buildActiveWorldNpcSnapshot(
     greeting,
     familyNames: ctx.familyNames,
     shopEntries,
+    marketTrend,
     canBuyAsSlave,
     slaveBuyPrice,
     slaveLockReason,

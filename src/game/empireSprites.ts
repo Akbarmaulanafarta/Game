@@ -1,4 +1,5 @@
 import { TILE_SIZE } from './constants';
+import type { CapitalShopPlot, CapitalShopStaff } from './capitalEconomy';
 import { getCachedImperialLayout, type ImperialStructure } from './empire';
 import type { ImperialDistrict, ImperialLocation, ImperialPatrolUnit, RegionalCaravan } from './types';
 
@@ -121,8 +122,8 @@ export function drawImperialGroundDetails(
   if (loc.kind === 'capital') {
     // Royal crimson runner carpet from Palace down to the Central Fountain Plaza
     const carpetX = cx - 16;
-    const carpetTop = cy - 4.6 * TILE_SIZE;
-    const carpetH = 5.4 * TILE_SIZE;
+    const carpetTop = cy - 5.0 * TILE_SIZE;
+    const carpetH = 5.8 * TILE_SIZE;
     px(ctx, carpetX - 2, carpetTop, 36, carpetH, '#e3be58');
     px(ctx, carpetX, carpetTop, 32, carpetH, '#8c1f24');
     px(ctx, carpetX + 2, carpetTop + 2, 28, carpetH - 4, '#ab272d');
@@ -130,15 +131,24 @@ export function drawImperialGroundDetails(
       px(ctx, carpetX + 12, gy, 8, 4, '#f0c858');
     }
 
+    // Wide East-West stone boulevard border trim connecting West & East Gates
+    px(ctx, cx - 352, cy - 16, 704, 2, '#b8a98e');
+    px(ctx, cx - 352, cy + 48, 704, 2, '#b8a98e');
+
+    // Market District warm flagstone apron (3 physical shops + vendor stalls)
+    px(ctx, cx - 304, cy - 82, 250, 146, 'rgba(209, 184, 134, 0.24)');
+    px(ctx, cx - 304, cy - 82, 250, 2, '#9c8b70');
+    px(ctx, cx - 304, cy + 62, 250, 2, '#9c8b70');
+
+    // Residential District walkway trim (south-west houses)
+    px(ctx, cx - 294, cy + 162, 232, 2, '#9c8b70');
+    px(ctx, cx - 294, cy + 190, 232, 2, '#9c8b70');
+
     // Subtle inlaid compass border around central Imperial Square
     px(ctx, cx - 54, cy - 8, 108, 4, '#cbbda0');
     px(ctx, cx - 54, cy + 72, 108, 4, '#cbbda0');
     px(ctx, cx - 54, cy - 8, 4, 84, '#cbbda0');
     px(ctx, cx + 50, cy - 8, 4, 84, '#cbbda0');
-
-    // Market square warm flagstone edge
-    px(ctx, cx - 252, cy - 68, 174, 2, '#9c8b70');
-    px(ctx, cx - 252, cy + 54, 174, 2, '#9c8b70');
 
     // Gentle harbor water shimmer on the south-west river basin
     const ripple = Math.round(Math.sin(animTime * 2.5) * 3);
@@ -146,6 +156,10 @@ export function drawImperialGroundDetails(
     px(ctx, cx - 230 + ripple, cy + 258, 28, 3, '#5ea8d4');
     px(ctx, cx - 155 - ripple, cy + 278, 36, 3, '#5ea8d4');
     px(ctx, cx - 208 + ripple, cy + 288, 22, 2, '#8ed1f5');
+
+    // Prison walled perimeter accent (isolated south-east keep)
+    px(ctx, cx + 128, cy + 206, 140, 2, '#696259');
+    px(ctx, cx + 128, cy + 206, 2, 74, '#696259');
     return;
   }
 
@@ -170,7 +184,8 @@ export function drawImperialStructure(
   worldX: number,
   footY: number,
   animTime: number,
-  isNight: boolean
+  isNight: boolean,
+  shopPlot?: CapitalShopPlot
 ): void {
   const x = Math.round(worldX);
   const y = Math.round(footY);
@@ -551,6 +566,102 @@ export function drawImperialStructure(
       if (st.label) drawLabel(ctx, st.label, x, y + 10);
       break;
     }
+    case 'shop_plot': {
+      const w = st.w;
+      const hw = Math.round(w / 2);
+      const owned = Boolean(shopPlot?.owned);
+      if (!owned) {
+        // Vacant Purchasable Land Plot with wooden boundary stakes, stone foundation & "DIJUAL" signboard
+        px(ctx, x - hw - 1, y - 30, w + 2, 32, 'rgba(20,16,12,0.22)');
+        px(ctx, x - hw + 2, y - 28, w - 4, 26, '#8b7b5e');
+        px(ctx, x - hw + 4, y - 26, w - 8, 22, '#baa782');
+        // Subtle cobblestone foundation blocks
+        for (let bx = -hw + 8; bx < hw - 10; bx += 14) {
+          px(ctx, x + bx, y - 22, 10, 6, '#a69678');
+          px(ctx, x + bx + 2, y - 12, 10, 6, '#a69678');
+        }
+        // Timber corner stakes & rope rail
+        for (const [sx, sy] of [[-hw + 2, -28], [hw - 6, -28], [-hw + 2, -6], [hw - 6, -6]]) {
+          px(ctx, x + sx, y + sy - 6, 4, 10, '#5c3c22');
+          px(ctx, x + sx + 1, y + sy - 6, 2, 2, '#9e6f43');
+        }
+        px(ctx, x - hw + 4, y - 31, w - 8, 2, '#7d5b34');
+        px(ctx, x - hw + 4, y - 9, w - 8, 2, '#7d5b34');
+        // Stacked timber bundle waiting to be built
+        px(ctx, x - hw + 10, y - 20, 14, 7, '#634121');
+        px(ctx, x - hw + 11, y - 19, 12, 5, '#a67440');
+        // Prominent "DIJUAL" wooden signboard post
+        px(ctx, x + 4, y - 26, 3, 20, '#3b2416');
+        px(ctx, x - 14, y - 38, 38, 15, '#2b1b12');
+        px(ctx, x - 12, y - 36, 34, 11, '#f4e3bd');
+        px(ctx, x - 12, y - 36, 34, 2, '#d9a436');
+        const pulse = Math.sin(animTime * 4) > 0 ? '#ffe07d' : '#d99526';
+        px(ctx, x - 14, y - 40, 3, 3, pulse);
+        ctx.font = 'bold 6px "Silkscreen", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#6e2114';
+        ctx.fillText(`DIJUAL`, x + 5, y - 28);
+        const priceTxt = shopPlot ? `${shopPlot.purchasePrice}g` : '';
+        drawLabel(ctx, priceTxt ? `${st.label ?? 'Kapling'} (${priceTxt})` : st.label ?? 'Kapling', x, y + 10, '#ffe899');
+        break;
+      }
+
+      // OWNED ACTIVE PLAYER SHOP BUILDING — detailed pixel-art storefront!
+      const comm = shopPlot?.commodity ?? 'food';
+      const stripeA = comm === 'materials' ? '#2c6d99' : comm === 'tools' ? '#b8761c' : '#b8322c';
+      const roofBase = comm === 'materials' ? '#36556e' : comm === 'tools' ? '#634a2f' : '#7a332e';
+      const roofHi = comm === 'materials' ? '#527c9e' : comm === 'tools' ? '#8c6943' : '#a8473f';
+      const stripeB = '#f7efe0';
+
+      px(ctx, x - hw - 3, y - 6, w + 6, 10, 'rgba(12,10,8,0.34)');
+      // Stone foundation + warm plaster timber walls
+      px(ctx, x - hw, y - 36, w, 34, '#241612');
+      drawStoneBlocks(ctx, x - hw + 2, y - 10, w - 4, 8, '#8c8579', '#575249', '#b5aea2');
+      px(ctx, x - hw + 2, y - 34, w - 4, 24, '#e0cfa8');
+      // Timber cross framing
+      px(ctx, x - hw + 2, y - 34, 4, 24, '#593a21');
+      px(ctx, x + hw - 6, y - 34, 4, 24, '#593a21');
+      px(ctx, x - hw + 2, y - 34, w - 4, 3, '#4f331d');
+      // Pitched tiled roof with gold ridge
+      drawPitchedRoof(ctx, x - hw - 4, y - 58, w + 8, 25, '#241612', roofBase, roofHi, '#e3be58');
+      // Hanging shop sign emblem on upper right
+      px(ctx, x + hw - 12, y - 40, 12, 2, '#3b2416');
+      px(ctx, x + hw - 8, y - 38, 10, 9, '#2b1b12');
+      px(ctx, x + hw - 7, y - 37, 8, 7, stripeA);
+      // Solid oak shop doorway + glowing windows
+      px(ctx, x - 9, y - 24, 18, 20, '#3b2416');
+      px(ctx, x - 7, y - 22, 14, 18, '#754926');
+      px(ctx, x + 3, y - 13, 2, 2, '#f0c858');
+      drawWindow(ctx, x - hw + 10, y - 25, 10, 9, lit || (shopPlot?.stock ?? 0) > 0);
+      drawWindow(ctx, x + hw - 20, y - 25, 10, 9, lit || (shopPlot?.stock ?? 0) > 0);
+      // Striped shopfront cloth awning above door & counter
+      px(ctx, x - hw + 4, y - 35, w - 8, 10, '#241612');
+      for (let ax = 0; ax < w - 12; ax += 8) {
+        px(ctx, x - hw + 6 + ax, y - 34, 8, 8, Math.floor(ax / 8) % 2 === 0 ? stripeA : stripeB);
+      }
+      // Outdoor stocked display crates (visual reflects stock level!)
+      const stock = shopPlot?.stock ?? 0;
+      if (stock > 0) {
+        px(ctx, x - hw + 6, y - 9, 12, 9, '#5e3d1e');
+        px(ctx, x - hw + 7, y - 8, 10, 7, '#a67440');
+        px(ctx, x - hw + 9, y - 11, 5, 4, comm === 'food' ? '#e6423d' : comm === 'tools' ? '#9ea8b5' : '#8c5a2b');
+      }
+      if (stock >= 10) {
+        px(ctx, x + hw - 18, y - 9, 12, 9, '#5e3d1e');
+        px(ctx, x + hw - 17, y - 8, 10, 7, '#a67440');
+        px(ctx, x + hw - 15, y - 11, 5, 4, '#f2c144');
+      }
+      // Render up to 2 assigned staff/slaves physically in front of the active shop!
+      const staffList = shopPlot?.staff ?? [];
+      if (staffList.length > 0) {
+        drawShopStaffSprite(ctx, staffList[0], x - 18, y + 6, animTime);
+      }
+      if (staffList.length > 1) {
+        drawShopStaffSprite(ctx, staffList[1], x + 19, y + 6, animTime + 1.3);
+      }
+      drawLabel(ctx, shopPlot?.name ?? st.label ?? 'Toko', x, y + 14, '#fff2b8');
+      break;
+    }
     case 'warehouse': {
       const w = st.w;
       const hw = w / 2;
@@ -812,4 +923,49 @@ export function drawCaravanSprite(
   ctx.fillStyle = '#2b1a0d';
   ctx.fillRect(x - 11, y + 5, 6, 6);
   ctx.fillRect(x + 5, y + 5, 6, 6);
+}
+
+/**
+ * Draws a lightweight, crisp #241612-outlined pixel-art shop staff/slave sprite
+ * standing in front of an owned Capital shop building.
+ */
+export function drawShopStaffSprite(
+  ctx: CanvasRenderingContext2D,
+  staff: CapitalShopStaff,
+  worldX: number,
+  footY: number,
+  animTime: number
+): void {
+  const x = Math.round(worldX);
+  const y = Math.round(footY);
+  const bob = Math.round(Math.sin(animTime * 2.2) > 0.65 ? -1 : 0);
+  const tunic =
+    staff.role === 'guard'
+      ? '#4c5f78'
+      : staff.role === 'porter'
+        ? '#7d5634'
+        : '#367554';
+  const apron = staff.role === 'guard' ? '#9ba7b5' : '#f0e4c8';
+  const hair = staff.source === 'villager' ? '#4a3121' : '#2e2620';
+
+  // Ground shadow
+  px(ctx, x - 5, y - 1, 10, 3, 'rgba(15,12,8,0.28)');
+  // Legs
+  px(ctx, x - 3, y - 5, 2, 5, '#2b201a');
+  px(ctx, x + 1, y - 5, 2, 5, '#2b201a');
+  // Body outline + tunic + role apron
+  px(ctx, x - 5, y - 14 + bob, 10, 10, '#241612');
+  px(ctx, x - 4, y - 13 + bob, 8, 8, tunic);
+  px(ctx, x - 2, y - 12 + bob, 4, 7, apron);
+  // Head outline + skin + hair + eyes
+  px(ctx, x - 4, y - 22 + bob, 8, 9, '#241612');
+  px(ctx, x - 3, y - 20 + bob, 6, 6, '#e8bc92');
+  px(ctx, x - 3, y - 21 + bob, 6, 3, hair);
+  px(ctx, x - 2, y - 17 + bob, 1, 1, '#241612');
+  px(ctx, x + 1, y - 17 + bob, 1, 1, '#241612');
+  // Guard spear accent
+  if (staff.role === 'guard') {
+    px(ctx, x + 5, y - 20 + bob, 2, 18, '#6e4c2e');
+    px(ctx, x + 4, y - 22 + bob, 4, 3, '#dce4ed');
+  }
 }

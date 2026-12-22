@@ -13,6 +13,11 @@ import {
   Users,
 } from 'lucide-react';
 import { ITEMS } from '../game/constants';
+import {
+  COMMODITY_LABELS,
+  TREND_META,
+  type CommodityCategory,
+} from '../game/capitalEconomy';
 import { getNextPoliticalRank } from '../game/empire';
 import { IMPERIAL_CAREER_TIERS } from '../game/heroSystems';
 import { REGION_LABELS } from '../game/regionalEconomy';
@@ -206,11 +211,31 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
             </div>
           </div>
 
-          {/* 9 Districts of Capital */}
+          {/* 9 Districts of Capital + Direct Castle & Prison Interiors */}
           <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
-            <div className="mb-1.5 flex items-center gap-1 text-[10px] font-bold">
-              <Building2 className="h-3.5 w-3.5 text-[#8a5d10]" />
-              Distrik Ibu Kota Aurelia Grandis (9 Kawasan)
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 text-[10px] font-bold">
+                <Building2 className="h-3.5 w-3.5 text-[#8a5d10]" />
+                Distrik Ibu Kota Aurelia Grandis (9 Kawasan)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => engine?.enterImperialCastle()}
+                  className="inline-flex items-center gap-1 rounded border border-[#966a17] bg-[#fff3cf] px-2 py-0.5 text-[9px] font-bold text-[#6e4c0e] hover:bg-[#fde6a8]"
+                >
+                  <Crown className="h-2.5 w-2.5" />
+                  Masuk Istana
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engine?.enterImperialPrison()}
+                  className="inline-flex items-center gap-1 rounded border border-[#4a311f]/40 bg-[#e2e0da] px-2 py-0.5 text-[9px] font-bold text-[#2f2b26] hover:bg-[#d4d0c7]"
+                >
+                  <Gavel className="h-2.5 w-2.5" />
+                  Masuk Penjara
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {emp.capitalDistricts.map((d) => (
@@ -428,6 +453,123 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
               )}
             </div>
           )}
+
+          {/* Papan Harga Komoditas Desa -> Ibu Kota */}
+          {emp.capitalEconomy && (
+            <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 text-[10px] font-bold">
+                  <Store className="h-3.5 w-3.5 text-[#8a5d10]" />
+                  Papan Harga Komoditas Desa → Ibu Kota
+                </div>
+                <span className="text-[9px] font-semibold text-[#6b4d34]">
+                  Kesehatan Rute: <b>{emp.capitalEconomy.commodities.food.routeHealth}%</b>
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                {(['food', 'materials', 'tools'] as CommodityCategory[]).map((cat) => {
+                  const c = emp.capitalEconomy!.commodities[cat];
+                  const tMeta = TREND_META[c.trend];
+                  const dTxt = c.deltaPct > 0 ? `+${c.deltaPct}%` : `${c.deltaPct}%`;
+                  return (
+                    <div key={cat} className="rounded border border-[#4a311f]/20 bg-[#f7ebd1] p-2 text-[9px]">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-[#2f1c10]">{c.label}</span>
+                        <span className={`rounded border px-1 py-0.5 text-[8.5px] font-bold ${tMeta.bg} ${tMeta.text} ${tMeta.border}`}>
+                          {tMeta.label} {dTxt}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-[11px] font-bold text-[#2e1c10]">{c.capitalPrice}g</span>
+                        <span className="text-[8.5px] text-[#6b4d34]">Dasar {c.basePrice}g</span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-[8.5px] text-[#5c4028]">
+                        <span>Suplai {c.supply}</span>
+                        <div className="h-1.5 flex-1 overflow-hidden rounded bg-[#4a311f]/15">
+                          <div className="h-full bg-[#3b7a40]" style={{ width: `${Math.min(100, c.supply)}%` }} />
+                        </div>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[8.5px] text-[#5c4028]">
+                        <span>Perm. {c.demand}</span>
+                        <div className="h-1.5 flex-1 overflow-hidden rounded bg-[#4a311f]/15">
+                          <div className="h-full bg-[#b45309]" style={{ width: `${Math.min(100, c.demand)}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Buku Besar Kapling & Toko Ibu Kota (Ringkasan — kelola langsung di bangunan fisik pakai USE) */}
+          {emp.capitalEconomy && (() => {
+            const capLoc = emp.locations.find((l) => l.kind === 'capital');
+            return (
+              <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 text-[10px] font-bold">
+                    <Building2 className="h-3.5 w-3.5 text-[#8a5d10]" />
+                    Buku Besar Kapling &amp; Toko Ibu Kota
+                  </div>
+                  <span className="text-[8.5px] italic text-[#6b4d34]">
+                    Beli, atur harga, suplai &amp; tugaskan pegawai langsung di depan toko (USE)
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {emp.capitalEconomy!.plots.map((plot) => {
+                    const comm = emp.capitalEconomy!.commodities[plot.commodity];
+                    const pinTx = capLoc ? Math.round(capLoc.mapTx + plot.offsetTx) : null;
+                    const pinTy = capLoc ? Math.round(capLoc.mapTy + plot.offsetTy) : null;
+                    return (
+                      <div
+                        key={plot.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#4a311f]/20 bg-[#f9efd8] px-2.5 py-2 text-[9px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-[10px] text-[#2f1c10]">{plot.name}</span>
+                            <span
+                              className={`rounded border px-1 py-0.5 text-[8px] font-bold ${
+                                plot.owned
+                                  ? 'border-[#2c6628]/45 bg-[#e3f5df] text-[#1e5c1f]'
+                                  : 'border-[#9c231c]/45 bg-[#fde4e2] text-[#7a1e16]'
+                              }`}
+                            >
+                              {plot.owned ? 'Milikmu' : `Dijual ${plot.purchasePrice}g`}
+                            </span>
+                            <span className="text-[8.5px] text-[#6b4d34]">· {plot.district}</span>
+                          </div>
+                          {plot.owned ? (
+                            <div className="mt-0.5 text-[8.5px] text-[#5c4028]">
+                              {COMMODITY_LABELS[plot.commodity]} ({Math.max(4, Math.round(comm.capitalPrice * plot.priceMultiplier))}g) · Stok{' '}
+                              <b>{plot.stock}/{plot.maxStock}</b> · Kas <b>{Math.floor(plot.cashRegister)}g</b> · Omzet{' '}
+                              <b>{plot.dailyRevenue}g</b> (Pajak {plot.dailyTaxPaid}g) · Pegawai <b>{plot.staff.length}/4</b>
+                              {plot.pendingOrders.length > 0 ? ` · ${plot.pendingOrders.length} kiriman ETA` : ''}
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 text-[8.5px] text-[#6b4d34]">
+                              Kapasitas {plot.maxStock} · Pajak {plot.taxRatePct}% · Kunjungi papan DIJUAL di {plot.district}
+                            </div>
+                          )}
+                        </div>
+                        {pinTx !== null && pinTy !== null && (
+                          <button
+                            type="button"
+                            onClick={() => engine?.pinWorldLocation(pinTx, pinTy, plot.name, plot.owned ? '#ffe07d' : '#ff9f6e')}
+                            className="inline-flex shrink-0 items-center gap-0.5 rounded border border-[#4a311f]/25 bg-white px-2 py-1 text-[8.5px] font-bold text-[#3a2415] hover:bg-[#f2e2bd]"
+                          >
+                            <MapPin className="h-2.5 w-2.5" />
+                            Pin Lokasi
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="flex flex-wrap gap-1.5">
             {emp.locations.map((loc) => (

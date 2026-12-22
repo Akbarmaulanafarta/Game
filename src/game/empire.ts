@@ -915,7 +915,8 @@ export type ImperialStructureKind =
   | 'harbor_pier'
   | 'fountain'
   | 'sanctuary'
-  | 'banner_lamp';
+  | 'banner_lamp'
+  | 'shop_plot';
 
 export interface ImperialStructure {
   kind: ImperialStructureKind;
@@ -939,6 +940,8 @@ export interface ImperialStructure {
   label?: string;
   /** Visual color variant */
   variant?: number;
+  /** Linked purchasable Capital shop plot ID when kind === 'shop_plot' */
+  shopPlotId?: string;
 }
 
 export interface ImperialLayout {
@@ -959,12 +962,12 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   const T = TILE_SIZE;
   const structures: ImperialStructure[] = [];
 
-  // --- Perimeter Stone Walls (horizontal north & south with open South Gate) ---
-  for (let tx = -8; tx <= 8; tx++) {
+  // --- Perimeter Stone Walls (expanded 25x23 Capital with clear avenues & districts) ---
+  for (let tx = -10; tx <= 10; tx++) {
     structures.push({
       kind: 'wall_h',
       dx: tx * T,
-      dy: -8.5 * T,
+      dy: -9.5 * T,
       w: T,
       h: 28,
       solid: true,
@@ -988,11 +991,11 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     }
   }
   // --- Perimeter Stone Walls (vertical west & east with open Side Gates at ty in [0,1]) ---
-  for (let ty = -7; ty <= 8; ty++) {
+  for (let ty = -8; ty <= 8; ty++) {
     if (ty !== 0 && ty !== 1) {
       structures.push({
         kind: 'wall_v',
-        dx: -9.5 * T,
+        dx: -11.5 * T,
         dy: ty * T,
         w: 22,
         h: T + 6,
@@ -1003,7 +1006,7 @@ function makeCapitalLayout(locId: string): ImperialLayout {
       });
       structures.push({
         kind: 'wall_v',
-        dx: 9.5 * T,
+        dx: 11.5 * T,
         dy: ty * T,
         w: 22,
         h: T + 6,
@@ -1017,10 +1020,10 @@ function makeCapitalLayout(locId: string): ImperialLayout {
 
   // --- 4 Corner Watchtowers ---
   const towers: [number, number][] = [
-    [-9.5, -8.5],
-    [9.5, -8.5],
-    [-9.5, 9.5],
-    [9.5, 9.5],
+    [-11.5, -9.5],
+    [11.5, -9.5],
+    [-11.5, 9.5],
+    [11.5, 9.5],
   ];
   for (const [tx, ty] of towers) {
     structures.push({
@@ -1075,7 +1078,7 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   // --- Side Gate Arches (East & West, exact center of y in [-32, 32] opening) ---
   structures.push({
     kind: 'gate_side',
-    dx: -9.5 * T,
+    dx: -11.5 * T,
     dy: 0.0 * T,
     w: 28,
     h: 82,
@@ -1085,7 +1088,7 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   });
   structures.push({
     kind: 'gate_side',
-    dx: 9.5 * T,
+    dx: 11.5 * T,
     dy: 0.0 * T,
     w: 28,
     h: 82,
@@ -1094,11 +1097,11 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     colH: 0,
   });
 
-  // --- 1. Istana Aurelia (Grand Imperial Palace) ---
+  // --- 1. Zona Pemerintahan & Castle (North Band) ---
   structures.push({
     kind: 'palace',
     dx: 0,
-    dy: -4.6 * T,
+    dy: -5.0 * T,
     w: 164,
     h: 118,
     solid: true,
@@ -1107,12 +1110,10 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     colOy: -30,
     label: 'Istana Aurelia',
   });
-
-  // --- 2. Balai Pemerintahan (Government Hall) ---
   structures.push({
     kind: 'government_hall',
-    dx: -5.4 * T,
-    dy: -4.8 * T,
+    dx: -5.8 * T,
+    dy: -5.0 * T,
     w: 112,
     h: 84,
     solid: true,
@@ -1121,12 +1122,10 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     colOy: -23,
     label: 'Balai Pemerintah',
   });
-
-  // --- 3. Distrik Bangsawan (Two Ornate Noble Mansions) ---
   structures.push({
     kind: 'noble_mansion',
-    dx: 4.5 * T,
-    dy: -4.8 * T,
+    dx: 4.8 * T,
+    dy: -5.0 * T,
     w: 84,
     h: 76,
     solid: true,
@@ -1138,8 +1137,8 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   });
   structures.push({
     kind: 'noble_mansion',
-    dx: 7.4 * T,
-    dy: -4.8 * T,
+    dx: 7.8 * T,
+    dy: -5.0 * T,
     w: 76,
     h: 72,
     solid: true,
@@ -1149,62 +1148,81 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     variant: 1,
   });
 
-  // --- 4. Pasar Utama (Main Market Square: 4 lively cloth stalls + warehouse) ---
+  // --- 2. Distrik Pasar / Komersial (West-Center along wide North-Boulevard, clear of dy=0 gate road!) ---
+  structures.push({
+    kind: 'shop_plot',
+    dx: -8.4 * T,
+    dy: -1.6 * T,
+    w: 72,
+    h: 62,
+    solid: true,
+    colW: 62,
+    colH: 30,
+    colOy: -15,
+    variant: 0,
+    label: 'Kios Pasar Barat',
+    shopPlotId: 'cap_plot_west',
+  });
+  structures.push({
+    kind: 'shop_plot',
+    dx: -5.6 * T,
+    dy: -1.6 * T,
+    w: 76,
+    h: 64,
+    solid: true,
+    colW: 66,
+    colH: 30,
+    colOy: -15,
+    variant: 1,
+    label: 'Toko Agung Aurelia',
+    shopPlotId: 'cap_plot_central',
+  });
+  structures.push({
+    kind: 'shop_plot',
+    dx: -2.9 * T,
+    dy: -1.6 * T,
+    w: 72,
+    h: 62,
+    solid: true,
+    colW: 62,
+    colH: 30,
+    colOy: -15,
+    variant: 2,
+    label: 'Balai Alat Kekaisaran',
+    shopPlotId: 'cap_plot_east',
+  });
+  // Supporting vendor stall & market warehouse south of the clear East-West boulevard
   structures.push({
     kind: 'market_stall',
-    dx: -6.8 * T,
-    dy: -1.4 * T,
-    w: 56,
+    dx: -8.4 * T,
+    dy: 2.0 * T,
+    w: 58,
     h: 46,
     solid: true,
-    colW: 48,
+    colW: 50,
     colH: 20,
     colOy: -10,
     variant: 0,
-    label: 'Pasar Utama',
-  });
-  structures.push({
-    kind: 'market_stall',
-    dx: -4.2 * T,
-    dy: -1.4 * T,
-    w: 56,
-    h: 46,
-    solid: true,
-    colW: 48,
-    colH: 20,
-    colOy: -10,
-    variant: 1,
-  });
-  structures.push({
-    kind: 'market_stall',
-    dx: -6.8 * T,
-    dy: -0.2 * T,
-    w: 56,
-    h: 44,
-    solid: true,
-    colW: 48,
-    colH: 18,
-    colOy: -9,
-    variant: 2,
+    label: 'Pasar Umum',
   });
   structures.push({
     kind: 'warehouse',
-    dx: -4.0 * T,
-    dy: -0.1 * T,
+    dx: -5.6 * T,
+    dy: 2.0 * T,
     w: 74,
     h: 62,
     solid: true,
     colW: 66,
     colH: 30,
     colOy: -15,
-    label: 'Gudang',
+    label: 'Gudang Pasar',
   });
 
-  // --- 5. Pengadilan Tinggi (Imperial Courthouse) ---
+  // --- 3. Pengadilan Tinggi (East Boulevard, mirrored cleanly opposite Market Shops) ---
   structures.push({
     kind: 'courthouse',
-    dx: 5.5 * T,
-    dy: -0.5 * T,
+    dx: 5.6 * T,
+    dy: -1.6 * T,
     w: 118,
     h: 86,
     solid: true,
@@ -1214,11 +1232,11 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     label: 'Pengadilan',
   });
 
-  // --- 6. Permukiman Rakyat (3 Cozy Citizen Houses) ---
+  // --- 4. Distrik Pemukiman Rakyat (Neatly aligned row of citizen houses) ---
   structures.push({
     kind: 'house_common',
-    dx: -7.1 * T,
-    dy: 3.4 * T,
+    dx: -8.2 * T,
+    dy: 4.8 * T,
     w: 68,
     h: 64,
     solid: true,
@@ -1230,8 +1248,8 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   });
   structures.push({
     kind: 'house_common',
-    dx: -4.6 * T,
-    dy: 3.4 * T,
+    dx: -5.6 * T,
+    dy: 4.8 * T,
     w: 68,
     h: 64,
     solid: true,
@@ -1242,22 +1260,22 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   });
   structures.push({
     kind: 'house_common',
-    dx: -2.4 * T,
-    dy: 3.8 * T,
-    w: 60,
-    h: 58,
+    dx: -3.0 * T,
+    dy: 4.8 * T,
+    w: 64,
+    h: 60,
     solid: true,
-    colW: 50,
-    colH: 26,
-    colOy: -13,
+    colW: 54,
+    colH: 28,
+    colOy: -14,
     variant: 2,
   });
 
-  // --- 7. Barak Tentara Kerajaan (Royal Barracks) ---
+  // --- 5. Barak Tentara Kerajaan (East Mid District) ---
   structures.push({
     kind: 'barracks',
-    dx: 5.4 * T,
-    dy: 3.8 * T,
+    dx: 5.6 * T,
+    dy: 3.6 * T,
     w: 122,
     h: 82,
     solid: true,
@@ -1267,7 +1285,7 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     label: 'Barak Tentara',
   });
 
-  // --- 8. Pelabuhan Sungai Agung (Harbor Pier + Depot) ---
+  // --- 6. Pelabuhan Sungai Agung (South-West Harbor Basin) ---
   structures.push({
     kind: 'harbor_pier',
     dx: -5.4 * T,
@@ -1281,8 +1299,8 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   });
   structures.push({
     kind: 'warehouse',
-    dx: -6.8 * T,
-    dy: 7.2 * T,
+    dx: -7.6 * T,
+    dy: 7.4 * T,
     w: 72,
     h: 58,
     solid: true,
@@ -1291,11 +1309,11 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     colOy: -14,
   });
 
-  // --- 9. Penjara Kekaisaran (Imperial Prison Keep) ---
+  // --- 7. Zona Penjara Kekaisaran (Isolated South-East Walled Keep) ---
   structures.push({
     kind: 'prison',
-    dx: 5.6 * T,
-    dy: 8.1 * T,
+    dx: 6.2 * T,
+    dy: 8.0 * T,
     w: 114,
     h: 78,
     solid: true,
@@ -1305,11 +1323,11 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     label: 'Penjara',
   });
 
-  // --- 10. Kuil Bintang (Fictional Imperial Sanctuary / Place of Worship) ---
+  // --- 8. Kuil Bintang (Lower Plaza Sanctuary) ---
   structures.push({
     kind: 'sanctuary',
-    dx: 2.35 * T,
-    dy: 6.8 * T,
+    dx: 2.6 * T,
+    dy: 6.4 * T,
     w: 76,
     h: 74,
     solid: true,
@@ -1354,8 +1372,8 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   return {
     locId,
     isCapital: true,
-    halfW: 10,
-    halfH: 10,
+    halfW: 12,
+    halfH: 11,
     roadSouthTiles: 3,
     structures,
   };
@@ -1657,12 +1675,12 @@ export function clearImperialSettlementTerrain(
           world.tiles[idx] = roadTile;
         } else if (layout.isCapital) {
           const isAveNS = Math.abs(dx) <= 1 && dy >= -8 && dy <= 10;
-          const isBoulevardEW = (dy === 0 || dy === 1) && Math.abs(dx) <= 9;
-          const isLaneUpper = (dy === -3 || dy === -2) && Math.abs(dx) <= 8;
-          const isLaneLower = (dy === 5 || dy === 6) && Math.abs(dx) <= 8;
+          const isBoulevardEW = (dy === 0 || dy === 1) && Math.abs(dx) <= 11;
+          const isLaneUpper = (dy === -3 || dy === -2) && Math.abs(dx) <= 9;
+          const isLaneLower = (dy === 5 || dy === 6) && Math.abs(dx) <= 9;
           const isCentralPlaza = Math.abs(dx) <= 2 && dy >= -1 && dy <= 3;
           const isHarborWater = dx >= -7 && dx <= -3 && dy >= 8 && dy <= 9;
-          const isMarketPlaza = dx >= -8 && dx <= -3 && dy >= -2 && dy <= 1;
+          const isMarketPlaza = dx >= -10 && dx <= -2 && dy >= -2 && dy <= 2;
           const isPalaceCourt = Math.abs(dx) <= 3 && dy >= -7 && dy <= -3;
 
           if (isHarborWater) {
@@ -1886,7 +1904,7 @@ export function isImperialStructureBlocked(
     const loc = empire.locations[i];
     const tx = (loc.mapTx + 0.5) * TILE_SIZE;
     const ty = (loc.mapTy + 0.5) * TILE_SIZE;
-    const skip = loc.kind === 'capital' ? 400 : 240;
+    const skip = loc.kind === 'capital' ? 500 : 240;
     const ddx = cxP - tx;
     const ddy = cyP - ty;
     if (ddx * ddx + ddy * ddy > skip * skip) continue;

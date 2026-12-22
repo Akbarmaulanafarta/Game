@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Anchor, ArrowDownToLine, Backpack, Check, Ghost, Hand, Sword, Wind, X, Zap } from 'lucide-react';
 import type { HudPreset } from '../hooks/useHudSettings';
 
@@ -78,7 +78,32 @@ export function TouchControls({
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const windPointerIdRef = useRef<number | null>(null);
+  const sprintPointerIdRef = useRef<number | null>(null);
+  const stickActiveRef = useRef(false);
   const [sprinting, setSprinting] = useState(false);
+
+  useEffect(() => {
+    const clearHeldControls = () => {
+      pointerIdRef.current = null;
+      windPointerIdRef.current = null;
+      sprintPointerIdRef.current = null;
+      stickActiveRef.current = false;
+      if (knobRef.current) {
+        knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+      }
+      setSprinting(false);
+      onSprintChange(false);
+      onVectorChange(0, 0);
+    };
+    window.addEventListener('blur', clearHeldControls);
+    return () => {
+      window.removeEventListener('blur', clearHeldControls);
+      clearHeldControls();
+    };
+    // Intentionally run once on mount/unmount so parent callback identity changes never cancel active touch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const stickSize = preset === 'large' ? 116 : preset === 'compact' ? 88 : 100;
   const knobSize = preset === 'large' ? 48 : preset === 'compact' ? 38 : 42;
@@ -128,15 +153,26 @@ export function TouchControls({
     if (knobRef.current) {
       knobRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
     }
-    if (mag < 0.08) {
+    // Hysteresis deadzone prevents moving/idle flicker when thumb hovers near center
+    const DEADZONE_ON = 0.14;
+    const DEADZONE_OFF = 0.07;
+    if (!stickActiveRef.current) {
+      if (mag >= DEADZONE_ON) stickActiveRef.current = true;
+    } else if (mag <= DEADZONE_OFF) {
+      stickActiveRef.current = false;
+    }
+    if (!stickActiveRef.current) {
       onVectorChange(0, 0);
     } else {
-      onVectorChange(nx, ny);
+      const remapped = Math.min(1, (mag - DEADZONE_OFF) / (1 - DEADZONE_OFF));
+      const scaleOut = remapped / mag;
+      onVectorChange(nx * scaleOut, ny * scaleOut);
     }
   };
 
   const resetStick = () => {
     pointerIdRef.current = null;
+    stickActiveRef.current = false;
     if (knobRef.current) {
       knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
     }
@@ -158,19 +194,33 @@ export function TouchControls({
           className="pointer-events-auto relative flex touch-none items-center justify-center rounded-full border border-[#f4d3a1]/35 bg-[#1e140d]/52 backdrop-blur-xs"
           onPointerDown={(e) => {
             e.preventDefault();
+            e.stopPropagation();
+            if (pointerIdRef.current !== null && pointerIdRef.current !== e.pointerId) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             pointerIdRef.current = e.pointerId;
             updateStick(e.clientX, e.clientY);
           }}
           onPointerMove={(e) => {
+            e.stopPropagation();
             if (pointerIdRef.current !== e.pointerId) return;
             updateStick(e.clientX, e.clientY);
           }}
           onPointerUp={(e) => {
+            e.stopPropagation();
             if (pointerIdRef.current === e.pointerId) resetStick();
           }}
           onPointerCancel={(e) => {
+            e.stopPropagation();
             if (pointerIdRef.current === e.pointerId) resetStick();
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
           }}
           aria-label="Movement joystick"
         >
@@ -354,12 +404,29 @@ export function TouchControls({
           </div>
         )}
 
-        {/* Secondary Skill & Utility Arc */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        {/* Secondary Skill & Utility Arc (strictly isolated from analog joystick & canvas) */}
+        <div
+          className="pointer-events-auto flex items-center gap-2"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerMove={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onPointerCancel={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
           <button
             type="button"
-            onClick={onOpenInventory}
-            className={`wood-button flex items-center justify-center rounded-full ${skillBtnCls}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenInventory();
+            }}
+            className={`wood-button flex touch-none items-center justify-center rounded-full ${skillBtnCls}`}
             aria-label="Open inventory"
           >
             <Backpack className={skillIconCls} />
@@ -367,8 +434,11 @@ export function TouchControls({
           {onOpenMagic && (
             <button
               type="button"
-              onClick={onOpenMagic}
-              className={`relative flex items-center justify-center rounded-full border border-[#a990f0]/50 bg-[#442e7a]/88 text-[#e4f7ff] shadow-md active:scale-95 ${skillBtnCls}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenMagic();
+              }}
+              className={`relative flex touch-none items-center justify-center rounded-full border border-[#a990f0]/50 bg-[#442e7a]/88 text-[#e4f7ff] shadow-md active:scale-95 ${skillBtnCls}`}
               aria-label="Open Magic Ghost Army"
             >
               <Ghost className={skillIconCls} />
@@ -383,9 +453,29 @@ export function TouchControls({
             type="button"
             onPointerDown={(e) => {
               e.preventDefault();
+              e.stopPropagation();
+              if (e.pointerId === pointerIdRef.current) return;
+              if (windPointerIdRef.current !== null) return;
+              windPointerIdRef.current = e.pointerId;
+              e.currentTarget.setPointerCapture(e.pointerId);
               onDodge();
             }}
-            className={`flex items-center justify-center rounded-full border shadow-md transition-transform active:scale-95 ${skillBtnCls} ${
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              if (windPointerIdRef.current === e.pointerId) windPointerIdRef.current = null;
+            }}
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              if (windPointerIdRef.current === e.pointerId) windPointerIdRef.current = null;
+            }}
+            onPointerLeave={(e) => {
+              if (windPointerIdRef.current === e.pointerId) windPointerIdRef.current = null;
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            className={`flex touch-none items-center justify-center rounded-full border shadow-md transition-transform active:scale-95 ${skillBtnCls} ${
               dodgeReady
                 ? 'border-[#8fd6ff]/60 bg-[#2f6e96]/88 text-white'
                 : 'border-[#f4d3a1]/20 bg-[#261c17]/65 text-[#9c8c7f] opacity-60'
@@ -398,22 +488,43 @@ export function TouchControls({
             type="button"
             onPointerDown={(e) => {
               e.preventDefault();
+              e.stopPropagation();
+              if (e.pointerId === pointerIdRef.current) return;
+              if (sprintPointerIdRef.current !== null) return;
+              sprintPointerIdRef.current = e.pointerId;
+              e.currentTarget.setPointerCapture(e.pointerId);
               setSprinting(true);
               onSprintChange(true);
             }}
-            onPointerUp={() => {
-              setSprinting(false);
-              onSprintChange(false);
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              if (sprintPointerIdRef.current === e.pointerId) {
+                sprintPointerIdRef.current = null;
+                setSprinting(false);
+                onSprintChange(false);
+              }
             }}
-            onPointerLeave={() => {
-              setSprinting(false);
-              onSprintChange(false);
+            onPointerLeave={(e) => {
+              e.stopPropagation();
+              if (sprintPointerIdRef.current === e.pointerId) {
+                sprintPointerIdRef.current = null;
+                setSprinting(false);
+                onSprintChange(false);
+              }
             }}
-            onPointerCancel={() => {
-              setSprinting(false);
-              onSprintChange(false);
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              if (sprintPointerIdRef.current === e.pointerId) {
+                sprintPointerIdRef.current = null;
+                setSprinting(false);
+                onSprintChange(false);
+              }
             }}
-            className={`flex items-center justify-center rounded-full border shadow-md transition-transform active:scale-95 ${skillBtnCls} ${
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            className={`flex touch-none items-center justify-center rounded-full border shadow-md transition-transform active:scale-95 ${skillBtnCls} ${
               sprinting
                 ? 'border-[#ffe28a] bg-[#c98b2e]/95 text-white'
                 : 'border-[#f4d3a1]/35 bg-[#452f20]/86 text-[#f4d3a1]'
