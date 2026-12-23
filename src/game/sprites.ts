@@ -26,14 +26,20 @@ export interface SpriteAtlas {
   seasonalOakTree: Record<Season, HTMLCanvasElement[]>;
   pineTree: HTMLCanvasElement[];
   winterPineTree: HTMLCanvasElement[];
+  elderTree: HTMLCanvasElement[];
+  mobTree: HTMLCanvasElement[];
+  spiritTree: HTMLCanvasElement[];
   rock: HTMLCanvasElement[];
   oreRock: HTMLCanvasElement[];
   ironRock: HTMLCanvasElement[];
   coalRock: HTMLCanvasElement[];
   berryBushFull: HTMLCanvasElement;
   berryBushEmpty: HTMLCanvasElement;
+  herbBush: HTMLCanvasElement[];
   fiberTuft: HTMLCanvasElement[];
   wildflower: HTMLCanvasElement[];
+  moonFlower: HTMLCanvasElement[];
+  tropicalOrchid: HTMLCanvasElement[];
   mushroom: HTMLCanvasElement[];
   log: HTMLCanvasElement;
   campfireFrames: HTMLCanvasElement[];
@@ -45,7 +51,7 @@ export interface SpriteAtlas {
   shrine: HTMLCanvasElement;
   signpost: HTMLCanvasElement;
   lilypad: HTMLCanvasElement[];
-  reed: HTMLCanvasElement;
+  reed: HTMLCanvasElement[];
   treasureClosed: HTMLCanvasElement;
   treasureOpen: HTMLCanvasElement;
   chest: HTMLCanvasElement;
@@ -2918,7 +2924,7 @@ export function createSpriteAtlas(): SpriteAtlas {
     [TileType.WATERED_SOIL]: [drawTilledTile(true)],
     [TileType.SNOW]: [0, 1, 2].map((v) => drawTexturedTile('#bdcedb', '#d4e1eb', '#a3b6c6', 8100 + v * 31, 28)),
     [TileType.DESERT_SAND]: [0, 1, 2].map((v) => drawTexturedTile('#d8b880', '#e5cba0', '#be9b63', 8200 + v * 37, 30)),
-    [TileType.SWAMP_MUD]: [0, 1, 2].map((v) => drawTexturedTile('#4e5b47', '#627057', '#3c4836', 8300 + v * 41, 30)),
+    [TileType.SWAMP_MUD]: [0, 1, 2].map((v) => drawTexturedTile('#435c3e', '#567247', '#344a2f', 8300 + v * 41, 30)),
     [TileType.VOLCANIC_ROCK]: [0, 1].map((v) => drawTexturedTile('#43393c', '#58484c', '#2f2729', 8400 + v * 43, 30)),
     [TileType.CRYSTAL_FLOOR]: [0, 1, 2].map((v) => drawTexturedTile('#4a6178', '#74b7cf', '#354759', 8500 + v * 47, 28)),
     [TileType.DARK_FLOOR]: [0, 1, 2].map((v) => drawTexturedTile('#343545', '#494860', '#252632', 8600 + v * 53, 28)),
@@ -3007,12 +3013,135 @@ export function createSpriteAtlas(): SpriteAtlas {
     seasonalOakTree,
     pineTree: [0, 1].map((v) => drawPineTree(v)),
     winterPineTree,
+    elderTree: [0, 1].map((v) => {
+      // Pohon Tua (Ancient Mossy Oak) — 64x72 split at y=46 (trunk/shadow below, wide layered canopy above)
+      const [c, ctx] = makeCanvas(64, 72);
+      // Wide ground shadow
+      drawOval(ctx, 32, 62, 24, 6, 'rgba(18, 30, 16, 0.36)');
+      // Thick gnarled roots & mossy trunk
+      px(ctx, 18, 56, 28, 7, '#3d2817');
+      px(ctx, 21, 38, 22, 24, '#4d321d');
+      px(ctx, 23, 39, 10, 21, '#6b472a');
+      px(ctx, 33, 42, 6, 18, '#3d2817');
+      // Gnarled hollow & hanging moss beard
+      px(ctx, 29, 47, 5, 7, '#21150c');
+      px(ctx, 20, 44, 3, 8, '#537d3e');
+      px(ctx, 40, 43, 3, 10, '#466b34');
+      px(ctx, 22, 56, 5, 3, '#619147');
+      px(ctx, 37, 57, 4, 3, '#537d3e');
+      // Deep wide layered canopy (ancient olive-emerald + golden sunlight crown)
+      const deep = v === 0 ? '#234224' : '#284729';
+      const mid = v === 0 ? '#366334' : '#3d6938';
+      const hi = v === 0 ? '#5b8f46' : '#6f9c4b';
+      const moss = v === 0 ? '#7fa852' : '#96b359';
+      drawOval(ctx, 32, 26, 27, 17, '#1b301c');
+      drawOval(ctx, 20, 29, 15, 11, deep);
+      drawOval(ctx, 44, 29, 15, 11, deep);
+      drawOval(ctx, 32, 21, 21, 14, mid);
+      drawOval(ctx, 21, 22, 12, 9, hi);
+      drawOval(ctx, 41, 23, 11, 8, mid);
+      drawOval(ctx, 32, 14, 14, 8, hi);
+      drawOval(ctx, 28, 12, 8, 4, moss);
+      // Hanging ancient vines below canopy edge
+      px(ctx, 13, 35, 2, 11, '#4c7538');
+      px(ctx, 18, 37, 2, 8, '#628f46');
+      px(ctx, 46, 36, 2, 10, '#4c7538');
+      px(ctx, 51, 34, 2, 7, '#628f46');
+      // Subtle golden moss/acorn flecks
+      px(ctx, 24, 19, 2, 2, '#d4b464');
+      px(ctx, 38, 17, 2, 2, '#d4b464');
+      px(ctx, 16, 27, 2, 2, '#8abf63');
+      return c;
+    }),
+    mobTree: [0, 1].map((v) => {
+      // Pohon Mob (Cursed Blighted Tree) — 64x72 split at y=46 with eerie glowing eyes & violet sap
+      const [c, ctx] = makeCanvas(64, 72);
+      drawOval(ctx, 32, 62, 21, 5.5, 'rgba(18, 10, 24, 0.42)');
+      // Twisted dark charcoal-plum trunk
+      px(ctx, 21, 56, 22, 6, '#1f1624');
+      px(ctx, 24, 36, 16, 25, '#2b1e30');
+      px(ctx, 26, 38, 6, 22, '#3d2c45');
+      px(ctx, 19, 44, 6, 4, '#2b1e30');
+      px(ctx, 39, 41, 6, 4, '#2b1e30');
+      // Eerie glowing mob eyes inside trunk hollow!
+      px(ctx, 27, 46, 10, 5, '#120a17');
+      px(ctx, 28, 48, 3, 2, v === 0 ? '#ff4f6e' : '#c76bff');
+      px(ctx, 33, 48, 3, 2, v === 0 ? '#ff4f6e' : '#c76bff');
+      px(ctx, 29, 48, 1, 1, '#ffe6ea');
+      px(ctx, 34, 48, 1, 1, '#ffe6ea');
+      // Glowing sap drips
+      px(ctx, 25, 53, 2, 4, v === 0 ? '#b83254' : '#8b3cc7');
+      px(ctx, 38, 52, 2, 3, v === 0 ? '#b83254' : '#8b3cc7');
+      // Jagged dark-crimson / shadowed-indigo canopy
+      const dark = v === 0 ? '#1c1726' : '#181f24';
+      const mid = v === 0 ? '#362342' : '#26383d';
+      const hi = v === 0 ? '#5e2c61' : '#3d5e59';
+      const glow = v === 0 ? '#e85d88' : '#7bf2d8';
+      drawOval(ctx, 32, 24, 24, 15, '#110d17');
+      drawOval(ctx, 19, 27, 13, 10, dark);
+      drawOval(ctx, 45, 27, 13, 10, dark);
+      drawOval(ctx, 32, 20, 18, 12, mid);
+      drawOval(ctx, 24, 18, 10, 7, hi);
+      drawOval(ctx, 38, 16, 9, 6, hi);
+      // Twisted horn-like upper branches poking out
+      px(ctx, 14, 13, 3, 8, '#2b1e30');
+      px(ctx, 48, 12, 3, 8, '#2b1e30');
+      // Luminous cursed spore dots
+      px(ctx, 20, 22, 2, 2, glow);
+      px(ctx, 35, 14, 2, 2, glow);
+      px(ctx, 43, 24, 2, 2, glow);
+      px(ctx, 28, 28, 2, 2, glow);
+      return c;
+    }),
+    spiritTree: [0, 1].map((v) => {
+      // Pohon Roh (Silver Spirit Blossom Tree) — 64x72 split at y=46
+      const [c, ctx] = makeCanvas(64, 72);
+      drawOval(ctx, 32, 62, 20, 5.5, 'rgba(30, 44, 62, 0.28)');
+      // Pale birch/silver bark trunk
+      px(ctx, 22, 57, 20, 5, '#8f98a6');
+      px(ctx, 25, 38, 14, 23, '#b8c2cf');
+      px(ctx, 27, 39, 6, 20, '#dde6f0');
+      px(ctx, 31, 45, 5, 2, '#7d8899');
+      px(ctx, 27, 51, 4, 2, '#7d8899');
+      // Luminous cyan-teal / soft rose-pearl canopy
+      const deep = v === 0 ? '#2b6b7d' : '#85426c';
+      const mid = v === 0 ? '#4ca3b8' : '#d678ad';
+      const hi = v === 0 ? '#91e3f2' : '#f7b8db';
+      const spark = v === 0 ? '#e6fcff' : '#fff0f8';
+      drawOval(ctx, 32, 24, 24, 15, deep);
+      drawOval(ctx, 20, 28, 13, 10, mid);
+      drawOval(ctx, 44, 28, 13, 10, mid);
+      drawOval(ctx, 32, 19, 19, 12, hi);
+      drawOval(ctx, 27, 14, 11, 6, spark);
+      // Drifting blossom strands
+      px(ctx, 14, 34, 2, 7, hi);
+      px(ctx, 21, 36, 2, 6, spark);
+      px(ctx, 45, 35, 2, 7, hi);
+      px(ctx, 50, 33, 2, 5, spark);
+      return c;
+    }),
     rock: [0, 1].map((v) => drawRock(v, 'stone')),
     oreRock: [0, 1].map((v) => drawRock(v, 'crystal')),
     ironRock: [0, 1].map((v) => drawRock(v, 'iron')),
     coalRock: [0, 1].map((v) => drawRock(v, 'coal')),
     berryBushFull: drawBerryBush(true),
     berryBushEmpty: drawBerryBush(false),
+    herbBush: [0, 1].map((v) => {
+      // Semak Tanaman Obat (Medicinal Sage/Mint Herb Bush)
+      const [c, ctx] = makeCanvas(32, 32);
+      px(ctx, 6, 24, 20, 4, 'rgba(18, 34, 22, 0.28)');
+      drawOval(ctx, 16, 20, 11, 7, '#224a36');
+      drawOval(ctx, 12, 18, 7, 6, '#367554');
+      drawOval(ctx, 20, 18, 7, 6, '#3e855f');
+      drawOval(ctx, 16, 14, 8, 5, '#64b885');
+      // Medicinal yellow/white tiny buds
+      const bud = v === 0 ? '#ffe97a' : '#e6fff5';
+      px(ctx, 10, 15, 2, 2, bud);
+      px(ctx, 15, 11, 2, 2, bud);
+      px(ctx, 21, 14, 2, 2, bud);
+      px(ctx, 18, 20, 2, 2, bud);
+      return c;
+    }),
     fiberTuft: [0, 1].map((v) => {
       const [c, ctx] = makeCanvas(32, 32);
       px(ctx, 8, 25, 16, 3, 'rgba(20, 38, 22, 0.25)');
@@ -3040,6 +3169,44 @@ export function createSpriteAtlas(): SpriteAtlas {
       px(ctx, 18, 11, 3, 5, col);
       px(ctx, 13, 15, 1, 1, '#e8951e');
       px(ctx, 19, 13, 1, 1, '#e8951e');
+      return c;
+    }),
+    moonFlower: [0, 1].map((v) => {
+      // Bunga Bulan (Rare glowing lavender/indigo night flower)
+      const [c, ctx] = makeCanvas(32, 32);
+      px(ctx, 10, 24, 12, 3, 'rgba(20, 20, 44, 0.25)');
+      px(ctx, 12, 15, 2, 10, '#2e574e');
+      px(ctx, 18, 13, 2, 12, '#2e574e');
+      px(ctx, 14, 21, 3, 2, '#3d7063');
+      const petal = v === 0 ? '#c4b5fd' : '#a5f3fc';
+      const glow = v === 0 ? '#f3e8ff' : '#ecfeff';
+      const core = v === 0 ? '#818cf8' : '#38bdf8';
+      px(ctx, 10, 13, 6, 4, petal);
+      px(ctx, 11, 11, 4, 7, petal);
+      px(ctx, 12, 14, 2, 2, core);
+      px(ctx, 16, 10, 6, 4, petal);
+      px(ctx, 17, 8, 4, 7, petal);
+      px(ctx, 18, 11, 2, 2, glow);
+      return c;
+    }),
+    tropicalOrchid: [0, 1].map((v) => {
+      // Anggrek Tropis (ASEAN crimson-gold / magenta orchid)
+      const [c, ctx] = makeCanvas(32, 32);
+      px(ctx, 8, 24, 16, 3, 'rgba(18, 34, 20, 0.25)');
+      // Broad tropical leaf base
+      px(ctx, 7, 20, 8, 4, '#2d6332');
+      px(ctx, 17, 20, 8, 4, '#2d6332');
+      px(ctx, 15, 11, 2, 14, '#36753b');
+      const outer = v === 0 ? '#e11d74' : '#f97316';
+      const inner = v === 0 ? '#fde047' : '#fef08a';
+      const accent = v === 0 ? '#fb7185' : '#fb923c';
+      px(ctx, 11, 12, 10, 5, outer);
+      px(ctx, 13, 9, 6, 9, outer);
+      px(ctx, 12, 13, 3, 3, accent);
+      px(ctx, 17, 13, 3, 3, accent);
+      px(ctx, 14, 12, 4, 3, inner);
+      px(ctx, 13, 6, 5, 3, outer);
+      px(ctx, 15, 7, 2, 1, inner);
       return c;
     }),
     mushroom: [0, 1].map((v) => {
@@ -3162,19 +3329,71 @@ export function createSpriteAtlas(): SpriteAtlas {
       ctx.stroke();
       return c;
     })(),
-    lilypad: [0, 1].map((v) => {
+    lilypad: [0, 1, 2, 3].map((v) => {
       const [c, ctx] = makeCanvas(32, 32);
-      drawOval(ctx, 16, 16, 7, 6, '#3e8c44');
-      if (v === 1) px(ctx, 13, 12, 4, 4, '#f598b5');
+      if (v === 0) {
+        // Broad tropical lotus leaf pad with subtle notch & veins
+        drawOval(ctx, 16, 17, 9, 7, '#2d6e3a');
+        drawOval(ctx, 16, 16, 8, 6, '#3f8f48');
+        px(ctx, 18, 12, 5, 3, 'rgba(30, 80, 95, 0.35)'); // leaf notch
+        px(ctx, 13, 15, 5, 1, '#63b864');
+        px(ctx, 11, 18, 4, 1, '#58a85a');
+      } else if (v === 1) {
+        // Blooming ASEAN pink lotus (teratai merah muda)
+        drawOval(ctx, 16, 18, 9, 6.5, '#2f723c');
+        drawOval(ctx, 16, 17, 7.5, 5.5, '#42944a');
+        px(ctx, 11, 11, 10, 6, '#d95f8f');
+        px(ctx, 12, 9, 8, 6, '#f48cb5');
+        px(ctx, 14, 10, 4, 3, '#ffd2e4');
+        px(ctx, 15, 12, 2, 2, '#f5d24c');
+      } else if (v === 2) {
+        // Blooming white-gold freshwater lotus (teratai putih)
+        drawOval(ctx, 15, 18, 8.5, 6.5, '#2d6d3b');
+        drawOval(ctx, 15, 17, 7, 5.5, '#3e8c49');
+        px(ctx, 12, 11, 9, 6, '#dce6dc');
+        px(ctx, 13, 9, 7, 5, '#fbfdf9');
+        px(ctx, 15, 11, 3, 2, '#f5cc42');
+      } else {
+        // Water hyacinth cluster (eceng gondok) with soft purple blooms
+        drawOval(ctx, 12, 18, 6, 4.5, '#387d3f');
+        drawOval(ctx, 20, 19, 5.5, 4, '#3f8a46');
+        drawOval(ctx, 16, 16, 6, 4.5, '#4e9e52');
+        px(ctx, 11, 11, 4, 4, '#a17ad9');
+        px(ctx, 12, 12, 2, 2, '#f7e16d');
+        px(ctx, 18, 12, 4, 4, '#b894eb');
+        px(ctx, 19, 13, 2, 2, '#f7e16d');
+      }
       return c;
     }),
-    reed: (() => {
+    reed: [0, 1, 2].map((v) => {
       const [c, ctx] = makeCanvas(32, 32);
-      px(ctx, 10, 10, 2, 18, '#387039');
-      px(ctx, 16, 8, 2, 20, '#498c44');
-      px(ctx, 10, 7, 2, 5, '#6b4528');
+      if (v === 0) {
+        // Cattail / Tifa rawa
+        px(ctx, 8, 13, 2, 16, '#326636');
+        px(ctx, 12, 9, 2, 20, '#3e7b40');
+        px(ctx, 18, 7, 2, 22, '#4c9449');
+        px(ctx, 23, 12, 2, 17, '#346938');
+        px(ctx, 12, 6, 3, 5, '#6b4226');
+        px(ctx, 18, 4, 3, 5, '#7c4d2d');
+      } else if (v === 1) {
+        // Lush tropical swamp grass / gelagah air
+        px(ctx, 7, 14, 2, 15, '#2f6a3b');
+        px(ctx, 11, 10, 2, 19, '#448f48');
+        px(ctx, 16, 8, 2, 21, '#58a856');
+        px(ctx, 20, 11, 2, 18, '#3f8745');
+        px(ctx, 24, 15, 2, 14, '#326d3a');
+        px(ctx, 15, 6, 4, 3, '#d9d2b0'); // feathery plume
+        px(ctx, 10, 8, 3, 2, '#e3dcb8');
+      } else {
+        // Tropical water fern / kangkung rawa cluster
+        drawOval(ctx, 16, 20, 9, 5, '#2c6b39');
+        drawOval(ctx, 12, 17, 5, 4, '#3e8c45');
+        drawOval(ctx, 20, 17, 5, 4, '#44994c');
+        drawOval(ctx, 16, 13, 5, 4, '#56ab59');
+        px(ctx, 15, 11, 2, 2, '#e3f0d5');
+      }
       return c;
-    })(),
+    }),
     treasureClosed: drawChest(true, false),
     treasureOpen: drawChest(true, true),
     chest: drawChest(false, false),
@@ -4150,6 +4369,182 @@ export function drawAnimalSprite(
     px(ctx, 8, -32 - hop + restDrop, 2, 6, '#47301e');
     px(ctx, 6, -34 - hop + restDrop, 2, 3, '#47301e');
     px(ctx, 11, -33 - hop + restDrop, 2, 4, '#47301e');
+  } else if (kind === 'crocodile') {
+    // Tropical estuarine crocodile (buaya muara) — semi-aquatic ambush apex predator
+    const wag = Math.sin(phase * (state === 'stalk' ? 2.4 : 1.1)) * 2.2;
+    const submerge = isSwimming && (resting || state === 'ambush');
+    if (isSwimming) {
+      ctx.strokeStyle = 'rgba(205, 240, 232, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 19, 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(12, 22, 14, 0.34)';
+      ctx.fillRect(-18, -3, 38, 6);
+    }
+    if (submerge) {
+      // Stealth ambush: mostly submerged showing only scutes, nostrils, and amber eyes
+      px(ctx, -16, -6 + wag * 0.4, 8, 3, colDk);
+      px(ctx, -7, -7, 14, 4, colDk);
+      px(ctx, -5, -8, 10, 2, '#2d3f22');
+      px(ctx, 7, -8, 6, 4, col);
+      px(ctx, 13, -6, 8, 3, col);
+      px(ctx, 9, -9, 2, 2, '#f4c947');
+      px(ctx, 10, -9, 1, 2, '#141008');
+      px(ctx, 19, -7, 2, 1, '#26341c');
+    } else {
+      // Full armored crocodile body with legs, dorsal scutes, and sweeping tail
+      const lunge = state === 'stalk' || state === 'constrict' ? 2 : 0;
+      if (!isSwimming) {
+        px(ctx, -8, -4, 4, 5, colDk);
+        px(ctx, 4, -4, 4, 5, colDk);
+      }
+      // Tail segments
+      px(ctx, -21, -7 + wag, 7, 4, colDk);
+      px(ctx, -15, -8 + wag * 0.6, 8, 6, colDk);
+      // Main trunk
+      drawOval(ctx, -2, -8, 12, 5.8, col);
+      px(ctx, -10, -11, 16, 2, '#2b3d20'); // armored ridge
+      px(ctx, -9, -12, 3, 2, colHi);
+      px(ctx, -4, -12, 3, 2, colHi);
+      px(ctx, 1, -12, 3, 2, colHi);
+      // Pale belly rim
+      px(ctx, -9, -5, 15, 2, '#9dad7e');
+      // Long snout + open jaw hint when biting/stalking
+      px(ctx, 8, -11, 8, 6, col);
+      px(ctx, 15, -9 + lunge * 0.3, 10, 4, col);
+      px(ctx, 15, -6 + lunge * 0.6, 9, 2, '#c8d1a8');
+      px(ctx, 17, -6, 1, 1, '#f4f4e8'); // tooth
+      px(ctx, 21, -6, 1, 1, '#f4f4e8'); // tooth
+      px(ctx, 12, -12, 2, 2, '#f4c947'); // eye
+      px(ctx, 13, -12, 1, 2, '#141008');
+      px(ctx, 23, -10, 2, 1, '#1e2917'); // nostril
+    }
+  } else if (kind === 'hippo') {
+    // Massive tropical swamp hippopotamus (kudanil)
+    const bob = isSwimming ? Math.sin(phase * 0.8) * 1.2 : 0;
+    const subY = isSwimming ? 5 : 0;
+    if (isSwimming) {
+      ctx.strokeStyle = 'rgba(215, 240, 250, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, -3, 18, 6.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(18, 22, 22, 0.34)';
+      ctx.fillRect(-15, -3, 30, 6);
+      px(ctx, -10, -5, 5, 6, colDk);
+      px(ctx, -3, -5, 5, 6, colDk);
+      px(ctx, 5, -5, 5, 6, colDk);
+    }
+    // Wide barrel body
+    drawOval(ctx, -1, -12 + subY + bob - hop * 0.4, 14, isSwimming ? 7 : 9, col);
+    drawOval(ctx, -2, -14 + subY + bob - hop * 0.4, 11, isSwimming ? 4 : 5, colHi);
+    // Broad rounded head & pink-gray muzzle
+    drawOval(ctx, 12, -13 + subY + bob, 7.5, 6.2, col);
+    px(ctx, 14, -12 + subY + bob, 7, 5, '#b08b91');
+    px(ctx, 19, -12 + subY + bob, 1.5, 1.5, '#3b282b'); // nostril
+    px(ctx, 9, -20 + subY + bob, 2.5, 2.5, colDk); // ear
+    px(ctx, 13, -20 + subY + bob, 2.5, 2.5, colDk); // ear
+    px(ctx, 12, -16 + subY + bob, 1.8, 1.8, '#1b1414'); // eye
+  } else if (kind === 'tiger') {
+    // Tropical ASEAN tiger (harimau) — striped land apex predator
+    const crouch = state === 'stalk' ? 3 : resting ? 5 : 0;
+    const stride = resting ? 0 : Math.sin(phase * 1.8) * 2.5;
+    px(ctx, -13, -3, 26, 5, 'rgba(18, 22, 16, 0.3)');
+    if (!resting) {
+      px(ctx, -10, -8 + crouch * 0.4, 3, 8, colDk);
+      px(ctx, -5 + stride * 0.5, -7 + crouch * 0.4, 3, 7, col);
+      px(ctx, 4 - stride * 0.5, -8 + crouch * 0.4, 3, 8, colDk);
+      px(ctx, 9, -7 + crouch * 0.4, 3, 7, col);
+    }
+    // Sweeping striped tail
+    px(ctx, -17, -14 + crouch + Math.sin(phase * 1.5) * 1.8, 6, 3, col);
+    px(ctx, -15, -14 + crouch + Math.sin(phase * 1.5) * 1.8, 1.5, 3, '#1f1610');
+    // Lithe body + bold black stripes + cream belly
+    drawOval(ctx, 0, -12 - hop * 0.6 + crouch, 12, 6, col);
+    px(ctx, -8, -8 - hop * 0.6 + crouch, 14, 2, '#f5ebd6');
+    px(ctx, -6, -16 - hop * 0.6 + crouch, 2, 6, '#1f1610');
+    px(ctx, -1, -17 - hop * 0.6 + crouch, 2, 7, '#1f1610');
+    px(ctx, 4, -16 - hop * 0.6 + crouch, 2, 6, '#1f1610');
+    // Broad head + white cheek tufts + amber eyes
+    px(ctx, 9, -18 - hop * 0.6 + crouch, 8, 7, col);
+    px(ctx, 10, -13 - hop * 0.6 + crouch, 6, 2, '#f7f1e3');
+    px(ctx, 10, -20 - hop * 0.6 + crouch, 2, 2, colDk);
+    px(ctx, 14, -20 - hop * 0.6 + crouch, 2, 2, colDk);
+    px(ctx, 14, -16 - hop * 0.6 + crouch, 1.6, 1.6, '#ffda4f');
+    px(ctx, 16, -14 - hop * 0.6 + crouch, 1.5, 1.5, '#1f140d');
+  } else if (kind === 'boar') {
+    // Stocky tropical wild boar (babi hutan)
+    px(ctx, -10, -2, 20, 4, 'rgba(18, 20, 14, 0.28)');
+    if (!resting) {
+      px(ctx, -7, -6, 2.5, 6, '#36271f');
+      px(ctx, -2, -5, 2.5, 5, '#2b1e18');
+      px(ctx, 4, -6, 2.5, 6, '#36271f');
+    }
+    drawOval(ctx, 0, -9 - hop * 0.7, 9.5, 6, col);
+    px(ctx, -6, -15 - hop * 0.7, 10, 2, colDk); // bristle crest
+    px(ctx, 7, -11 - hop * 0.7, 6, 5, colDk); // snout
+    px(ctx, 12, -10 - hop * 0.7, 2, 3, '#c48f85'); // nose disc
+    px(ctx, 11, -8 - hop * 0.7, 2, 2.5, '#f2ead9'); // curved tusk
+    px(ctx, 9, -11 - hop * 0.7, 1.4, 1.4, '#1b120e');
+  } else if (kind === 'heron') {
+    // Graceful wading swamp egret/heron (bangau rawa)
+    const step = resting ? 0 : Math.sin(phase * 1.6) * 2;
+    if (isSwimming) {
+      ctx.strokeStyle = 'rgba(215, 240, 250, 0.5)';
+      ctx.beginPath();
+      ctx.ellipse(0, -2, 8, 3, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      px(ctx, -6, -2, 12, 3, 'rgba(15, 22, 18, 0.2)');
+      px(ctx, -2, -11, 1.5, 11, '#3b4248');
+      px(ctx, 2 + step * 0.4, -11, 1.5, 11, '#2f353a');
+    }
+    drawOval(ctx, -1, -13 - hop * 0.5, 7, 4.5, col);
+    drawOval(ctx, -2, -13 - hop * 0.5, 5, 3, colDk);
+    // Slender S-neck + pointed yellow beak
+    px(ctx, 4, -22 - hop * 0.5, 3, 9, col);
+    px(ctx, 4, -25 - hop * 0.5, 5, 4, colHi);
+    px(ctx, 9, -24 - hop * 0.5, 6, 2, '#eab33d');
+    px(ctx, 7, -24 - hop * 0.5, 1.2, 1.2, '#1c140e');
+  } else if (kind === 'frog') {
+    // Tiny emerald swamp frog (katak rawa)
+    const fHop = resting ? 0 : Math.abs(Math.sin(phase * 1.8)) * 4;
+    if (!isSwimming) {
+      px(ctx, -4, -1, 8, 2, 'rgba(12, 22, 14, 0.24)');
+    }
+    drawOval(ctx, 0, -3.5 - fHop, 4.5, 3, col);
+    px(ctx, -3, -3 - fHop, 6, 1.5, '#d7ebc0'); // pale belly
+    px(ctx, -5, -2 - fHop, 2, 2.5, colDk); // back leg
+    px(ctx, 2, -6 - fHop, 2, 2, colHi); // eye bump
+    px(ctx, 3, -6 - fHop, 1, 1, '#12120a');
+    px(ctx, -1, -6 - fHop, 2, 2, colHi);
+    px(ctx, 0, -6 - fHop, 1, 1, '#12120a');
+  } else if (kind === 'fish') {
+    // Darting tropical freshwater fish (ikan air tawar)
+    const dart = Math.sin(phase * 3.0) * 1.6;
+    ctx.strokeStyle = 'rgba(210, 245, 255, 0.48)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(0, -3, 8 + Math.abs(dart), 3.2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    px(ctx, -8, -5 + dart * 0.5, 4, 4, colDk); // tail fin
+    drawOval(ctx, 0, -3, 6, 2.8, col);
+    px(ctx, -2, -5, 4, 1, colHi);
+    px(ctx, 4, -4, 1, 1, '#11181c');
+  } else if (kind === 'crow') {
+    // Glossy scavenger crow (burung gagak pemakan bangkai)
+    const wing = state === 'wander' || state === 'flee' ? Math.sin(phase * 3.6) * 4 : 0;
+    const alt = state === 'rest' || state === 'graze' ? 0 : 12;
+    px(ctx, -5, -2, 10, 3, 'rgba(10, 12, 16, 0.22)');
+    drawOval(ctx, 0, -6 - alt - hop * 0.4, 6, 3.8, col);
+    px(ctx, -4, -9 - alt - wing, 6, 3, colHi); // wing
+    px(ctx, -7, -6 - alt, 3, 2, colDk); // tail
+    px(ctx, 4, -9 - alt, 4, 3.5, col); // head
+    px(ctx, 8, -8 - alt, 3, 1.5, '#636873'); // beak
+    px(ctx, 6, -8.5 - alt, 1, 1, '#f0f0f5'); // eye
   } else {
     // bird
     const wing = Math.sin(phase * 3) * 3.5;
@@ -4158,7 +4553,7 @@ export function drawAnimalSprite(
     px(ctx, 4, -13 - hop, 2, 1.5, '#f4a261');
   }
 
-  if (state === 'rest' && kind !== 'anaconda') {
+  if (state === 'rest' && kind !== 'anaconda' && kind !== 'crocodile' && kind !== 'fish') {
     ctx.fillStyle = 'rgba(230, 245, 255, 0.85)';
     ctx.font = 'bold 7px monospace';
     ctx.textAlign = 'center';

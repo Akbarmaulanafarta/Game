@@ -9,6 +9,7 @@ import type {
   RivalMerchant,
   VillageRouteStatus,
 } from './capitalEconomy';
+import type { VillageExtrasState } from './villageExtras';
 
 export type Direction = 'down' | 'up' | 'left' | 'right';
 
@@ -66,13 +67,19 @@ export enum TileType {
 export type ObjectType =
   | 'oak_tree'
   | 'pine_tree'
+  | 'elder_tree'
+  | 'mob_tree'
+  | 'spirit_tree'
   | 'rock'
   | 'ore_rock'
   | 'iron_rock'
   | 'coal_rock'
   | 'berry_bush'
+  | 'herb_bush'
   | 'fiber_tuft'
   | 'wildflower'
+  | 'moon_flower'
+  | 'tropical_orchid'
   | 'mushroom'
   | 'log'
   | 'campfire'
@@ -159,7 +166,23 @@ export type MonsterKind =
   | 'phantom_knight'
   | 'celestial_creature';
 
-export type AnimalKind = 'rabbit' | 'deer' | 'chicken' | 'wild_cow' | 'wild_sheep' | 'bird' | 'anaconda' | 'wild_snake';
+export type AnimalKind =
+  | 'rabbit'
+  | 'deer'
+  | 'chicken'
+  | 'wild_cow'
+  | 'wild_sheep'
+  | 'bird'
+  | 'anaconda'
+  | 'wild_snake'
+  | 'crocodile'
+  | 'hippo'
+  | 'tiger'
+  | 'boar'
+  | 'heron'
+  | 'frog'
+  | 'fish'
+  | 'crow';
 
 export type ItemId =
   // Resources & Materials
@@ -528,6 +551,8 @@ export interface WorldObject {
   locked?: boolean;
   burningTimer?: number;
   burnDps?: number;
+  /** For outdoor lamps/torches: undefined or true = lit, false = turned off */
+  lit?: boolean;
 }
 
 export type HairStyle = 'short' | 'bob' | 'long' | 'spiky';
@@ -773,6 +798,7 @@ export type VillagerProfession =
   | 'blacksmith'
   | 'merchant'
   | 'carpenter'
+  | 'mason'
   | 'builder'
   | 'fisherman'
   | 'miner'
@@ -1073,6 +1099,8 @@ export type VillagerActivity =
   | 'seeking_shelter'
   | 'sheltered'
   | 'defending'
+  | 'chopping'
+  | 'mining'
   | 'recovering'
   | 'surrendering'
   | 'cowering';
@@ -1171,6 +1199,11 @@ export interface Villager {
   knockbackVy?: number;
   knockbackDirX?: number;
   knockbackDirY?: number;
+  /** Optional tool swing animation state for carpenter/mason harvesting (same look as player). */
+  swingTimer?: number;
+  swingDuration?: number;
+  swingKind?: 'hand' | 'axe' | 'pick' | 'sword' | 'hoe' | 'fish';
+  harvestTargetId?: number;
 }
 
 export interface FarmerGardenCell {
@@ -1290,6 +1323,7 @@ export interface MovingBuildingState {
   fuel?: number;
   maxFuel?: number;
   isOpen?: boolean;
+  lit?: boolean;
   interiorId?: string;
 }
 
@@ -3092,6 +3126,11 @@ export interface HudSnapshot {
   activeVillager: Villager | null;
   activeWorldNpc: ActiveWorldNpcSnapshot | null;
   activeBlackMarketSiteId?: string | null;
+  activeNoticeBoardLandmarkId?: string | null;
+  noticeBoardContractDoneToday?: boolean;
+  noticeBoardContract?: { item: ItemId; qty: number; rewardGold: number };
+  villageExtras?: VillageExtrasState;
+  villageFestivalActive?: boolean;
   activeCapitalShop?: {
     plot: CapitalShopPlot;
     commodity: CommodityMarketEntry;
@@ -3325,7 +3364,7 @@ export interface SaveDataV3 {
   equipment: EquipmentState;
   selectedSlot: number;
   removedObjectKeys: string[];
-  addedObjects: { type: ObjectType; tx: number; ty: number; variant: number; chestId?: string; hp?: number; isOpen?: boolean; fuel?: number }[];
+  addedObjects: { type: ObjectType; tx: number; ty: number; variant: number; chestId?: string; hp?: number; isOpen?: boolean; fuel?: number; lit?: boolean }[];
   modifiedTiles: { tx: number; ty: number; tile: TileType }[];
   depletedBushes: { tx: number; ty: number; regrowDay: number }[];
   openedChests: string[];
@@ -3587,6 +3626,8 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   officialVisit?: OfficialVisitState | null;
   /** Bonus blessing title earned from the Five Gods of Light */
   fiveGodsTitle?: string | null;
+  /** Optional village extras (daily contracts, festival, guard pet, swamp traps, caravan escort) */
+  villageExtras?: VillageExtrasState;
 }
 
 export interface BanditLootEntry {

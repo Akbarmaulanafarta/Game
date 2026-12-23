@@ -91,11 +91,16 @@ const LANDMARK_SPECS: LandmarkSpec[] = [
     halfW: 1,
     halfH: 1,
     preferOffsets: [
-      [6, -3],
-      [-6, 2],
-      [7, 0],
-      [-5, -6],
-      [5, -6],
+      [3, -2],
+      [-3, -2],
+      [3, 1],
+      [-3, 1],
+      [2, -3],
+      [-2, -3],
+      [4, -1],
+      [-4, -1],
+      [4, 2],
+      [-4, 2],
     ],
     canvasW: 96,
     canvasH: 80,
@@ -171,10 +176,11 @@ function isLandmarkSpotClear(
     }
   }
 
-  // Avoid player spawn campfire cluster (center 4-tile cross)
+  // Avoid player spawn campfire cluster (allow notice board guard_post closer to village square)
   const spTx = Math.floor(world.spawnX / TILE_SIZE);
   const spTy = Math.floor(world.spawnY / TILE_SIZE);
-  if (Math.abs(cx - spTx) <= spec.halfW + 3 && Math.abs(cy - spTy) <= spec.halfH + 3) {
+  const spPad = spec.kind === 'guard_post' ? 1 : 3;
+  if (Math.abs(cx - spTx) <= spec.halfW + spPad && Math.abs(cy - spTy) <= spec.halfH + spPad) {
     return false;
   }
 
@@ -273,7 +279,8 @@ function findSpotForLandmark(
   }
 
   // Pass 2: concentric ring search with strict 2-tile road buffer
-  for (let r = 3; r <= 24; r++) {
+  const startR = spec.kind === 'guard_post' ? 2 : 3;
+  for (let r = startR; r <= 24; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
@@ -285,7 +292,7 @@ function findSpotForLandmark(
   }
 
   // Pass 3: relax to 1-tile road buffer if terrain around village is dense
-  for (let r = 3; r <= 26; r++) {
+  for (let r = startR; r <= 26; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
@@ -317,21 +324,36 @@ export function ensureVillageLandmarks(
 
   for (const spec of LANDMARK_SPECS) {
     const existing = village.landmarks.find((l) => l.kind === spec.kind);
-    if (existing && isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, 1)) {
+    const existingDist = existing
+      ? Math.hypot(existing.tx - village.centerTx, existing.ty - village.centerTy)
+      : Infinity;
+    const guardPostTooFar = spec.kind === 'guard_post' && existingDist > 5.5;
+    if (existing && !guardPostTooFar && isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, 1)) {
       next.push(existing);
     } else {
       const spot = findSpotForLandmark(world, village, spec, next);
-      const lm: VillageLandmark = existing
-        ? { ...existing, tx: spot.tx, ty: spot.ty, benchesPlaced: false }
-        : {
-            id: spec.id,
-            kind: spec.kind,
-            name: spec.name,
-            tx: spot.tx,
-            ty: spot.ty,
-            benchesPlaced: false,
-          };
-      next.push(lm);
+      const spotDist = Math.hypot(spot.tx - village.centerTx, spot.ty - village.centerTy);
+      // Only relocate a far guard_post when the new clear spot is genuinely closer
+      if (
+        existing &&
+        guardPostTooFar &&
+        spotDist >= existingDist &&
+        isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, 1)
+      ) {
+        next.push(existing);
+      } else {
+        const lm: VillageLandmark = existing
+          ? { ...existing, tx: spot.tx, ty: spot.ty, benchesPlaced: false }
+          : {
+              id: spec.id,
+              kind: spec.kind,
+              name: spec.name,
+              tx: spot.tx,
+              ty: spot.ty,
+              benchesPlaced: false,
+            };
+        next.push(lm);
+      }
     }
   }
 

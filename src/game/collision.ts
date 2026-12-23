@@ -24,11 +24,17 @@ export const OBJECT_COLLIDERS: Record<ObjectType, ColliderOffset | null> = {
   // Trees: trunk base ONLY (canopy overhang is completely walkable)
   oak_tree: { ox: 10, oy: 12, w: 12, h: 10 },
   pine_tree: { ox: 10, oy: 13, w: 12, h: 10 },
+  elder_tree: { ox: 7, oy: 11, w: 18, h: 12 },
+  mob_tree: { ox: 9, oy: 12, w: 14, h: 11 },
+  spirit_tree: { ox: 9, oy: 12, w: 14, h: 10 },
 
   // Non-solid plants, bushes & decorations
   berry_bush: null,
+  herb_bush: null,
   fiber_tuft: null,
   wildflower: null,
+  moon_flower: null,
+  tropical_orchid: null,
   mushroom: null,
   lilypad: null,
   reed: null,
@@ -117,6 +123,9 @@ export function getObjectInteractRadius(type: ObjectType): number {
       return 68;
     case 'oak_tree':
     case 'pine_tree':
+    case 'elder_tree':
+    case 'mob_tree':
+    case 'spirit_tree':
     case 'large_bonfire':
       return 50;
     case 'workbench':
@@ -136,9 +145,12 @@ export function getObjectInteractRadius(type: ObjectType): number {
     case 'coal_rock':
     case 'log':
     case 'berry_bush':
+    case 'herb_bush':
     case 'signpost':
       return 44;
     case 'wildflower':
+    case 'moon_flower':
+    case 'tropical_orchid':
     case 'mushroom':
     case 'fiber_tuft':
       return 40;

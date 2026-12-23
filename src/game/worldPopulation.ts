@@ -1887,6 +1887,479 @@ function shadeHex(hex: string, factor: number): string {
   return out;
 }
 
+export interface DistantSettlementStructure {
+  kind: 'house' | 'well' | 'stall';
+  cx: number;
+  by: number;
+  footY: number;
+  colLeft: number;
+  colTop: number;
+  colRight: number;
+  colBottom: number;
+  w: number;
+  h: number;
+  roof: string;
+  accentRoof: string;
+  label?: string;
+  isStone?: boolean;
+  isKeep?: boolean;
+  hasChimney?: boolean;
+  bannerCol?: string;
+}
+
+const _settlementStructCache = new Map<string, DistantSettlementStructure[]>();
+
+/**
+ * Shared single-source-of-truth layout for distant human villages & small kingdoms.
+ * Exact same offsets as npcLife.ts door anchors so collision, prop-clearing, and Y-sorting match visually.
+ */
+export function getDistantSettlementStructures(
+  centerTx: number,
+  centerTy: number,
+  kind: 'village' | 'kingdom',
+  name: string,
+  accentRoof = '#8f4733'
+): DistantSettlementStructure[] {
+  const key = `${centerTx},${centerTy},${kind},${accentRoof},${name}`;
+  const cached = _settlementStructCache.get(key);
+  if (cached) return cached;
+
+  const cx = Math.floor((centerTx + 0.5) * TILE_SIZE);
+  const cy = Math.floor((centerTy + 0.5) * TILE_SIZE);
+
+  const mkHouse = (
+    hx: number,
+    hy: number,
+    w: number,
+    h: number,
+    roof: string,
+    label?: string,
+    opts?: { isStone?: boolean; isKeep?: boolean; hasChimney?: boolean; bannerCol?: string }
+  ): DistantSettlementStructure => {
+    const bx = Math.floor(hx);
+    const by = Math.floor(hy);
+    const hw = Math.floor(w / 2);
+    return {
+      kind: 'house',
+      cx: bx,
+      by,
+      footY: by,
+      // Solid wall base matching player village houses (leaves front doorway threshold walkable!)
+      colLeft: bx - hw + 2,
+      colRight: bx + hw - 2,
+      colTop: by - Math.min(28, h - 6),
+      colBottom: by - 3,
+      w,
+      h,
+      roof,
+      accentRoof,
+      label,
+      isStone: opts?.isStone,
+      isKeep: opts?.isKeep,
+      hasChimney: opts?.hasChimney,
+      bannerCol: opts?.bannerCol,
+    };
+  };
+
+  const out: DistantSettlementStructure[] =
+    kind === 'kingdom'
+      ? [
+          mkHouse(cx, cy - 68, 88, 42, '#2d4b82', name, { isStone: true, isKeep: true, hasChimney: true, bannerCol: '#b83232' }),
+          mkHouse(cx - 88, cy - 28, 56, 32, '#4a668c', 'Barak', { isStone: true, bannerCol: '#2d4b82' }),
+          mkHouse(cx + 88, cy - 28, 56, 32, '#7d3a3a', 'Balai', { hasChimney: true, bannerCol: '#a63333' }),
+          mkHouse(cx - 82, cy + 58, 52, 30, '#6e4e35', undefined, { hasChimney: true }),
+          mkHouse(cx + 82, cy + 58, 52, 30, '#6e4e35'),
+        ]
+      : [
+          mkHouse(cx, cy - 58, 66, 34, accentRoof, name, { hasChimney: true }),
+          mkHouse(cx - 82, cy - 18, 48, 28, '#7a5233'),
+          mkHouse(cx + 82, cy - 18, 48, 28, '#5f7344', undefined, { hasChimney: true }),
+          mkHouse(cx - 72, cy + 56, 46, 26, '#875736'),
+          mkHouse(cx + 72, cy + 56, 46, 26, '#7a5233'),
+        ];
+
+  // Central Well / Shrine Plaza
+  out.push({
+    kind: 'well',
+    cx,
+    by: cy,
+    footY: cy + 6,
+    colLeft: cx - 13,
+    colRight: cx + 13,
+    colTop: cy - 9,
+    colBottom: cy + 6,
+    w: 26,
+    h: 17,
+    roof: accentRoof,
+    accentRoof,
+  });
+
+  // Market Stall
+  out.push({
+    kind: 'stall',
+    cx: cx - 30,
+    by: cy + 25,
+    footY: cy + 24,
+    colLeft: cx - 47,
+    colRight: cx - 13,
+    colTop: cy + 12,
+    colBottom: cy + 24,
+    w: 34,
+    h: 11,
+    roof: '#c43e3b',
+    accentRoof,
+  });
+
+  if (_settlementStructCache.size > 128) _settlementStructCache.clear();
+  _settlementStructCache.set(key, out);
+  return out;
+}
+
+/**
+ * Fast AABB collision query against ALL distant human village & small kingdom buildings, wells, and market stalls.
+ */
+export function isDistantSettlementStructureBlocked(
+  settlements: readonly { mapTx: number; mapTy: number; name: string; specialty?: string }[] | undefined,
+  kingdoms: readonly { mapTx: number; mapTy: number; name: string }[] | undefined,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): boolean {
+  const cxP = (left + right) * 0.5;
+  const cyP = (top + bottom) * 0.5;
+  const SKIP_SQ = 260 * 260;
+
+  if (settlements) {
+    for (let i = 0; i < settlements.length; i++) {
+      const s = settlements[i];
+      if (s.specialty === 'goblin') continue;
+      const sx = (s.mapTx + 0.5) * TILE_SIZE;
+      const sy = (s.mapTy + 0.5) * TILE_SIZE;
+      const dx = cxP - sx;
+      const dy = cyP - sy;
+      if (dx * dx + dy * dy > SKIP_SQ) continue;
+      const structs = getDistantSettlementStructures(s.mapTx, s.mapTy, 'village', s.name);
+      for (let j = 0; j < structs.length; j++) {
+        const st = structs[j];
+        if (right > st.colLeft && left < st.colRight && bottom > st.colTop && top < st.colBottom) {
+          return true;
+        }
+      }
+    }
+  }
+  if (kingdoms) {
+    for (let i = 0; i < kingdoms.length; i++) {
+      const k = kingdoms[i];
+      const kx = (k.mapTx + 0.5) * TILE_SIZE;
+      const ky = (k.mapTy + 0.5) * TILE_SIZE;
+      const dx = cxP - kx;
+      const dy = cyP - ky;
+      if (dx * dx + dy * dy > SKIP_SQ) continue;
+      const structs = getDistantSettlementStructures(k.mapTx, k.mapTy, 'kingdom', k.name, '#2d4b82');
+      for (let j = 0; j < structs.length; j++) {
+        const st = structs[j];
+        if (right > st.colLeft && left < st.colRight && bottom > st.colTop && top < st.colBottom) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Ground-layer cobblestone plaza for distant human villages & small kingdoms (always below Y-sorted entities).
+ */
+export function drawDistantSettlementPlaza(
+  ctx: CanvasRenderingContext2D,
+  centerTx: number,
+  centerTy: number,
+  isWinter: boolean
+): void {
+  const cx = Math.floor((centerTx + 0.5) * TILE_SIZE);
+  const cy = Math.floor((centerTy + 0.5) * TILE_SIZE);
+  const kerbCol = isWinter ? 'rgba(155, 175, 194, 0.42)' : 'rgba(115, 90, 62, 0.42)';
+  const baseCol = isWinter ? 'rgba(202, 218, 232, 0.64)' : 'rgba(176, 158, 128, 0.72)';
+  const stoneA = isWinter ? 'rgba(225, 238, 248, 0.58)' : 'rgba(198, 182, 154, 0.58)';
+  const stoneB = isWinter ? 'rgba(168, 188, 206, 0.44)' : 'rgba(138, 122, 98, 0.42)';
+  ctx.fillStyle = kerbCol;
+  ctx.fillRect(cx - 110, cy - 18, 220, 36);
+  ctx.fillRect(cx - 20, cy - 80, 40, 160);
+  ctx.fillStyle = baseCol;
+  ctx.fillRect(cx - 108, cy - 16, 216, 32);
+  ctx.fillRect(cx - 18, cy - 78, 36, 156);
+  for (let px = -104; px <= 96; px += 12) {
+    const off = ((px / 12) & 1) * 5;
+    ctx.fillStyle = ((px / 12) & 1) === 0 ? stoneA : stoneB;
+    ctx.fillRect(cx + px, cy - 13 + off, 9, 6);
+    ctx.fillRect(cx + px + 2, cy + 3 - off, 8, 6);
+  }
+  for (let py = -74; py <= 68; py += 12) {
+    const off = ((py / 12) & 1) * 4;
+    ctx.fillStyle = ((py / 12) & 1) === 0 ? stoneB : stoneA;
+    ctx.fillRect(cx - 14 + off, cy + py, 10, 6);
+    ctx.fillRect(cx + 2 - off, cy + py + 4, 10, 5);
+  }
+}
+
+/**
+ * Draws a single distant village/kingdom house, well, or market stall for crisp Y-sorted depth ordering.
+ */
+export function drawDistantSettlementStructureItem(
+  ctx: CanvasRenderingContext2D,
+  st: DistantSettlementStructure,
+  isNight: boolean,
+  isWinter: boolean
+): void {
+  const lit = isNight;
+  const outline = '#3d281c';
+  const stoneOutline = '#424d57';
+
+  if (st.kind === 'well') {
+    const cx = st.cx;
+    const cy = st.by;
+    ctx.fillStyle = 'rgba(20, 24, 20, 0.28)';
+    ctx.fillRect(cx - 14, cy + 4, 28, 6);
+    ctx.fillStyle = stoneOutline;
+    ctx.fillRect(cx - 13, cy - 9, 26, 17);
+    ctx.fillStyle = '#7e878a';
+    ctx.fillRect(cx - 12, cy - 8, 24, 15);
+    ctx.fillStyle = '#a2abae';
+    ctx.fillRect(cx - 12, cy - 8, 24, 4);
+    ctx.fillStyle = '#1e5078';
+    ctx.fillRect(cx - 9, cy - 5, 18, 9);
+    ctx.fillStyle = '#3b8ec4';
+    ctx.fillRect(cx - 8, cy - 4, 14, 6);
+    ctx.fillStyle = '#9cd9ff';
+    ctx.fillRect(cx - 6, cy - 3, 5, 2);
+    ctx.fillStyle = '#3b2416';
+    ctx.fillRect(cx - 12, cy - 23, 3, 16);
+    ctx.fillRect(cx + 9, cy - 23, 3, 16);
+    ctx.fillStyle = '#784e2b';
+    ctx.fillRect(cx - 11, cy - 22, 1, 14);
+    ctx.fillRect(cx + 10, cy - 22, 1, 14);
+    ctx.fillStyle = '#c4b089';
+    ctx.fillRect(cx - 1, cy - 21, 1, 11);
+    ctx.fillStyle = outline;
+    ctx.fillRect(cx - 16, cy - 26, 32, 6);
+    ctx.fillRect(cx - 12, cy - 29, 24, 4);
+    ctx.fillStyle = shadeHex(st.accentRoof, 0.8);
+    ctx.fillRect(cx - 15, cy - 25, 30, 4);
+    ctx.fillStyle = isWinter ? '#ebf4fc' : shadeHex(st.accentRoof, 1.15);
+    ctx.fillRect(cx - 11, cy - 28, 22, 3);
+    return;
+  }
+
+  if (st.kind === 'stall') {
+    const cx = st.cx + 30;
+    const cy = st.by - 25;
+    ctx.fillStyle = 'rgba(20, 24, 20, 0.24)';
+    ctx.fillRect(cx - 48, cy + 23, 36, 5);
+    ctx.fillStyle = outline;
+    ctx.fillRect(cx - 47, cy + 14, 34, 11);
+    ctx.fillStyle = '#754c28';
+    ctx.fillRect(cx - 46, cy + 15, 32, 9);
+    ctx.fillStyle = '#9e6d3f';
+    ctx.fillRect(cx - 46, cy + 15, 32, 2);
+    ctx.fillStyle = '#e04f48';
+    ctx.fillRect(cx - 42, cy + 13, 5, 3);
+    ctx.fillStyle = '#f2c14e';
+    ctx.fillRect(cx - 33, cy + 13, 5, 3);
+    ctx.fillStyle = '#7ec45a';
+    ctx.fillRect(cx - 24, cy + 13, 5, 3);
+    ctx.fillStyle = '#472c18';
+    ctx.fillRect(cx - 46, cy + 6, 2, 10);
+    ctx.fillRect(cx - 16, cy + 6, 2, 10);
+    ctx.fillStyle = outline;
+    ctx.fillRect(cx - 49, cy + 2, 38, 8);
+    for (let ax = 0; ax < 36; ax += 6) {
+      ctx.fillStyle = (ax / 6) % 2 === 0 ? '#c43e3b' : '#f7efe0';
+      ctx.fillRect(cx - 48 + ax, cy + 3, 6, 6);
+    }
+    if (isWinter) {
+      ctx.fillStyle = 'rgba(240, 248, 255, 0.85)';
+      ctx.fillRect(cx - 48, cy + 3, 36, 2);
+    }
+    return;
+  }
+
+  // House / Keep
+  const bx = st.cx;
+  const by = st.by;
+  const w = st.w;
+  const h = st.h;
+  const hw = Math.floor(w / 2);
+  const roof = st.roof;
+  const isStone = Boolean(st.isStone);
+  const roofHi = shadeHex(roof, 1.22);
+  const roofDk = shadeHex(roof, 0.72);
+  const wallBase = isStone ? '#9aa3a6' : '#dec49c';
+  const wallHi = isStone ? '#b5bfc2' : '#ecd6b4';
+  const wallShade = isStone ? '#768085' : '#bf9e74';
+  const trimWood = isStone ? '#4d5459' : '#633e22';
+
+  ctx.fillStyle = 'rgba(20, 24, 20, 0.28)';
+  ctx.fillRect(bx - hw - 2, by - 2, w + 4, 6);
+  ctx.fillRect(bx - hw - 4, by - 1, w + 8, 4);
+
+  ctx.fillStyle = outline;
+  ctx.fillRect(bx - hw, by - h, w, h);
+  ctx.fillStyle = wallBase;
+  ctx.fillRect(bx - hw + 1, by - h + 1, w - 2, h - 2);
+  ctx.fillStyle = wallHi;
+  ctx.fillRect(bx - hw + 2, by - h + 2, Math.floor(w * 0.35), h - 7);
+  ctx.fillStyle = wallShade;
+  ctx.fillRect(bx + hw - 7, by - h + 2, 6, h - 7);
+  ctx.fillStyle = isStone ? 'rgba(42, 48, 54, 0.2)' : 'rgba(92, 58, 32, 0.16)';
+  for (let wy = by - h + 6; wy < by - 6; wy += 5) {
+    ctx.fillRect(bx - hw + 2, wy, w - 4, 1);
+  }
+  if (isStone) {
+    ctx.fillStyle = 'rgba(42, 48, 54, 0.18)';
+    for (let wy = by - h + 6; wy < by - 6; wy += 10) {
+      for (let wx = bx - hw + 6; wx < bx + hw - 4; wx += 9) {
+        ctx.fillRect(wx, wy, 1, 5);
+        ctx.fillRect(wx + 4, wy + 5, 1, 5);
+      }
+    }
+  }
+  ctx.fillStyle = stoneOutline;
+  ctx.fillRect(bx - hw, by - 5, w, 5);
+  ctx.fillStyle = '#7e878a';
+  ctx.fillRect(bx - hw + 1, by - 4, w - 2, 3);
+  ctx.fillStyle = '#a4adb0';
+  ctx.fillRect(bx - hw + 1, by - 4, w - 2, 1);
+  ctx.fillStyle = trimWood;
+  ctx.fillRect(bx - hw + 1, by - h + 1, 3, h - 6);
+  ctx.fillRect(bx + hw - 4, by - h + 1, 3, h - 6);
+  if (!isStone) {
+    ctx.fillRect(bx - hw + 2, by - h + 7, w - 4, 2);
+  }
+  ctx.fillStyle = 'rgba(28, 18, 12, 0.34)';
+  ctx.fillRect(bx - hw + 1, by - h + 1, w - 2, 3);
+
+  if (st.hasChimney) {
+    const chx = bx + hw - 13;
+    const chy = by - h - 25;
+    ctx.fillStyle = stoneOutline;
+    ctx.fillRect(chx, chy, 7, 13);
+    ctx.fillStyle = '#606970';
+    ctx.fillRect(chx + 1, chy + 1, 5, 11);
+    ctx.fillStyle = '#828d94';
+    ctx.fillRect(chx - 1, chy - 1, 9, 3);
+  }
+
+  const rw = hw + 4;
+  ctx.fillStyle = outline;
+  ctx.fillRect(bx - rw, by - h - 6, rw * 2, 8);
+  ctx.fillRect(bx - rw + 3, by - h - 11, rw * 2 - 6, 6);
+  ctx.fillRect(bx - rw + 6, by - h - 16, rw * 2 - 12, 6);
+  ctx.fillRect(bx - rw + 10, by - h - 20, rw * 2 - 20, 5);
+  ctx.fillStyle = roofDk;
+  ctx.fillRect(bx - rw + 1, by - h - 5, rw * 2 - 2, 6);
+  ctx.fillStyle = roof;
+  ctx.fillRect(bx - rw + 4, by - h - 10, rw * 2 - 8, 5);
+  ctx.fillRect(bx - rw + 7, by - h - 15, rw * 2 - 14, 5);
+  ctx.fillStyle = roofHi;
+  ctx.fillRect(bx - rw + 11, by - h - 19, rw * 2 - 22, 4);
+  ctx.fillStyle = roof;
+  ctx.fillRect(bx - rw + 1, by - h - 5, rw - 1, 5);
+  ctx.fillStyle = roofHi;
+  ctx.fillRect(bx - rw + 4, by - h - 10, rw - 4, 5);
+  ctx.fillRect(bx - rw + 7, by - h - 15, rw - 7, 4);
+  ctx.fillStyle = 'rgba(26, 16, 10, 0.24)';
+  for (let sx = -rw + 5; sx < rw - 3; sx += 5) {
+    ctx.fillRect(bx + sx, by - h - 3, 1, 4);
+    if (Math.abs(sx) < rw - 5) ctx.fillRect(bx + sx + 2, by - h - 8, 1, 4);
+    if (Math.abs(sx) < rw - 8) ctx.fillRect(bx + sx, by - h - 13, 1, 4);
+  }
+  ctx.fillStyle = shadeHex(roof, 0.56);
+  ctx.fillRect(bx - rw + 1, by - h, rw * 2 - 2, 2);
+  ctx.fillStyle = isWinter ? '#f0f7ff' : '#f2e4ce';
+  ctx.fillRect(bx - rw + 11, by - h - 19, rw * 2 - 22, 1);
+
+  if (isWinter) {
+    ctx.fillStyle = 'rgba(238, 246, 255, 0.9)';
+    ctx.fillRect(bx - rw + 9, by - h - 18, rw * 2 - 18, 3);
+    ctx.fillRect(bx - rw + 5, by - h - 13, Math.floor(rw * 1.1), 3);
+    ctx.fillStyle = 'rgba(216, 232, 248, 0.78)';
+    ctx.fillRect(bx - rw + 2, by - h - 5, rw * 2 - 4, 2);
+  }
+
+  if (st.isKeep) {
+    for (let mx = bx - hw + 4; mx <= bx + hw - 10; mx += 10) {
+      ctx.fillStyle = stoneOutline;
+      ctx.fillRect(mx, by - h - 22, 6, 4);
+      ctx.fillStyle = '#9aa8b3';
+      ctx.fillRect(mx + 1, by - h - 21, 4, 2);
+    }
+  }
+  if (st.bannerCol) {
+    ctx.fillStyle = '#302016';
+    ctx.fillRect(bx - 13, by - 21, 4, 12);
+    ctx.fillRect(bx + 9, by - 21, 4, 12);
+    ctx.fillStyle = st.bannerCol;
+    ctx.fillRect(bx - 12, by - 20, 2, 9);
+    ctx.fillRect(bx + 10, by - 20, 2, 9);
+    ctx.fillStyle = '#f0cc66';
+    ctx.fillRect(bx - 12, by - 14, 2, 2);
+    ctx.fillRect(bx + 10, by - 14, 2, 2);
+  }
+
+  const dw = st.isKeep ? 14 : 10;
+  const dh = st.isKeep ? 18 : 14;
+  ctx.fillStyle = outline;
+  ctx.fillRect(bx - Math.floor(dw / 2) - 1, by - dh - 1, dw + 2, dh + 1);
+  ctx.fillRect(bx - Math.floor(dw / 2) + 1, by - dh - 2, dw - 2, 2);
+  ctx.fillStyle = '#5c381f';
+  ctx.fillRect(bx - Math.floor(dw / 2), by - dh, dw, dh);
+  ctx.fillStyle = '#734828';
+  ctx.fillRect(bx - Math.floor(dw / 2) + 1, by - dh, 3, dh - 1);
+  ctx.fillStyle = '#3b2210';
+  ctx.fillRect(bx, by - dh + 1, 1, dh - 2);
+  ctx.fillStyle = '#ecc966';
+  ctx.fillRect(bx + 2, by - 7, 2, 2);
+  ctx.fillStyle = '#a0a9ab';
+  ctx.fillRect(bx - Math.floor(dw / 2) - 2, by - 1, dw + 4, 2);
+
+  const winColor = lit ? '#ffdc6e' : '#5884a3';
+  const winHi = lit ? '#fff5c8' : '#8cb9d9';
+  const winY = by - h + (st.isKeep ? 12 : 9);
+  const winXs = st.isKeep
+    ? [bx - hw + 8, bx - hw + 22, bx + hw - 30, bx + hw - 16]
+    : [bx - hw + 6, bx + hw - 14];
+  for (const wx of winXs) {
+    if (lit) {
+      ctx.fillStyle = 'rgba(255, 206, 94, 0.22)';
+      ctx.fillRect(wx - 2, winY - 2, 12, 12);
+    }
+    ctx.fillStyle = shadeHex(roof, 0.78);
+    ctx.fillRect(wx - 2, winY, 2, 8);
+    ctx.fillRect(wx + 8, winY, 2, 8);
+    ctx.fillStyle = outline;
+    ctx.fillRect(wx - 1, winY - 1, 10, 10);
+    ctx.fillStyle = winColor;
+    ctx.fillRect(wx, winY, 8, 8);
+    ctx.fillStyle = winHi;
+    ctx.fillRect(wx + 1, winY + 1, 3, 3);
+    ctx.fillStyle = '#52341c';
+    ctx.fillRect(wx + 3, winY, 1, 8);
+    ctx.fillRect(wx, winY + 3, 8, 1);
+    ctx.fillStyle = '#855a36';
+    ctx.fillRect(wx - 2, winY + 8, 12, 2);
+  }
+
+  if (st.label) {
+    ctx.font = 'bold 6px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#140e0a';
+    ctx.fillText(st.label, bx + 1, by - h - (st.isKeep ? 26 : 23));
+    ctx.fillStyle = '#ffebb0';
+    ctx.fillText(st.label, bx, by - h - (st.isKeep ? 27 : 24));
+  }
+}
+
 /**
  * Draws rich, textured pixel-art buildings for distant human villages & small kingdoms
  * matching the player village's visual quality while preserving exact npcLife door anchors.
@@ -1901,316 +2374,10 @@ export function drawDistantSettlementBuildings(
   isWinter: boolean,
   accentRoof = '#8f4733'
 ): void {
-  const cx = Math.floor((centerTx + 0.5) * TILE_SIZE);
-  const cy = Math.floor((centerTy + 0.5) * TILE_SIZE);
-  const lit = isNight;
-  const outline = '#3d281c';
-  const stoneOutline = '#424d57';
-
-  // Textured cobblestone plaza / crossroads with subtle dirt kerb
-  const kerbCol = isWinter ? 'rgba(155, 175, 194, 0.42)' : 'rgba(115, 90, 62, 0.42)';
-  const baseCol = isWinter ? 'rgba(202, 218, 232, 0.64)' : 'rgba(176, 158, 128, 0.72)';
-  const stoneA = isWinter ? 'rgba(225, 238, 248, 0.58)' : 'rgba(198, 182, 154, 0.58)';
-  const stoneB = isWinter ? 'rgba(168, 188, 206, 0.44)' : 'rgba(138, 122, 98, 0.42)';
-  ctx.fillStyle = kerbCol;
-  ctx.fillRect(cx - 110, cy - 18, 220, 36);
-  ctx.fillRect(cx - 20, cy - 80, 40, 160);
-  ctx.fillStyle = baseCol;
-  ctx.fillRect(cx - 108, cy - 16, 216, 32);
-  ctx.fillRect(cx - 18, cy - 78, 36, 156);
-  // Paver stone texture pattern (zero randomness, deterministic pixel bricks)
-  for (let px = -104; px <= 96; px += 12) {
-    const off = ((px / 12) & 1) * 5;
-    ctx.fillStyle = ((px / 12) & 1) === 0 ? stoneA : stoneB;
-    ctx.fillRect(cx + px, cy - 13 + off, 9, 6);
-    ctx.fillRect(cx + px + 2, cy + 3 - off, 8, 6);
-  }
-  for (let py = -74; py <= 68; py += 12) {
-    const off = ((py / 12) & 1) * 4;
-    ctx.fillStyle = ((py / 12) & 1) === 0 ? stoneB : stoneA;
-    ctx.fillRect(cx - 14 + off, cy + py, 10, 6);
-    ctx.fillRect(cx + 2 - off, cy + py + 4, 10, 5);
-  }
-
-  const drawDetailedHouse = (
-    hx: number,
-    hy: number,
-    w: number,
-    h: number,
-    roof: string,
-    label?: string,
-    opts?: { isStone?: boolean; isKeep?: boolean; hasChimney?: boolean; bannerCol?: string }
-  ) => {
-    const bx = Math.floor(hx);
-    const by = Math.floor(hy);
-    const hw = Math.floor(w / 2);
-    const isStone = Boolean(opts?.isStone);
-    const roofHi = shadeHex(roof, 1.22);
-    const roofDk = shadeHex(roof, 0.72);
-    const wallBase = isStone ? '#9aa3a6' : '#dec49c';
-    const wallHi = isStone ? '#b5bfc2' : '#ecd6b4';
-    const wallShade = isStone ? '#768085' : '#bf9e74';
-    const trimWood = isStone ? '#4d5459' : '#633e22';
-
-    // Grounded contact shadow (chamfered pixel oval)
-    ctx.fillStyle = 'rgba(20, 24, 20, 0.28)';
-    ctx.fillRect(bx - hw - 2, by - 2, w + 4, 6);
-    ctx.fillRect(bx - hw - 4, by - 1, w + 8, 4);
-
-    // Wall outer silhouette + shaded plaster/stone courses
-    ctx.fillStyle = outline;
-    ctx.fillRect(bx - hw, by - h, w, h);
-    ctx.fillStyle = wallBase;
-    ctx.fillRect(bx - hw + 1, by - h + 1, w - 2, h - 2);
-    // Sunlit left side & shaded right side
-    ctx.fillStyle = wallHi;
-    ctx.fillRect(bx - hw + 2, by - h + 2, Math.floor(w * 0.35), h - 7);
-    ctx.fillStyle = wallShade;
-    ctx.fillRect(bx + hw - 7, by - h + 2, 6, h - 7);
-    // Horizontal plank / stone course lines
-    ctx.fillStyle = isStone ? 'rgba(42, 48, 54, 0.2)' : 'rgba(92, 58, 32, 0.16)';
-    for (let wy = by - h + 6; wy < by - 6; wy += 5) {
-      ctx.fillRect(bx - hw + 2, wy, w - 4, 1);
-    }
-    if (isStone) {
-      ctx.fillStyle = 'rgba(42, 48, 54, 0.18)';
-      for (let wy = by - h + 6; wy < by - 6; wy += 10) {
-        for (let wx = bx - hw + 6; wx < bx + hw - 4; wx += 9) {
-          ctx.fillRect(wx, wy, 1, 5);
-          ctx.fillRect(wx + 4, wy + 5, 1, 5);
-        }
-      }
-    }
-    // Stone plinth foundation along bottom
-    ctx.fillStyle = stoneOutline;
-    ctx.fillRect(bx - hw, by - 5, w, 5);
-    ctx.fillStyle = '#7e878a';
-    ctx.fillRect(bx - hw + 1, by - 4, w - 2, 3);
-    ctx.fillStyle = '#a4adb0';
-    ctx.fillRect(bx - hw + 1, by - 4, w - 2, 1);
-    // Corner timber framing posts
-    ctx.fillStyle = trimWood;
-    ctx.fillRect(bx - hw + 1, by - h + 1, 3, h - 6);
-    ctx.fillRect(bx + hw - 4, by - h + 1, 3, h - 6);
-    if (!isStone) {
-      ctx.fillRect(bx - hw + 2, by - h + 7, w - 4, 2);
-    }
-    // Under-eaves shadow strip
-    ctx.fillStyle = 'rgba(28, 18, 12, 0.34)';
-    ctx.fillRect(bx - hw + 1, by - h + 1, w - 2, 3);
-
-    // Chimney on main halls / stone keeps / artisan homes
-    if (opts?.hasChimney) {
-      const chx = bx + hw - 13;
-      const chy = by - h - 25;
-      ctx.fillStyle = stoneOutline;
-      ctx.fillRect(chx, chy, 7, 13);
-      ctx.fillStyle = '#606970';
-      ctx.fillRect(chx + 1, chy + 1, 5, 11);
-      ctx.fillStyle = '#828d94';
-      ctx.fillRect(chx - 1, chy - 1, 9, 3);
-    }
-
-    // Stepped shingled pitched gable roof
-    const rw = hw + 4;
-    ctx.fillStyle = outline;
-    ctx.fillRect(bx - rw, by - h - 6, rw * 2, 8);
-    ctx.fillRect(bx - rw + 3, by - h - 11, rw * 2 - 6, 6);
-    ctx.fillRect(bx - rw + 6, by - h - 16, rw * 2 - 12, 6);
-    ctx.fillRect(bx - rw + 10, by - h - 20, rw * 2 - 20, 5);
-    // Shaded base slope
-    ctx.fillStyle = roofDk;
-    ctx.fillRect(bx - rw + 1, by - h - 5, rw * 2 - 2, 6);
-    ctx.fillStyle = roof;
-    ctx.fillRect(bx - rw + 4, by - h - 10, rw * 2 - 8, 5);
-    ctx.fillRect(bx - rw + 7, by - h - 15, rw * 2 - 14, 5);
-    ctx.fillStyle = roofHi;
-    ctx.fillRect(bx - rw + 11, by - h - 19, rw * 2 - 22, 4);
-    // Sunlit left slope highlight
-    ctx.fillStyle = roof;
-    ctx.fillRect(bx - rw + 1, by - h - 5, rw - 1, 5);
-    ctx.fillStyle = roofHi;
-    ctx.fillRect(bx - rw + 4, by - h - 10, rw - 4, 5);
-    ctx.fillRect(bx - rw + 7, by - h - 15, rw - 7, 4);
-    // Shingle notch lines
-    ctx.fillStyle = 'rgba(26, 16, 10, 0.24)';
-    for (let sx = -rw + 5; sx < rw - 3; sx += 5) {
-      ctx.fillRect(bx + sx, by - h - 3, 1, 4);
-      if (Math.abs(sx) < rw - 5) ctx.fillRect(bx + sx + 2, by - h - 8, 1, 4);
-      if (Math.abs(sx) < rw - 8) ctx.fillRect(bx + sx, by - h - 13, 1, 4);
-    }
-    // Eaves beam & ridge cap highlight
-    ctx.fillStyle = shadeHex(roof, 0.56);
-    ctx.fillRect(bx - rw + 1, by - h, rw * 2 - 2, 2);
-    ctx.fillStyle = isWinter ? '#f0f7ff' : '#f2e4ce';
-    ctx.fillRect(bx - rw + 11, by - h - 19, rw * 2 - 22, 1);
-
-    // Sculpted snow drift along roof slopes in Winter
-    if (isWinter) {
-      ctx.fillStyle = 'rgba(238, 246, 255, 0.9)';
-      ctx.fillRect(bx - rw + 9, by - h - 18, rw * 2 - 18, 3);
-      ctx.fillRect(bx - rw + 5, by - h - 13, Math.floor(rw * 1.1), 3);
-      ctx.fillStyle = 'rgba(216, 232, 248, 0.78)';
-      ctx.fillRect(bx - rw + 2, by - h - 5, rw * 2 - 4, 2);
-    }
-
-    // Royal keep stone parapet battlements & banners
-    if (opts?.isKeep) {
-      for (let mx = bx - hw + 4; mx <= bx + hw - 10; mx += 10) {
-        ctx.fillStyle = stoneOutline;
-        ctx.fillRect(mx, by - h - 22, 6, 4);
-        ctx.fillStyle = '#9aa8b3';
-        ctx.fillRect(mx + 1, by - h - 21, 4, 2);
-      }
-    }
-    if (opts?.bannerCol) {
-      ctx.fillStyle = '#302016';
-      ctx.fillRect(bx - 13, by - 21, 4, 12);
-      ctx.fillRect(bx + 9, by - 21, 4, 12);
-      ctx.fillStyle = opts.bannerCol;
-      ctx.fillRect(bx - 12, by - 20, 2, 9);
-      ctx.fillRect(bx + 10, by - 20, 2, 9);
-      ctx.fillStyle = '#f0cc66';
-      ctx.fillRect(bx - 12, by - 14, 2, 2);
-      ctx.fillRect(bx + 10, by - 14, 2, 2);
-    }
-
-    // Arched recessed wooden door + stone threshold + brass knob
-    const dw = opts?.isKeep ? 14 : 10;
-    const dh = opts?.isKeep ? 18 : 14;
-    ctx.fillStyle = outline;
-    ctx.fillRect(bx - Math.floor(dw / 2) - 1, by - dh - 1, dw + 2, dh + 1);
-    ctx.fillRect(bx - Math.floor(dw / 2) + 1, by - dh - 2, dw - 2, 2);
-    ctx.fillStyle = '#5c381f';
-    ctx.fillRect(bx - Math.floor(dw / 2), by - dh, dw, dh);
-    ctx.fillStyle = '#734828';
-    ctx.fillRect(bx - Math.floor(dw / 2) + 1, by - dh, 3, dh - 1);
-    ctx.fillStyle = '#3b2210';
-    ctx.fillRect(bx, by - dh + 1, 1, dh - 2);
-    ctx.fillStyle = '#ecc966';
-    ctx.fillRect(bx + 2, by - 7, 2, 2);
-    // Stone threshold step
-    ctx.fillStyle = '#a0a9ab';
-    ctx.fillRect(bx - Math.floor(dw / 2) - 2, by - 1, dw + 4, 2);
-
-    // Mullioned windows with sills, shutters & warm night glow
-    const winColor = lit ? '#ffdc6e' : '#5884a3';
-    const winHi = lit ? '#fff5c8' : '#8cb9d9';
-    const winY = by - h + (opts?.isKeep ? 12 : 9);
-    const winXs = opts?.isKeep
-      ? [bx - hw + 8, bx - hw + 22, bx + hw - 30, bx + hw - 16]
-      : [bx - hw + 6, bx + hw - 14];
-    for (const wx of winXs) {
-      if (lit) {
-        ctx.fillStyle = 'rgba(255, 206, 94, 0.22)';
-        ctx.fillRect(wx - 2, winY - 2, 12, 12);
-      }
-      // Shutters
-      ctx.fillStyle = shadeHex(roof, 0.78);
-      ctx.fillRect(wx - 2, winY, 2, 8);
-      ctx.fillRect(wx + 8, winY, 2, 8);
-      // Frame + glass + crossbars
-      ctx.fillStyle = outline;
-      ctx.fillRect(wx - 1, winY - 1, 10, 10);
-      ctx.fillStyle = winColor;
-      ctx.fillRect(wx, winY, 8, 8);
-      ctx.fillStyle = winHi;
-      ctx.fillRect(wx + 1, winY + 1, 3, 3);
-      ctx.fillStyle = '#52341c';
-      ctx.fillRect(wx + 3, winY, 1, 8);
-      ctx.fillRect(wx, winY + 3, 8, 1);
-      // Sill
-      ctx.fillStyle = '#855a36';
-      ctx.fillRect(wx - 2, winY + 8, 12, 2);
-    }
-
-    if (label) {
-      ctx.font = 'bold 6px "Silkscreen", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#140e0a';
-      ctx.fillText(label, bx + 1, by - h - (opts?.isKeep ? 26 : 23));
-      ctx.fillStyle = '#ffebb0';
-      ctx.fillText(label, bx, by - h - (opts?.isKeep ? 27 : 24));
-    }
-  };
-
-  // Main Hall / Keep & Surrounding Houses (exact same coordinates as npcLife.ts doors!)
-  if (kind === 'kingdom') {
-    drawDetailedHouse(cx, cy - 68, 88, 42, '#2d4b82', name, { isStone: true, isKeep: true, hasChimney: true, bannerCol: '#b83232' });
-    drawDetailedHouse(cx - 88, cy - 28, 56, 32, '#4a668c', 'Barak', { isStone: true, bannerCol: '#2d4b82' });
-    drawDetailedHouse(cx + 88, cy - 28, 56, 32, '#7d3a3a', 'Balai', { hasChimney: true, bannerCol: '#a63333' });
-    drawDetailedHouse(cx - 82, cy + 58, 52, 30, '#6e4e35', undefined, { hasChimney: true });
-    drawDetailedHouse(cx + 82, cy + 58, 52, 30, '#6e4e35');
-  } else {
-    drawDetailedHouse(cx, cy - 58, 66, 34, accentRoof, name, { hasChimney: true });
-    drawDetailedHouse(cx - 82, cy - 18, 48, 28, '#7a5233');
-    drawDetailedHouse(cx + 82, cy - 18, 48, 28, '#5f7344', undefined, { hasChimney: true });
-    drawDetailedHouse(cx - 72, cy + 56, 46, 26, '#875736');
-    drawDetailedHouse(cx + 72, cy + 56, 46, 26, '#7a5233');
-  }
-
-  // Central Well / Shrine Plaza (chamfered stone rim + water sheen + pitched roof)
-  ctx.fillStyle = 'rgba(20, 24, 20, 0.28)';
-  ctx.fillRect(cx - 14, cy + 4, 28, 6);
-  ctx.fillStyle = stoneOutline;
-  ctx.fillRect(cx - 13, cy - 9, 26, 17);
-  ctx.fillStyle = '#7e878a';
-  ctx.fillRect(cx - 12, cy - 8, 24, 15);
-  ctx.fillStyle = '#a2abae';
-  ctx.fillRect(cx - 12, cy - 8, 24, 4);
-  ctx.fillStyle = '#1e5078';
-  ctx.fillRect(cx - 9, cy - 5, 18, 9);
-  ctx.fillStyle = '#3b8ec4';
-  ctx.fillRect(cx - 8, cy - 4, 14, 6);
-  ctx.fillStyle = '#9cd9ff';
-  ctx.fillRect(cx - 6, cy - 3, 5, 2);
-  ctx.fillStyle = '#3b2416';
-  ctx.fillRect(cx - 12, cy - 23, 3, 16);
-  ctx.fillRect(cx + 9, cy - 23, 3, 16);
-  ctx.fillStyle = '#784e2b';
-  ctx.fillRect(cx - 11, cy - 22, 1, 14);
-  ctx.fillRect(cx + 10, cy - 22, 1, 14);
-  ctx.fillStyle = '#c4b089';
-  ctx.fillRect(cx - 1, cy - 21, 1, 11);
-  // Mini pitched well roof
-  ctx.fillStyle = outline;
-  ctx.fillRect(cx - 16, cy - 26, 32, 6);
-  ctx.fillRect(cx - 12, cy - 29, 24, 4);
-  ctx.fillStyle = shadeHex(accentRoof, 0.8);
-  ctx.fillRect(cx - 15, cy - 25, 30, 4);
-  ctx.fillStyle = isWinter ? '#ebf4fc' : shadeHex(accentRoof, 1.15);
-  ctx.fillRect(cx - 11, cy - 28, 22, 3);
-
-  // Market stall (shadow + crates/produce + posts + scalloped striped awning)
-  ctx.fillStyle = 'rgba(20, 24, 20, 0.24)';
-  ctx.fillRect(cx - 48, cy + 23, 36, 5);
-  ctx.fillStyle = outline;
-  ctx.fillRect(cx - 47, cy + 14, 34, 11);
-  ctx.fillStyle = '#754c28';
-  ctx.fillRect(cx - 46, cy + 15, 32, 9);
-  ctx.fillStyle = '#9e6d3f';
-  ctx.fillRect(cx - 46, cy + 15, 32, 2);
-  // Produce crates
-  ctx.fillStyle = '#e04f48';
-  ctx.fillRect(cx - 42, cy + 13, 5, 3);
-  ctx.fillStyle = '#f2c14e';
-  ctx.fillRect(cx - 33, cy + 13, 5, 3);
-  ctx.fillStyle = '#7ec45a';
-  ctx.fillRect(cx - 24, cy + 13, 5, 3);
-  // Posts
-  ctx.fillStyle = '#472c18';
-  ctx.fillRect(cx - 46, cy + 6, 2, 10);
-  ctx.fillRect(cx - 16, cy + 6, 2, 10);
-  // Striped scalloped awning
-  ctx.fillStyle = outline;
-  ctx.fillRect(cx - 49, cy + 2, 38, 8);
-  for (let ax = 0; ax < 36; ax += 6) {
-    ctx.fillStyle = (ax / 6) % 2 === 0 ? '#c43e3b' : '#f7efe0';
-    ctx.fillRect(cx - 48 + ax, cy + 3, 6, 6);
-  }
-  if (isWinter) {
-    ctx.fillStyle = 'rgba(240, 248, 255, 0.85)';
-    ctx.fillRect(cx - 48, cy + 3, 36, 2);
+  drawDistantSettlementPlaza(ctx, centerTx, centerTy, isWinter);
+  const structs = getDistantSettlementStructures(centerTx, centerTy, kind, name, accentRoof);
+  for (let i = 0; i < structs.length; i++) {
+    drawDistantSettlementStructureItem(ctx, structs[i], isNight, isWinter);
   }
 }
 

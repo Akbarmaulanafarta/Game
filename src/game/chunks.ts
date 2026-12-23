@@ -168,10 +168,10 @@ export class ChunkManager {
     this.warmGlowMask.height = 128;
     const wctx = this.warmGlowMask.getContext('2d')!;
     const wgrad = wctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-    wgrad.addColorStop(0, 'rgba(255, 206, 118, 0.52)');
-    wgrad.addColorStop(0.38, 'rgba(244, 162, 74, 0.24)');
-    wgrad.addColorStop(0.75, 'rgba(220, 122, 48, 0.08)');
-    wgrad.addColorStop(1, 'rgba(220, 122, 48, 0)');
+    wgrad.addColorStop(0, 'rgba(255, 200, 112, 0.32)');
+    wgrad.addColorStop(0.38, 'rgba(238, 152, 68, 0.14)');
+    wgrad.addColorStop(0.75, 'rgba(210, 116, 46, 0.04)');
+    wgrad.addColorStop(1, 'rgba(210, 116, 46, 0)');
     wctx.fillStyle = wgrad;
     wctx.fillRect(0, 0, 128, 128);
 

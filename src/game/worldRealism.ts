@@ -166,7 +166,7 @@ export function updateLocalStockEconomyDay(
   const gardenCells = (village.farmerGardens ?? []).reduce((sum, g) => sum + g.cells.length, 0);
   const farmerCount = village.villagers.filter((v) => v.profession === 'farmer' && !v.enslavedByPlayer).length;
   const woodcutterCount = village.villagers.filter((v) => (v.profession === 'builder' || v.profession === 'carpenter') && !v.enslavedByPlayer).length;
-  const minerCount = village.villagers.filter((v) => (v.profession === 'miner' || v.profession === 'blacksmith') && !v.enslavedByPlayer).length;
+  const minerCount = village.villagers.filter((v) => (v.profession === 'miner' || v.profession === 'mason' || v.profession === 'blacksmith') && !v.enslavedByPlayer).length;
 
   // Approximate supply 0..100 from stockpile + active farm/profession capacity
   const foodSupply = village.food * 2.2 + gardenCells * 1.4 + farmerCount * 10;

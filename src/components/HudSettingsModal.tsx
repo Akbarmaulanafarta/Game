@@ -107,12 +107,6 @@ export function HudSettingsModal({
     { label: 'Map', icon: <MapIcon className="h-4 w-4" />, onClick: () => onOpenPanel('map') },
     { label: 'Villagers', icon: <Users className="h-4 w-4" />, onClick: () => onOpenPanel('village') },
     {
-      label: 'World',
-      icon: <Globe className="h-4 w-4" />,
-      onClick: () => onOpenPanel('world'),
-      badge: hasWorldAlert ? '!' : undefined,
-    },
-    {
       label: 'Magic',
       icon: <Ghost className="h-4 w-4 text-[#7052bd]" />,
       onClick: onOpenMagic,

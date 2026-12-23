@@ -63,6 +63,7 @@ import { TradeConfirmModal } from './components/TradeConfirmModal';
 import { WorldNpcModal } from './components/WorldNpcModal';
 import { CapitalShopModal } from './components/CapitalShopModal';
 import { BlackMarketPanel } from './components/BlackMarketPanel';
+import { NoticeBoardModal } from './components/NoticeBoardModal';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -455,6 +456,7 @@ export default function App() {
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.activeCapitalShop) ||
     Boolean(hud.activeBlackMarketSiteId) ||
+    Boolean(hud.activeNoticeBoardLandmarkId) ||
     Boolean(hud.pendingTrade);
 
   useEffect(() => {
@@ -1552,18 +1554,6 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setModal('world')}
-                  className={`wood-button relative flex shrink-0 items-center justify-center rounded-lg ${slotSizeCls}`}
-                  title="World"
-                  aria-label="Open world ecosystem"
-                >
-                  <Globe className="h-4 w-4" />
-                  {hasWorldAlert && (
-                    <span className="absolute top-1 right-1 h-2 w-2 rounded-full border border-[#1f120b] bg-[#ff4a6b]" />
-                  )}
-                </button>
-                <button
-                  type="button"
                   onClick={() => setModal('inventory')}
                   className={`wood-button flex shrink-0 items-center justify-center rounded-lg ${slotSizeCls}`}
                   title="Bag (I)"
@@ -2543,6 +2533,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Physical Village Notice Board Modal (opened via USE at guard_post board in village) */}
+      {hud.activeNoticeBoardLandmarkId && hud.mode !== 'TITLE' && (
+        <NoticeBoardModal
+          hud={hud}
+          engine={engineRef.current}
+          landmarkId={hud.activeNoticeBoardLandmarkId}
+          onClose={() => engineRef.current?.closeNoticeBoard()}
+        />
       )}
 
       {/* Atomic Buy / Sell Confirmation Modal (Always on top!) */}

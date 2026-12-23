@@ -31,7 +31,12 @@ function makeObject(
   regrowDay?: number,
   chestId?: string
 ): WorldObject {
-  const isTree = type === 'oak_tree' || type === 'pine_tree';
+  const isTree =
+    type === 'oak_tree' ||
+    type === 'pine_tree' ||
+    type === 'elder_tree' ||
+    type === 'mob_tree' ||
+    type === 'spirit_tree';
   const isRock = type === 'rock' || type === 'ore_rock' || type === 'iron_rock' || type === 'coal_rock';
   const isGate = type === 'wooden_gate' || type === 'stone_gate';
   const solid =
@@ -62,14 +67,20 @@ function makeObject(
     type === 'ruin_pillar';
 
   const maxHp =
-    type === 'oak_tree' || type === 'pine_tree'
-      ? 6
-      : type === 'ore_rock'
-        ? 8
-        : type === 'iron_rock' || type === 'coal_rock'
-          ? 7
-          : type === 'rock' || type === 'log'
-            ? 5
+    type === 'elder_tree'
+      ? 10
+      : type === 'mob_tree'
+        ? 9
+        : type === 'spirit_tree'
+          ? 8
+          : type === 'oak_tree' || type === 'pine_tree'
+            ? 6
+            : type === 'ore_rock'
+              ? 8
+              : type === 'iron_rock' || type === 'coal_rock'
+                ? 7
+                : type === 'rock' || type === 'log'
+                  ? 5
             : type === 'stone_wall'
               ? 160
               : type === 'stone_gate'
@@ -306,7 +317,7 @@ export function generateWorld(seed: number, width = WORLD_WIDTH, height = WORLD_
         tile = dDesert < 42 * worldScale || blend > 0.4 ? TileType.DESERT_SAND : TileType.SAND;
       } else if (dSwamp < 46 * worldScale) {
         biome = 'swamp';
-        tile = dSwamp < 36 * worldScale && moist > 0.56 && blend > 0.62 ? TileType.WATER : TileType.SWAMP_MUD;
+        tile = dSwamp < 40 * worldScale && moist > 0.5 && blend > 0.52 ? TileType.WATER : TileType.SWAMP_MUD;
       } else if (dDarkForest < 40 * worldScale) {
         biome = 'dark_forest';
         tile = dDarkForest < 32 * worldScale || blend > 0.38 ? TileType.DARK_FLOOR : TileType.FOREST_FLOOR;
@@ -465,7 +476,7 @@ export function generateWorld(seed: number, width = WORLD_WIDTH, height = WORLD_
       { id: 'dragon_nest', kind: 'dragon_nest', tx: dragonNestX, ty: dragonNestY, label: 'Caldera Dragon Nest', color: '#ff6d3d', biome: 'volcanic', discovered: false, description: 'Scorched crater ruled by Ignis the Caldera King.' },
       { id: 'ancient_battlefield', kind: 'ancient_battlefield', tx: battlefieldX, ty: battlefieldY, label: 'Ancient Battlefield', color: '#f0946c', biome: 'dragon_territory', discovered: false, description: 'War-scarred plain littered with iron, bone, and relics.' },
       { id: 'mysterious_tower', kind: 'mysterious_tower', tx: mysteriousTowerX, ty: mysteriousTowerY, label: 'Mysterious Tower', color: '#80e5ff', biome: 'crystal_forest', discovered: false, description: 'Arcane spire humming with crystal energy.' },
-      { id: 'swamp_marsh', tx: swampX, ty: swampY, label: 'Rawa Becek', color: '#7ea358', biome: 'swamp', discovered: false, description: 'Rawa berlumpur penuh Tar Belerang, Lumut Rawa, dan Rumah Terbengkalai.' },
+      { id: 'swamp_marsh', tx: swampX, ty: swampY, label: 'Rawa Becek', color: '#7ea358', biome: 'swamp', discovered: false, description: 'Rawa air tawar tropis penuh teratai, eceng gondok, kudanil, buaya muara, dan anaconda.' },
     ],
   };
 
@@ -576,16 +587,23 @@ export function generateWorld(seed: number, width = WORLD_WIDTH, height = WORLD_
       if (r > 0.36 * densityMul && tile !== TileType.WATER) continue;
 
       if (tile === TileType.WATER) {
-        if (r < 0.032) placeWorldObject(world, 'lilypad', x, y, r < 0.015 ? 1 : 0);
-        else if (r < 0.056) placeWorldObject(world, 'reed', x, y, 0);
+        if (biome === 'swamp') {
+          if (r < 0.145) placeWorldObject(world, 'lilypad', x, y, Math.floor(rng() * 4));
+          else if (r < 0.255) placeWorldObject(world, 'reed', x, y, Math.floor(rng() * 3));
+        } else {
+          if (r < 0.048) placeWorldObject(world, 'lilypad', x, y, Math.floor(rng() * 4));
+          else if (r < 0.088) placeWorldObject(world, 'reed', x, y, Math.floor(rng() * 3));
+        }
         continue;
       }
       if (tile === TileType.DEEP_WATER) continue;
 
       if (biome === 'secret') {
-        if (r < 0.06) placeWorldObject(world, 'ore_rock', x, y, 1);
-        else if (r < 0.12) placeWorldObject(world, 'wildflower', x, y, Math.floor(rng() * 4));
-        else if (r < 0.16) placeWorldObject(world, 'oak_tree', x, y, 2);
+        if (r < 0.05) placeWorldObject(world, 'ore_rock', x, y, 1);
+        else if (r < 0.075) placeWorldObject(world, 'spirit_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.083) placeWorldObject(world, 'moon_flower', x, y, Math.floor(rng() * 2));
+        else if (r < 0.089) placeWorldObject(world, 'tropical_orchid', x, y, Math.floor(rng() * 2));
+        else if (r < 0.13) placeWorldObject(world, 'oak_tree', x, y, 2);
       } else if (biome === 'snow_mountains' || biome === 'frozen_tundra' || tile === TileType.SNOW) {
         if (r < 0.05) placeWorldObject(world, 'pine_tree', x, y, 1);
         else if (r < 0.085) placeWorldObject(world, 'rock', x, y, 0);
@@ -596,23 +614,32 @@ export function generateWorld(seed: number, width = WORLD_WIDTH, height = WORLD_
         else if (r < 0.04) placeWorldObject(world, 'ore_rock', x, y, 0);
         else if (r < 0.052) placeWorldObject(world, 'ruin_pillar', x, y, 0);
       } else if (biome === 'swamp' || tile === TileType.SWAMP_MUD) {
-        if (r < 0.065) placeWorldObject(world, 'oak_tree', x, y, 0);
+        if (r < 0.048) placeWorldObject(world, 'oak_tree', x, y, 0);
+        else if (r < 0.054) placeWorldObject(world, 'elder_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.057) placeWorldObject(world, 'mob_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.065) placeWorldObject(world, 'tropical_orchid', x, y, Math.floor(rng() * 2));
+        else if (r < 0.072) placeWorldObject(world, 'herb_bush', x, y, Math.floor(rng() * 2));
         else if (r < 0.105) placeWorldObject(world, 'mushroom', x, y, 1);
-        else if (r < 0.145) placeWorldObject(world, 'fiber_tuft', x, y, 0);
-        else if (r < 0.165) placeWorldObject(world, 'log', x, y, 0);
+        else if (r < 0.14) placeWorldObject(world, 'fiber_tuft', x, y, 0);
+        else if (r < 0.16) placeWorldObject(world, 'log', x, y, 0);
       } else if (biome === 'volcanic' || biome === 'dragon_territory' || tile === TileType.VOLCANIC_ROCK || tile === TileType.DRAGON_GROUND) {
         if (r < 0.04) placeWorldObject(world, 'coal_rock', x, y, 1);
         else if (r < 0.075) placeWorldObject(world, 'iron_rock', x, y, 0);
         else if (r < 0.105) placeWorldObject(world, 'ore_rock', x, y, 1);
         else if (r < 0.125) placeWorldObject(world, 'rock', x, y, 1);
+        else if (r < 0.133) placeWorldObject(world, 'mob_tree', x, y, 0);
       } else if (biome === 'crystal_forest' || tile === TileType.CRYSTAL_FLOOR) {
-        if (r < 0.07) placeWorldObject(world, 'ore_rock', x, y, 1);
-        else if (r < 0.125) placeWorldObject(world, 'pine_tree', x, y, 1);
-        else if (r < 0.16) placeWorldObject(world, 'wildflower', x, y, 3);
+        if (r < 0.06) placeWorldObject(world, 'ore_rock', x, y, 1);
+        else if (r < 0.095) placeWorldObject(world, 'spirit_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.103) placeWorldObject(world, 'moon_flower', x, y, Math.floor(rng() * 2));
+        else if (r < 0.135) placeWorldObject(world, 'wildflower', x, y, 3);
       } else if (biome === 'dark_forest' || biome === 'ancient_forest' || tile === TileType.DARK_FLOOR) {
-        if (r < 0.14) placeWorldObject(world, rng() > 0.35 ? 'pine_tree' : 'oak_tree', x, y, Math.floor(rng() * 2));
-        else if (r < 0.18) placeWorldObject(world, 'mushroom', x, y, 1);
-        else if (r < 0.21) placeWorldObject(world, 'log', x, y, 0);
+        if (r < 0.075) placeWorldObject(world, rng() > 0.4 ? 'pine_tree' : 'oak_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.11) placeWorldObject(world, 'elder_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.138) placeWorldObject(world, 'mob_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.145) placeWorldObject(world, 'moon_flower', x, y, 0);
+        else if (r < 0.175) placeWorldObject(world, 'mushroom', x, y, 1);
+        else if (r < 0.2) placeWorldObject(world, 'log', x, y, 0);
       } else if (tile === TileType.CAVE_FLOOR) {
         if (r < 0.055) placeWorldObject(world, 'ore_rock', x, y, Math.floor(rng() * 2));
         else if (r < 0.11) placeWorldObject(world, 'iron_rock', x, y, Math.floor(rng() * 2));
@@ -627,25 +654,37 @@ export function generateWorld(seed: number, width = WORLD_WIDTH, height = WORLD_
       } else if (tile === TileType.RUINS_FLOOR) {
         if (r < 0.03) placeWorldObject(world, 'ruin_pillar', x, y, 0);
         else if (r < 0.065) placeWorldObject(world, 'ore_rock', x, y, 1);
+        else if (r < 0.069) placeWorldObject(world, 'moon_flower', x, y, 1);
         else if (r < 0.095) placeWorldObject(world, 'wildflower', x, y, 2);
       } else if (tile === TileType.FOREST_FLOOR) {
-        if (r < 0.13) placeWorldObject(world, rng() > 0.42 ? 'pine_tree' : 'oak_tree', x, y, rng() > 0.8 ? 2 : Math.floor(rng() * 2));
-        else if (r < 0.16) placeWorldObject(world, 'mushroom', x, y, rng() > 0.5 ? 0 : 1);
-        else if (r < 0.18) placeWorldObject(world, 'log', x, y, 0);
-        else if (r < 0.205) placeWorldObject(world, 'berry_bush', x, y, 0);
-        else if (r < 0.235) placeWorldObject(world, 'fiber_tuft', x, y, Math.floor(rng() * 2));
+        if (r < 0.12) placeWorldObject(world, rng() > 0.42 ? 'pine_tree' : 'oak_tree', x, y, rng() > 0.8 ? 2 : Math.floor(rng() * 2));
+        else if (r < 0.124) placeWorldObject(world, 'elder_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.126) placeWorldObject(world, 'mob_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.152) placeWorldObject(world, 'mushroom', x, y, rng() > 0.5 ? 0 : 1);
+        else if (r < 0.172) placeWorldObject(world, 'log', x, y, 0);
+        else if (r < 0.196) placeWorldObject(world, 'berry_bush', x, y, 0);
+        else if (r < 0.2) placeWorldObject(world, 'herb_bush', x, y, Math.floor(rng() * 2));
+        else if (r < 0.228) placeWorldObject(world, 'fiber_tuft', x, y, Math.floor(rng() * 2));
       } else if (tile === TileType.MEADOW_GRASS) {
-        if (r < 0.032) placeWorldObject(world, 'oak_tree', x, y, rng() > 0.55 ? 2 : 0);
-        else if (r < 0.06) placeWorldObject(world, 'berry_bush', x, y, 0);
-        else if (r < 0.11) placeWorldObject(world, 'wildflower', x, y, Math.floor(rng() * 4));
-        else if (r < 0.15) placeWorldObject(world, 'fiber_tuft', x, y, Math.floor(rng() * 2));
-        else if (r < 0.17) placeWorldObject(world, 'rock', x, y, 0);
+        if (r < 0.028) placeWorldObject(world, 'oak_tree', x, y, rng() > 0.55 ? 2 : 0);
+        else if (r < 0.031) placeWorldObject(world, 'elder_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.0325) placeWorldObject(world, 'spirit_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.058) placeWorldObject(world, 'berry_bush', x, y, 0);
+        else if (r < 0.0615) placeWorldObject(world, 'herb_bush', x, y, Math.floor(rng() * 2));
+        else if (r < 0.1) placeWorldObject(world, 'wildflower', x, y, Math.floor(rng() * 4));
+        else if (r < 0.103) placeWorldObject(world, 'tropical_orchid', x, y, Math.floor(rng() * 2));
+        else if (r < 0.105) placeWorldObject(world, 'moon_flower', x, y, Math.floor(rng() * 2));
+        else if (r < 0.14) placeWorldObject(world, 'fiber_tuft', x, y, Math.floor(rng() * 2));
+        else if (r < 0.16) placeWorldObject(world, 'rock', x, y, 0);
       } else if (tile === TileType.GRASS) {
-        if (r < 0.05) placeWorldObject(world, rng() > 0.65 ? 'pine_tree' : 'oak_tree', x, y, Math.floor(rng() * 2));
-        else if (r < 0.075) placeWorldObject(world, 'rock', x, y, Math.floor(rng() * 2));
-        else if (r < 0.095) placeWorldObject(world, 'iron_rock', x, y, 0);
-        else if (r < 0.115) placeWorldObject(world, 'berry_bush', x, y, 0);
-        else if (r < 0.15) placeWorldObject(world, 'fiber_tuft', x, y, 0);
+        if (r < 0.046) placeWorldObject(world, rng() > 0.65 ? 'pine_tree' : 'oak_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.048) placeWorldObject(world, 'elder_tree', x, y, Math.floor(rng() * 2));
+        else if (r < 0.072) placeWorldObject(world, 'rock', x, y, Math.floor(rng() * 2));
+        else if (r < 0.092) placeWorldObject(world, 'iron_rock', x, y, 0);
+        else if (r < 0.112) placeWorldObject(world, 'berry_bush', x, y, 0);
+        else if (r < 0.1145) placeWorldObject(world, 'herb_bush', x, y, Math.floor(rng() * 2));
+        else if (r < 0.1165) placeWorldObject(world, 'tropical_orchid', x, y, Math.floor(rng() * 2));
+        else if (r < 0.148) placeWorldObject(world, 'fiber_tuft', x, y, 0);
       } else if (tile === TileType.SAND) {
         if (r < 0.018) placeWorldObject(world, 'rock', x, y, 0);
       }
@@ -763,6 +802,100 @@ export function spawnCritters(world: WorldData): Critter[] {
   return critters;
 }
 
+export function ensureTropicalSwampFlora(world: WorldData): number {
+  let existing = 0;
+  for (let i = 0; i < world.objects.length; i++) {
+    const o = world.objects[i];
+    if (o.type === 'lilypad' || o.type === 'reed') existing++;
+  }
+  if (existing >= 45) return 0;
+
+  const rng = createRng(world.seed + 9137);
+  let placed = 0;
+  for (let ty = 8; ty < world.height - 8; ty++) {
+    for (let tx = 8; tx < world.width - 8; tx++) {
+      const idx = ty * world.width + tx;
+      if (world.tiles[idx] !== TileType.WATER || world.objectGrid[idx] !== -1) continue;
+      if (biomeAt(world, tx, ty) !== 'swamp') continue;
+      const r = rng();
+      if (r < 0.15) {
+        placeWorldObject(world, 'lilypad', tx, ty, Math.floor(rng() * 4));
+        placed++;
+      } else if (r < 0.25) {
+        placeWorldObject(world, 'reed', tx, ty, Math.floor(rng() * 3));
+        placed++;
+      }
+      if (placed >= 140) return placed;
+    }
+  }
+  return placed;
+}
+
+/** One-time gentle backfill for old saves so new trees, flowers, and medicinal herbs appear naturally. */
+export function ensureNewFloraAndTrees(world: WorldData): number {
+  let existing = 0;
+  for (let i = 0; i < world.objects.length; i++) {
+    const t = world.objects[i].type;
+    if (
+      t === 'elder_tree' ||
+      t === 'mob_tree' ||
+      t === 'spirit_tree' ||
+      t === 'herb_bush' ||
+      t === 'moon_flower' ||
+      t === 'tropical_orchid'
+    ) {
+      existing++;
+    }
+  }
+  if (existing >= 18) return 0;
+
+  const rng = createRng(world.seed + 14821);
+  let placed = 0;
+  for (let attempt = 0; attempt < 520 && placed < 28; attempt++) {
+    const tx = 10 + Math.floor(rng() * (world.width - 20));
+    const ty = 10 + Math.floor(rng() * (world.height - 20));
+    const idx = ty * world.width + tx;
+    const tile = world.tiles[idx];
+    if (
+      isWaterTile(tile) ||
+      tile === TileType.LAVA ||
+      tile === TileType.MOUNTAIN ||
+      tile === TileType.DIRT ||
+      tile === TileType.STONE_FLOOR ||
+      tile === TileType.BRIDGE ||
+      world.objectGrid[idx] !== -1
+    ) {
+      continue;
+    }
+    const biome = biomeAt(world, tx, ty);
+    const r = rng();
+    if (biome === 'swamp') {
+      if (r < 0.45) placeWorldObject(world, 'tropical_orchid', tx, ty, Math.floor(rng() * 2));
+      else if (r < 0.78) placeWorldObject(world, 'herb_bush', tx, ty, Math.floor(rng() * 2));
+      else placeWorldObject(world, 'elder_tree', tx, ty, Math.floor(rng() * 2));
+      placed++;
+    } else if (biome === 'dark_forest' || biome === 'ancient_forest') {
+      if (r < 0.45) placeWorldObject(world, 'mob_tree', tx, ty, Math.floor(rng() * 2));
+      else if (r < 0.85) placeWorldObject(world, 'elder_tree', tx, ty, Math.floor(rng() * 2));
+      else placeWorldObject(world, 'moon_flower', tx, ty, Math.floor(rng() * 2));
+      placed++;
+    } else if (biome === 'crystal_forest' || biome === 'secret') {
+      if (r < 0.65) placeWorldObject(world, 'spirit_tree', tx, ty, Math.floor(rng() * 2));
+      else placeWorldObject(world, 'moon_flower', tx, ty, Math.floor(rng() * 2));
+      placed++;
+    } else if (tile === TileType.MEADOW_GRASS || tile === TileType.FOREST_FLOOR) {
+      if (r < 0.25) placeWorldObject(world, 'elder_tree', tx, ty, Math.floor(rng() * 2));
+      else if (r < 0.5) placeWorldObject(world, 'herb_bush', tx, ty, Math.floor(rng() * 2));
+      else if (r < 0.72) placeWorldObject(world, 'tropical_orchid', tx, ty, Math.floor(rng() * 2));
+      else if (r < 0.9) placeWorldObject(world, 'moon_flower', tx, ty, Math.floor(rng() * 2));
+      else if (r < 0.95) placeWorldObject(world, 'spirit_tree', tx, ty, Math.floor(rng() * 2));
+      else placeWorldObject(world, 'mob_tree', tx, ty, Math.floor(rng() * 2));
+      placed++;
+    }
+  }
+  return placed;
+}
+
 export function spawnAnimals(world: WorldData): Animal[] {
   const rng = createRng(world.seed + 7777);
   const animals: Animal[] = [];
@@ -774,14 +907,18 @@ export function spawnAnimals(world: WorldData): Animal[] {
     hp: number,
     colors: string[],
     biomes: BiomeType[],
-    variant: 'normal' | 'swamp' | 'exotic' = 'normal'
+    variant: 'normal' | 'swamp' | 'exotic' = 'normal',
+    waterMode: 'land' | 'water' | 'any' = 'land'
   ) => {
     let spawned = 0;
-    for (let attempt = 0; attempt < 360 && spawned < count; attempt++) {
+    for (let attempt = 0; attempt < 460 && spawned < count; attempt++) {
       const tx = 10 + Math.floor(rng() * (world.width - 20));
       const ty = 10 + Math.floor(rng() * (world.height - 20));
       const idx = ty * world.width + tx;
-      if (isWaterTile(world.tiles[idx]) || world.objectGrid[idx] !== -1) continue;
+      const inWater = isWaterTile(world.tiles[idx]);
+      if (waterMode === 'land' && (inWater || world.objectGrid[idx] !== -1)) continue;
+      if (waterMode === 'water' && !inWater) continue;
+      if (waterMode === 'any' && !inWater && world.objectGrid[idx] !== -1) continue;
       if (!biomes.includes(biomeAt(world, tx, ty))) continue;
       animals.push({
         id: nextId++,
@@ -799,25 +936,36 @@ export function spawnAnimals(world: WorldData): Animal[] {
         color: colors[spawned % colors.length],
         hunger: 75 + rng() * 25,
         thirst: 75 + rng() * 25,
-        state: kind === 'anaconda' ? 'ambush' : 'wander',
+        state: kind === 'anaconda' || kind === 'crocodile' ? 'ambush' : 'wander',
         breedCooldown: 45 + rng() * 60,
+        isSwimming: inWater,
         variant,
       });
       spawned++;
     }
   };
 
-  trySpawn('rabbit', 20, 18, ['#e8dfd1', '#b89f82'], ['meadow', 'secret', 'dense_forest', 'snow_mountains', 'frozen_tundra']);
-  trySpawn('chicken', 16, 18, ['#f5f0e6', '#d9a466'], ['meadow', 'forest', 'dense_forest'], 'normal');
-  trySpawn('wild_cow', 12, 48, ['#f0ebe1', '#c79f79'], ['meadow', 'forest', 'dense_forest'], 'normal');
-  trySpawn('wild_sheep', 12, 32, ['#ece8df', '#d4cdc0'], ['meadow', 'forest', 'dense_forest'], 'normal');
+  trySpawn('rabbit', 18, 18, ['#e8dfd1', '#b89f82'], ['meadow', 'secret', 'dense_forest', 'snow_mountains', 'frozen_tundra']);
+  trySpawn('chicken', 14, 18, ['#f5f0e6', '#d9a466'], ['meadow', 'forest', 'dense_forest'], 'normal');
+  trySpawn('wild_cow', 11, 48, ['#f0ebe1', '#c79f79'], ['meadow', 'forest', 'dense_forest'], 'normal');
+  trySpawn('wild_sheep', 11, 32, ['#ece8df', '#d4cdc0'], ['meadow', 'forest', 'dense_forest'], 'normal');
   // Hardy swamp-adapted livestock variants near Rawa Becek
   trySpawn('chicken', 5, 22, ['#7c9475', '#8fa382'], ['swamp'], 'swamp');
   trySpawn('wild_cow', 4, 58, ['#5a695c', '#687366'], ['swamp'], 'swamp');
   trySpawn('wild_sheep', 4, 38, ['#88968a', '#96a194'], ['swamp'], 'swamp');
-  trySpawn('deer', 16, 38, ['#9e6e43', '#b88352'], ['meadow', 'forest', 'dense_forest', 'ancient_forest', 'crystal_forest', 'secret', 'snow_mountains']);
-  trySpawn('wild_snake', 10, 22, ['#5c7d3b', '#4d6b34'], ['meadow', 'forest', 'dense_forest', 'swamp']);
-  trySpawn('anaconda', 8, 65, ['#486631', '#3b572d'], ['swamp', 'forest', 'dense_forest', 'ancient_forest']);
+  trySpawn('deer', 14, 38, ['#9e6e43', '#b88352'], ['meadow', 'forest', 'dense_forest', 'ancient_forest', 'crystal_forest', 'secret', 'snow_mountains']);
+  trySpawn('wild_snake', 9, 22, ['#5c7d3b', '#4d6b34'], ['meadow', 'forest', 'dense_forest', 'swamp']);
+  trySpawn('anaconda', 7, 65, ['#486631', '#3b572d'], ['swamp', 'forest', 'dense_forest', 'ancient_forest'], 'swamp', 'any');
+
+  // Tropical ASEAN freshwater swamp & food-chain wildlife
+  trySpawn('crocodile', 9, 95, ['#47633e', '#516c44'], ['swamp', 'river'], 'swamp', 'any');
+  trySpawn('hippo', 6, 140, ['#746b75', '#68606b'], ['swamp'], 'swamp', 'any');
+  trySpawn('tiger', 5, 105, ['#d97b29', '#c96f22'], ['dense_forest', 'forest', 'ancient_forest', 'swamp'], 'exotic', 'land');
+  trySpawn('boar', 10, 42, ['#6b5240', '#5a4435'], ['swamp', 'forest', 'dense_forest', 'meadow'], 'normal', 'land');
+  trySpawn('heron', 8, 20, ['#eef3f0', '#d8e3e6'], ['swamp', 'river'], 'swamp', 'any');
+  trySpawn('frog', 14, 8, ['#4da64c', '#63b851'], ['swamp', 'river'], 'swamp', 'any');
+  trySpawn('fish', 16, 10, ['#5ab0b5', '#d9a441'], ['swamp', 'river'], 'swamp', 'water');
+  trySpawn('crow', 8, 14, ['#2c303a', '#232630'], ['swamp', 'meadow', 'forest', 'dense_forest'], 'normal', 'land');
   return animals;
 }
 

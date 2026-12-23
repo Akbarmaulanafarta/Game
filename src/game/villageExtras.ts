@@ -1,0 +1,616 @@
+import { isWaterTile } from './worldGen';
+import type { ItemId, Season, WorldData } from './types';
+import { TileType } from './types';
+import { TILE_SIZE } from './constants';
+
+export type ContractKind = 'supply_wood' | 'supply_stone' | 'supply_berry' | 'supply_fish' | 'hunt_bandit';
+
+export interface BoardContract {
+  id: string;
+  kind: ContractKind;
+  title: string;
+  description: string;
+  reqItem?: ItemId;
+  reqQty: number;
+  progress: number;
+  rewardGold: number;
+  rewardRep: number;
+  accepted: boolean;
+  completed: boolean;
+}
+
+export type PetKind = 'dog' | 'fox';
+export type PetMode = 'follow' | 'guard';
+
+export interface VillagePetState {
+  adopted: boolean;
+  kind: PetKind;
+  name: string;
+  mode: PetMode;
+  x: number;
+  y: number;
+  facingLeft: boolean;
+  walkPhase: number;
+  barkTimer: number;
+  attackCooldown: number;
+  lastAlertAt: number;
+}
+
+export interface SwampTrap {
+  id: string;
+  tx: number;
+  ty: number;
+  placedDay: number;
+  remainingSec?: number; // persisted countdown seconds until ready
+  readyAt?: number; // legacy field kept for old save compatibility
+  ready: boolean;
+  rewardItem: ItemId;
+  rewardQty: number;
+}
+
+export interface TradeCaravanState {
+  active: boolean;
+  cargoItem: ItemId;
+  cargoQty: number;
+  rewardGold: number;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  progress: number; // 0..1
+  escortedSeconds: number;
+  ambushRolled: boolean;
+  ambushed: boolean;
+  hp: number;
+  maxHp: number;
+}
+
+export interface VillageExtrasState {
+  contractsDay: number;
+  contracts: BoardContract[];
+  festivalForcedDay: number;
+  festivalPurchasesDay: number;
+  festivalBoughtIds: string[];
+  pet: VillagePetState;
+  traps: SwampTrap[];
+  caravan: TradeCaravanState;
+  totalCaravansDelivered: number;
+  totalTrapsHarvested: number;
+  totalContractsDone: number;
+  dimVillageLights: boolean;
+  worldLightStates?: Record<string, boolean>;
+}
+
+export interface FestivalShopOffer {
+  id: string;
+  name: string;
+  item: ItemId;
+  qty: number;
+  price: number;
+  desc: string;
+}
+
+export const FESTIVAL_OFFERS: FestivalShopOffer[] = [
+  { id: 'fest_lantern', name: 'Lentera Roh Festival', item: 'spirit_lantern', qty: 1, price: 85, desc: 'Lentera langka edisi pasar malam.' },
+  { id: 'fest_potion', name: 'Ramuan Penyembuh (x2)', item: 'healing_potion', qty: 2, price: 42, desc: 'Diskon khusus festival desa.' },
+  { id: 'fest_seed', name: 'Benih Labu Emas (x3)', item: 'pumpkin_seed', qty: 3, price: 24, desc: 'Panen musiman unggulan.' },
+  { id: 'fest_bread', name: 'Paket Bekal Pesta (x4)', item: 'cooked_fish', qty: 4, price: 20, desc: 'Bekal segar untuk perjalanan.' },
+];
+
+export const TRAP_REWARD_POOL: { item: ItemId; qty: number; label: string }[] = [
+  { item: 'raw_fish', qty: 2, label: 'Ikan Rawa Segar' },
+  { item: 'berry', qty: 3, label: 'Buah Rawa Liar' },
+  { item: 'medicinal_herb', qty: 2, label: 'Herbal Rawa Tropis' },
+  { item: 'mushroom', qty: 2, label: 'Jamur Lembap' },
+];
+
+export function createDefaultVillageExtras(villageCenterTx = 128, villageCenterTy = 128): VillageExtrasState {
+  const vx = (villageCenterTx + 0.5) * TILE_SIZE;
+  const vy = (villageCenterTy + 1.5) * TILE_SIZE;
+  return {
+    contractsDay: 0,
+    contracts: [],
+    festivalForcedDay: -1,
+    festivalPurchasesDay: -1,
+    festivalBoughtIds: [],
+    pet: {
+      adopted: false,
+      kind: 'dog',
+      name: 'Kilo',
+      mode: 'follow',
+      x: vx,
+      y: vy,
+      facingLeft: false,
+      walkPhase: 0,
+      barkTimer: 0,
+      attackCooldown: 0,
+      lastAlertAt: -999,
+    },
+    traps: [],
+    caravan: {
+      active: false,
+      cargoItem: 'wood',
+      cargoQty: 12,
+      rewardGold: 70,
+      x: vx,
+      y: vy,
+      startX: vx,
+      startY: vy,
+      targetX: vx + 26 * TILE_SIZE,
+      targetY: vy + 10 * TILE_SIZE,
+      progress: 0,
+      escortedSeconds: 0,
+      ambushRolled: false,
+      ambushed: false,
+      hp: 100,
+      maxHp: 100,
+    },
+    totalCaravansDelivered: 0,
+    totalTrapsHarvested: 0,
+    totalContractsDone: 0,
+    dimVillageLights: true,
+    worldLightStates: {},
+  };
+}
+
+export function normalizeVillageExtras(
+  raw: Partial<VillageExtrasState> | undefined | null,
+  villageCenterTx: number,
+  villageCenterTy: number
+): VillageExtrasState {
+  const def = createDefaultVillageExtras(villageCenterTx, villageCenterTy);
+  if (!raw || typeof raw !== 'object') return def;
+  const rawPet = raw.pet as Partial<VillagePetState> | undefined;
+  const rawCaravan = raw.caravan as Partial<TradeCaravanState> | undefined;
+  return {
+    contractsDay: typeof raw.contractsDay === 'number' ? raw.contractsDay : 0,
+    contracts: Array.isArray(raw.contracts) ? raw.contracts.slice(0, 6) : [],
+    festivalForcedDay: typeof raw.festivalForcedDay === 'number' ? raw.festivalForcedDay : -1,
+    festivalPurchasesDay: typeof raw.festivalPurchasesDay === 'number' ? raw.festivalPurchasesDay : -1,
+    festivalBoughtIds: Array.isArray(raw.festivalBoughtIds) ? raw.festivalBoughtIds.slice(0, 12) : [],
+    pet: {
+      ...def.pet,
+      ...(rawPet ?? {}),
+      kind: rawPet?.kind === 'fox' ? 'fox' : 'dog',
+      mode: rawPet?.mode === 'guard' ? 'guard' : 'follow',
+      barkTimer: 0,
+      attackCooldown: 0,
+    },
+    traps: Array.isArray(raw.traps)
+      ? raw.traps
+          .filter((t) => t && Number.isFinite(t.tx) && Number.isFinite(t.ty))
+          .slice(0, 6)
+          .map((t) => {
+            const isReady = Boolean(t.ready);
+            const hasRemaining = typeof t.remainingSec === 'number' && Number.isFinite(t.remainingSec);
+            return {
+              ...t,
+              ready: isReady,
+              remainingSec: hasRemaining ? Math.max(0, t.remainingSec as number) : isReady ? 0 : 12,
+              readyAt: Number.isFinite(t.readyAt) ? t.readyAt : 0,
+            };
+          })
+      : [],
+    caravan: {
+      ...def.caravan,
+      ...(rawCaravan ?? {}),
+      active: Boolean(rawCaravan?.active),
+      progress: Math.max(0, Math.min(1, Number(rawCaravan?.progress ?? 0))),
+      hp: Math.max(0, Number(rawCaravan?.hp ?? 100)),
+      maxHp: Math.max(1, Number(rawCaravan?.maxHp ?? 100)),
+    },
+    totalCaravansDelivered: Math.max(0, Number(raw.totalCaravansDelivered ?? 0)),
+    totalTrapsHarvested: Math.max(0, Number(raw.totalTrapsHarvested ?? 0)),
+    totalContractsDone: Math.max(0, Number(raw.totalContractsDone ?? 0)),
+    dimVillageLights: raw.dimVillageLights !== undefined ? Boolean(raw.dimVillageLights) : true,
+    worldLightStates: (() => {
+      const out: Record<string, boolean> = {};
+      if (raw.worldLightStates && typeof raw.worldLightStates === 'object') {
+        for (const [k, v] of Object.entries(raw.worldLightStates)) {
+          if (typeof v === 'boolean') out[k] = v;
+        }
+      }
+      return out;
+    })(),
+  };
+}
+
+export function isVillageFestivalActive(extras: VillageExtrasState, day: number, season: Season): boolean {
+  if (extras.festivalForcedDay === day) return true;
+  if (day >= 7 && day % 7 === 0) return true;
+  if (season === 'Sakura' && (day % 4 === 0)) return true;
+  return false;
+}
+
+export function ensureDailyContracts(extras: VillageExtrasState, day: number): void {
+  if (extras.contractsDay === day && extras.contracts.length > 0) return;
+  extras.contractsDay = day;
+  if (extras.festivalPurchasesDay !== day) {
+    extras.festivalPurchasesDay = day;
+    extras.festivalBoughtIds = [];
+  }
+  const seed = day * 73 + 19;
+  const woodQty = 6 + (seed % 5);
+  const stoneQty = 5 + ((seed * 3) % 5);
+  const fishQty = 2 + (day % 3);
+  const banditQty = 1 + (day >= 5 ? 1 : 0);
+
+  extras.contracts = [
+    {
+      id: `ct_wood_${day}`,
+      kind: 'supply_wood',
+      title: 'Suplai Kayu Tukang',
+      description: `Setor ${woodQty} Kayu untuk perbaikan pagar & rumah desa.`,
+      reqItem: 'wood',
+      reqQty: woodQty,
+      progress: 0,
+      rewardGold: 28 + woodQty * 3,
+      rewardRep: 3,
+      accepted: true,
+      completed: false,
+    },
+    {
+      id: `ct_stone_${day}`,
+      kind: 'supply_stone',
+      title: 'Suplai Batu Pondasi',
+      description: `Setor ${stoneQty} Batu untuk pos jaga & jalan desa.`,
+      reqItem: 'stone',
+      reqQty: stoneQty,
+      progress: 0,
+      rewardGold: 32 + stoneQty * 4,
+      rewardRep: 4,
+      accepted: false,
+      completed: false,
+    },
+    {
+      id: `ct_fish_${day}`,
+      kind: 'supply_fish',
+      title: 'Pasokan Dapur & Pasar',
+      description: `Setor ${fishQty} Ikan Mentah hasil memancing / bubu rawa.`,
+      reqItem: 'raw_fish',
+      reqQty: fishQty,
+      progress: 0,
+      rewardGold: 36 + fishQty * 10,
+      rewardRep: 4,
+      accepted: false,
+      completed: false,
+    },
+    {
+      id: `ct_bandit_${day}`,
+      kind: 'hunt_bandit',
+      title: 'Sayembara Buru Bandit',
+      description: `Kalahkan ${banditQty} bandit yang mengancam jalur karavan.`,
+      reqQty: banditQty,
+      progress: 0,
+      rewardGold: 65 + banditQty * 35,
+      rewardRep: 7,
+      accepted: false,
+      completed: false,
+    },
+  ];
+}
+
+export function onBanditDefeatedForContracts(extras: VillageExtrasState): void {
+  for (let i = 0; i < extras.contracts.length; i++) {
+    const c = extras.contracts[i];
+    if (c.kind === 'hunt_bandit' && c.accepted && !c.completed) {
+      c.progress = Math.min(c.reqQty, c.progress + 1);
+    }
+  }
+}
+
+export function findNearbyWaterOrSwampTile(
+  world: WorldData,
+  centerTx: number,
+  centerTy: number,
+  maxRadius = 18
+): { tx: number; ty: number } | null {
+  for (let r = 1; r <= maxRadius; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+        const tx = centerTx + dx;
+        const ty = centerTy + dy;
+        if (tx < 2 || ty < 2 || tx >= world.width - 2 || ty >= world.height - 2) continue;
+        const tile = world.tiles[ty * world.width + tx];
+        if (isWaterTile(tile) || tile === TileType.SWAMP_MUD) {
+          return { tx, ty };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function pickTrapReward(day: number, trapIdx: number): { item: ItemId; qty: number } {
+  const entry = TRAP_REWARD_POOL[(day * 7 + trapIdx * 3) % TRAP_REWARD_POOL.length];
+  return { item: entry.item, qty: entry.qty };
+}
+
+/** Draw hanging festival pennant/lantern strings framing the village square (integer coords, zero allocs). */
+export function drawVillageFestivalBanner(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerY: number,
+  animTime: number,
+  isNight: boolean
+): void {
+  const halfSpan = 56;
+  const yTop = Math.floor(centerY - 46);
+  const posts = [centerX - halfSpan, centerX + halfSpan];
+  for (let i = 0; i < 2; i++) {
+    const px = Math.floor(posts[i]);
+    ctx.fillStyle = '#4e331f';
+    ctx.fillRect(px - 2, yTop - 4, 4, 34);
+    ctx.fillStyle = '#d4a348';
+    ctx.fillRect(px - 2, yTop - 5, 4, 2);
+  }
+  // Curved rope line (pixel dots)
+  ctx.fillStyle = '#3b2416';
+  for (let s = -halfSpan; s <= halfSpan; s += 4) {
+    const norm = s / halfSpan;
+    const sag = Math.floor((1 - norm * norm) * 8);
+    ctx.fillRect(Math.floor(centerX + s), yTop + sag, 4, 1);
+  }
+  // Swaying paper lanterns
+  const lanternOffsets = [-42, -24, -6, 12, 30, 46];
+  const sway = Math.round(Math.sin(animTime * 2.4) * 1);
+  for (let i = 0; i < lanternOffsets.length; i++) {
+    const lx = Math.floor(centerX + lanternOffsets[i] + sway * (i % 2 === 0 ? 1 : -1));
+    const norm = lanternOffsets[i] / halfSpan;
+    const ly = Math.floor(yTop + (1 - norm * norm) * 8 + 1);
+    if (isNight) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 198, 102, 0.22)' : 'rgba(255, 138, 148, 0.20)';
+      ctx.fillRect(lx - 5, ly - 1, 12, 12);
+    }
+    ctx.fillStyle = '#2e1b12';
+    ctx.fillRect(lx - 2, ly, 6, 7);
+    ctx.fillStyle = i % 2 === 0 ? '#f7b948' : '#e85d6b';
+    ctx.fillRect(lx - 1, ly + 1, 4, 5);
+    ctx.fillStyle = '#fff3c4';
+    ctx.fillRect(lx, ly + 2, 2, 2);
+  }
+}
+
+/** Draw a loyal Guard Dog or Village Fox companion using crisp integer pixel rectangles. */
+export function drawVillagePetSprite(
+  ctx: CanvasRenderingContext2D,
+  pet: VillagePetState,
+  x: number,
+  y: number,
+  animTime: number
+): void {
+  const px = Math.floor(x);
+  const py = Math.floor(y);
+  const hop = pet.walkPhase > 0 ? Math.abs(Math.round(Math.sin(pet.walkPhase * 10) * 1.5)) : 0;
+  const dir = pet.facingLeft ? -1 : 1;
+  const isFox = pet.kind === 'fox';
+
+  // Ground contact shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.fillRect(px - 5, py + 1, 10, 3);
+
+  // Tail (wags faster when barking/alerting)
+  const wag = Math.round(Math.sin(animTime * (pet.barkTimer > 0 ? 18 : 6)) * 1);
+  const tailX = px - dir * 6;
+  ctx.fillStyle = isFox ? '#c9622a' : '#8c5a32';
+  ctx.fillRect(tailX - 1, py - 7 - hop + wag, 3, 3);
+  if (isFox) {
+    ctx.fillStyle = '#f5e8d3';
+    ctx.fillRect(tailX - dir, py - 8 - hop + wag, 2, 2);
+  }
+
+  // Body
+  ctx.fillStyle = '#24160e';
+  ctx.fillRect(px - 5, py - 7 - hop, 10, 6);
+  ctx.fillStyle = isFox ? '#d96b2c' : '#a8703f';
+  ctx.fillRect(px - 4, py - 6 - hop, 8, 4);
+  // Belly/chest fur
+  ctx.fillStyle = isFox ? '#f5e8d3' : '#e0c097';
+  ctx.fillRect(px + (dir > 0 ? 1 : -3), py - 4 - hop, 2, 2);
+
+  // Legs
+  const stride = pet.walkPhase > 0 ? (Math.sin(pet.walkPhase * 12) > 0 ? 1 : -1) : 0;
+  ctx.fillStyle = isFox ? '#3b2419' : '#633f22';
+  ctx.fillRect(px - 4, py - 2 + stride, 2, 3);
+  ctx.fillRect(px + 2, py - 2 - stride, 2, 3);
+
+  // Head
+  const hx = px + dir * 3;
+  ctx.fillStyle = '#24160e';
+  ctx.fillRect(hx - 3, py - 11 - hop, 6, 5);
+  ctx.fillStyle = isFox ? '#d96b2c' : '#b57b48';
+  ctx.fillRect(hx - 2, py - 10 - hop, 4, 4);
+  // Pointy ears
+  ctx.fillRect(hx - 2, py - 12 - hop, 1, 2);
+  ctx.fillRect(hx + 1, py - 12 - hop, 1, 2);
+  // Collar (red scarf for dog, teal for fox)
+  ctx.fillStyle = isFox ? '#3ea89e' : '#c93a32';
+  ctx.fillRect(hx - 2, py - 6 - hop, 4, 1);
+  // Nose & eye
+  ctx.fillStyle = '#140c08';
+  ctx.fillRect(hx + (dir > 0 ? 1 : -2), py - 9 - hop, 1, 1);
+  ctx.fillRect(hx + (dir > 0 ? 2 : -3), py - 8 - hop, 1, 1);
+
+  // Bark indicator bubble
+  if (pet.barkTimer > 0) {
+    ctx.fillStyle = '#fff6d6';
+    ctx.fillRect(px - 9, py - 22 - hop, 18, 8);
+    ctx.fillStyle = '#4a2e16';
+    ctx.fillRect(px - 9, py - 22 - hop, 18, 1);
+    ctx.fillRect(px - 9, py - 15 - hop, 18, 1);
+    ctx.font = 'bold 5px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b82520';
+    ctx.fillText(isFox ? 'YIP!' : 'GUK!', px, py - 16 - hop);
+  }
+}
+
+/** Draw a small floating bamboo swamp fish trap (`bubu rawa`). */
+export function drawSwampTrapSprite(
+  ctx: CanvasRenderingContext2D,
+  trap: SwampTrap,
+  animTime: number
+): void {
+  const x = Math.floor((trap.tx + 0.5) * TILE_SIZE);
+  const y = Math.floor((trap.ty + 0.5) * TILE_SIZE) + Math.round(Math.sin(animTime * 2.5 + trap.tx) * 1);
+  // Water ripple ring
+  ctx.fillStyle = 'rgba(200, 238, 255, 0.35)';
+  ctx.fillRect(x - 7, y + 2, 14, 2);
+  // Bamboo basket trap
+  ctx.fillStyle = '#3b2816';
+  ctx.fillRect(x - 5, y - 3, 10, 6);
+  ctx.fillStyle = '#b38b4d';
+  ctx.fillRect(x - 4, y - 2, 8, 4);
+  ctx.fillStyle = '#75562c';
+  ctx.fillRect(x - 1, y - 2, 1, 4);
+  ctx.fillRect(x + 2, y - 2, 1, 4);
+  // Ready bobber sparkle
+  if (trap.ready) {
+    const bob = Math.round(Math.sin(animTime * 5) * 1);
+    ctx.fillStyle = '#ffe066';
+    ctx.fillRect(x - 1, y - 7 + bob, 3, 3);
+    ctx.fillStyle = '#d93829';
+    ctx.fillRect(x, y - 9 + bob, 1, 2);
+  }
+}
+
+/** Draw the player's dispatched trade caravan wagon (integer coords, zero allocs). */
+export function drawVillageCaravanSprite(
+  ctx: CanvasRenderingContext2D,
+  caravan: TradeCaravanState,
+  animTime: number
+): void {
+  const x = Math.floor(caravan.x);
+  const y = Math.floor(caravan.y);
+  const bump = Math.round(Math.sin(animTime * 9) * 0.6);
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.fillRect(x - 12, y + 1, 24, 4);
+  // Wheels
+  ctx.fillStyle = '#2b1b11';
+  ctx.fillRect(x - 10, y - 3, 5, 5);
+  ctx.fillRect(x + 5, y - 3, 5, 5);
+  ctx.fillStyle = '#7a5433';
+  ctx.fillRect(x - 9, y - 2, 3, 3);
+  ctx.fillRect(x + 6, y - 2, 3, 3);
+  // Wooden cart bed
+  ctx.fillStyle = '#4a2e19';
+  ctx.fillRect(x - 12, y - 10 + bump, 24, 8);
+  ctx.fillStyle = '#9e6b3f';
+  ctx.fillRect(x - 11, y - 9 + bump, 22, 6);
+  // Cream canvas canopy
+  ctx.fillStyle = '#5c4b37';
+  ctx.fillRect(x - 10, y - 18 + bump, 20, 9);
+  ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f2e6c9';
+  ctx.fillRect(x - 9, y - 17 + bump, 18, 7);
+  ctx.fillStyle = '#d9c69e';
+  ctx.fillRect(x - 9, y - 12 + bump, 18, 2);
+
+  // Tiny HP / Escort indicator bar
+  const barW = 22;
+  const hpRatio = Math.max(0, Math.min(1, caravan.hp / caravan.maxHp));
+  ctx.fillStyle = '#1f120b';
+  ctx.fillRect(x - 11, y - 23 + bump, barW, 3);
+  ctx.fillStyle = caravan.ambushed ? '#e04f3e' : '#5bbd51';
+  ctx.fillRect(x - 10, y - 22 + bump, Math.round((barW - 2) * hpRatio), 1);
+}
+
+/**
+ * Custom pixel-art tool swing animation drawn over Carpenter / Mason's own villager sprite
+ * (never swaps their body with the player sprite!). Zero allocations, integer Math.floor.
+ */
+export function drawCraftsmanToolSwing(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: 'down' | 'up' | 'left' | 'right',
+  profession: 'carpenter' | 'mason',
+  swingProg: number
+): void {
+  // swingProg counts down 1 -> 0 over the swing duration
+  const p = 1 - Math.max(0, Math.min(1, swingProg));
+  // Smooth ease: wind-up (0..0.32), fast chop/strike (0.32..0.58), follow-through (0.58..1)
+  let angle: number;
+  if (p < 0.32) {
+    angle = -1.25 - (p / 0.32) * 0.55;
+  } else if (p < 0.58) {
+    const t = (p - 0.32) / 0.26;
+    angle = -1.8 + t * 2.95;
+  } else {
+    const t = (p - 0.58) / 0.42;
+    angle = 1.15 - t * 0.65;
+  }
+
+  const flipX = dir === 'left' ? -1 : 1;
+  const handX = Math.floor(x + (dir === 'left' ? -5 : dir === 'right' ? 5 : dir === 'up' ? 4 : -4));
+  const handY = Math.floor(y - 10 + (dir === 'down' ? 1 : dir === 'up' ? -2 : 0));
+
+  ctx.save();
+  ctx.translate(handX, handY);
+  if (dir === 'left') ctx.scale(-1, 1);
+  // Subtle directional tilt for up/down swings
+  const baseRot = dir === 'up' ? angle * 0.72 - 0.35 : dir === 'down' ? angle * 0.85 + 0.15 : angle;
+  ctx.rotate(baseRot);
+
+  // Wooden handle (integer pixel rectangles)
+  ctx.fillStyle = '#3b2414';
+  ctx.fillRect(-1, -13, 3, 14);
+  ctx.fillStyle = profession === 'carpenter' ? '#9e6b3f' : '#7a583b';
+  ctx.fillRect(0, -12, 1, 12);
+
+  if (profession === 'carpenter') {
+    // Broad steel lumberjack axe head
+    ctx.fillStyle = '#2c343d';
+    ctx.fillRect(0, -15, 7, 6);
+    ctx.fillStyle = '#9aa8b8';
+    ctx.fillRect(1, -14, 5, 4);
+    ctx.fillStyle = '#dbe7f2';
+    ctx.fillRect(5, -14, 2, 5); // bright honed chopping blade edge
+    // Small wood wedge binding on top
+    ctx.fillStyle = '#6e4526';
+    ctx.fillRect(-1, -14, 2, 3);
+  } else {
+    // Dual-head iron mason pickaxe
+    ctx.fillStyle = '#262b33';
+    ctx.fillRect(-5, -14, 12, 4);
+    ctx.fillStyle = '#8b95a3';
+    ctx.fillRect(-4, -13, 10, 2);
+    ctx.fillStyle = '#d4dee8';
+    ctx.fillRect(5, -13, 2, 2); // pointed tip
+    ctx.fillRect(-5, -12, 2, 2); // rear claw
+    // Leather grip wrap near handle base
+    ctx.fillStyle = '#52301b';
+    ctx.fillRect(-1, -3, 3, 2);
+  }
+  ctx.restore();
+
+  // Crisp impact motion arc + flying woodchips / stone sparks right at strike window (0.45..0.72)
+  if (p >= 0.45 && p <= 0.72) {
+    const impactT = (p - 0.45) / 0.27;
+    const hitX = Math.floor(x + flipX * (dir === 'up' || dir === 'down' ? 4 : 13));
+    const hitY = Math.floor(y - (dir === 'up' ? 14 : dir === 'down' ? 3 : 8));
+    if (profession === 'carpenter') {
+      // Crisp white motion slash + flying wood chips
+      ctx.fillStyle = 'rgba(255, 248, 224, 0.72)';
+      ctx.fillRect(hitX - 2, hitY - 4, 2, 6);
+      ctx.fillStyle = '#c89658';
+      ctx.fillRect(hitX + Math.floor(impactT * 6) * flipX, hitY - Math.floor(impactT * 5), 2, 2);
+      ctx.fillStyle = '#8f5d32';
+      ctx.fillRect(hitX + Math.floor(impactT * 4) * flipX, hitY + Math.floor(impactT * 3), 2, 1);
+    } else {
+      // Bright steel-on-stone spark burst
+      ctx.fillStyle = '#fff3b0';
+      ctx.fillRect(hitX, hitY - Math.floor(impactT * 5), 2, 2);
+      ctx.fillRect(hitX + Math.floor(impactT * 5) * flipX, hitY - 1, 2, 2);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(hitX - Math.floor(impactT * 4) * flipX, hitY + Math.floor(impactT * 2), 1, 1);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(hitX + Math.floor(impactT * 3) * flipX, hitY + Math.floor(impactT * 4), 2, 1);
+    }
+  }
+}
+

@@ -153,6 +153,7 @@ const PROFESSION_LABEL: Record<VillagerProfession, string> = {
   blacksmith: 'Pandai Besi',
   merchant: 'Pedagang',
   carpenter: 'Tukang Kayu',
+  mason: 'Tukang Batu',
   builder: 'Pembangun',
   fisherman: 'Nelayan',
   miner: 'Penambang',

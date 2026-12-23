@@ -19,6 +19,7 @@ import {
   type VillagerShopEntry,
   type VillageState,
   type WorldData,
+  type WorldObject,
 } from './types';
 import { createRng } from './noise';
 import { isWaterTile } from './worldGen';
@@ -236,6 +237,7 @@ const VILLAGER_NAMES: Record<VillagerProfession, string[]> = {
   blacksmith: ['Bram', 'Keld', 'Dora'],
   merchant: ['Rowan', 'Sera', 'Oren'],
   carpenter: ['Hale', 'Vero', 'Mina'],
+  mason: ['Batu', 'Raka', 'Kira'],
   builder: ['Dain', 'Orla', 'Tarek'],
   fisherman: ['Niko', 'Fina', 'Jor'],
   miner: ['Garr', 'Tavi', 'Bryn'],
@@ -248,6 +250,7 @@ const PROFESSION_COLORS: Record<VillagerProfession, { shirt: string; pants: stri
   blacksmith: { shirt: '#4d4646', pants: '#2f2b2c', hair: '#3b2416' },
   merchant: { shirt: '#7a4b75', pants: '#4a3d36', hair: '#cfd6db' },
   carpenter: { shirt: '#c9883b', pants: '#4a3a2a', hair: '#5c3b28' },
+  mason: { shirt: '#7e868f', pants: '#3b3e42', hair: '#332924' },
   builder: { shirt: '#b87639', pants: '#443d39', hair: '#3b2d22' },
   fisherman: { shirt: '#3f7ea6', pants: '#344c5c', hair: '#694e34' },
   miner: { shirt: '#5b6c7a', pants: '#3b3d42', hair: '#4a3525' },
@@ -298,10 +301,19 @@ const VILLAGER_PROFILES: Record<
     personality: 'Cheerful & practical',
     likes: ['wood_plank', 'corn_bread', 'berry_juice'],
     dislikes: ['slime_gel', 'coal'],
-    story: 'Loves carving cozy beds and sturdy timber roofs for neighbors.',
+    story: 'Tukang kayu terampil yang menebang pohon sekitar desa untuk membuat rumah kayu, perabot, dan menara jaga.',
     romanceable: true,
     questItem: 'wood_plank',
     questCount: 5,
+  },
+  mason: {
+    personality: 'Tough & patient',
+    likes: ['stone', 'iron_ore', 'cooked_meat'],
+    dislikes: ['wildflower', 'slime_gel'],
+    story: 'Tukang batu handal yang menambang batu dan bijih untuk membangun dinding batu, rumah batu, serta tungku desa.',
+    romanceable: true,
+    questItem: 'stone',
+    questCount: 8,
   },
   builder: {
     personality: 'Focused & dependable',
@@ -396,7 +408,9 @@ function greetingFor(profession: VillagerProfession, name: string): string {
     case 'merchant':
       return `Rare goods move fast. Trade well or invest in our village!`;
     case 'carpenter':
-      return `Bring timber or planks and I'll raise homes and furniture faster.`;
+      return `Aku tukang kayu desa! Saya menebang pohon & kayu tumbang lalu menjual rumah kayu, pagar, peti, serta perabot.`;
+    case 'mason':
+      return `Aku tukang batu desa! Saya menambang batu & bijih lalu menjual dinding batu, rumah batu, tungku, dan alat batu.`;
     case 'builder':
       return `I build and repair village homes — and help assemble our Stone Guardian!`;
     case 'fisherman':
@@ -546,6 +560,7 @@ export function createInitialVillage(world: WorldData): VillageState {
     'merchant',
     'farmer',
     'carpenter',
+    'mason',
     'builder',
     'blacksmith',
     'guard',
@@ -787,6 +802,126 @@ export function normalizeVillageState(village: VillageState): void {
       dialogue: greetingFor('builder', VILLAGER_NAMES.builder[0]),
     });
   }
+
+  // Ensure village has at least one mason (Tukang Batu) if loaded from an older save
+  if (!village.villagers.some((v) => v.profession === 'mason')) {
+    const idx = village.nextVillagerId++;
+    const wx = (village.centerTx + 3.1) * TILE_SIZE;
+    const wy = (village.centerTy + 2.8) * TILE_SIZE;
+    const p = VILLAGER_PROFILES.mason;
+    village.villagers.push({
+      id: `v_${idx}`,
+      name: VILLAGER_NAMES.mason[0],
+      profession: 'mason',
+      x: wx,
+      y: wy,
+      homeX: (village.centerTx + 2.5) * TILE_SIZE,
+      homeY: (village.centerTy + 2.0) * TILE_SIZE,
+      workX: wx,
+      workY: wy,
+      targetX: wx,
+      targetY: wy,
+      dir: 'down',
+      animTime: 0.35,
+      appearance: makeAppearance('mason', idx),
+      activity: 'working',
+      activityTimer: 2,
+      workAccum: 0,
+      aiTimer: 1.2,
+      gold: 95,
+      hunger: 90,
+      trust: 22,
+      personality: p.personality,
+      likes: p.likes,
+      dislikes: p.dislikes,
+      story: p.story,
+      romanceable: p.romanceable,
+      personalQuestDone: false,
+      personalQuestItem: p.questItem,
+      personalQuestCount: p.questCount,
+      homeBuildingId: null,
+      shopStock: makeStock('mason'),
+      hp: 95,
+      maxHp: 95,
+      attackCooldown: 0,
+      angryTimer: 0,
+      dialogue: greetingFor('mason', VILLAGER_NAMES.mason[0]),
+    });
+  }
+
+  // Ensure carpenter & mason shop stock includes latest wood/stone crafted kits on legacy saves
+  for (const v of village.villagers) {
+    if (v.profession === 'carpenter' || v.profession === 'mason') {
+      const pool = PROFESSION_SHOP_POOLS[v.profession];
+      for (const itemId of pool) {
+        if (!v.shopStock.some((s) => s.item === itemId)) {
+          const def = ITEMS[itemId];
+          if (!def) continue;
+          const basePrice = def.buyPrice ?? Math.max(8, Math.round(def.sellPrice * 2.1));
+          const count = def.rarity === 'epic' ? 1 : def.rarity === 'rare' ? 2 : 3;
+          v.shopStock.push({ item: itemId, count, basePrice });
+        }
+      }
+    }
+  }
+}
+
+export function isVillagerTreeTarget(type: WorldObject['type']): boolean {
+  return (
+    type === 'oak_tree' ||
+    type === 'pine_tree' ||
+    type === 'elder_tree' ||
+    type === 'mob_tree' ||
+    type === 'spirit_tree' ||
+    type === 'log'
+  );
+}
+
+export function isVillagerRockTarget(type: WorldObject['type']): boolean {
+  return (
+    type === 'rock' ||
+    type === 'iron_rock' ||
+    type === 'coal_rock' ||
+    type === 'ore_rock'
+  );
+}
+
+function findNearestHarvestObj(
+  world: WorldData,
+  getObjectById: (id: number) => WorldObject | undefined,
+  centerTx: number,
+  centerTy: number,
+  fromX: number,
+  fromY: number,
+  isTree: boolean,
+  radiusTiles = 14
+): WorldObject | null {
+  const minTx = Math.max(2, centerTx - radiusTiles);
+  const maxTx = Math.min(world.width - 3, centerTx + radiusTiles);
+  const minTy = Math.max(2, centerTy - radiusTiles);
+  const maxTy = Math.min(world.height - 3, centerTy + radiusTiles);
+  let best: WorldObject | null = null;
+  let bestDistSq = Infinity;
+  for (let ty = minTy; ty <= maxTy; ty++) {
+    const row = ty * world.width;
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const id = world.objectGrid[row + tx];
+      if (id === -1) continue;
+      const obj = getObjectById(id);
+      if (!obj || obj.hp <= 0) continue;
+      if (isTree ? !isVillagerTreeTarget(obj.type) : !isVillagerRockTarget(obj.type)) continue;
+      const ox = (obj.tx + 0.5) * TILE_SIZE;
+      const oy = (obj.ty + 0.85) * TILE_SIZE;
+      const dx = ox - fromX;
+      const dy = oy - fromY;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = obj;
+      }
+    }
+  }
+  return best;
 }
 
 export function ageToLifeStage(ageDays: number): VillagerLifeStage {
@@ -1277,7 +1412,9 @@ export function updateVillageSimulation(
   isPlayerKing = false,
   onGuardAngryKing?: (guard: Villager) => void,
   isSolidAt?: (x: number, y: number) => boolean,
-  isStormWeather = false
+  isStormWeather = false,
+  getObjectById?: (id: number) => WorldObject | undefined,
+  onVillagerHarvestHit?: (obj: WorldObject, villager: Villager) => void
 ): void {
   // Plan a new building when stockpile is healthy
   const activeBuild = village.buildings.find((b) => b.stage < 4);
@@ -1514,6 +1651,7 @@ export function updateVillageSimulation(
     const midRange = motPre.lodTier <= 2 || isFollowingPlayer || isOnShopDuty;
 
     if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
+    if (v.swingTimer && v.swingTimer > 0) v.swingTimer = Math.max(0, v.swingTimer - dt);
     if (v.angryTimer && v.angryTimer > 0) v.angryTimer = Math.max(0, v.angryTimer - dt);
     if (motPre.pushedRecentlyTimer > 0) {
       motPre.pushedRecentlyTimer = Math.max(0, motPre.pushedRecentlyTimer - dt);
@@ -1598,7 +1736,12 @@ export function updateVillageSimulation(
       } else if (v.profession === 'carpenter') {
         village.wood += 2;
         village.planks += 1;
-        const entry = v.shopStock.find((s) => s.item === 'wood_plank');
+        const entry = v.shopStock.find((s) => s.item === 'wood_plank' || s.item === 'wood');
+        if (entry && entry.count < 16) entry.count += 1;
+      } else if (v.profession === 'mason') {
+        village.stone += 2;
+        if (Math.random() < 0.25) village.iron += 1;
+        const entry = v.shopStock.find((s) => s.item === 'stone' || s.item === 'stone_wall_kit');
         if (entry && entry.count < 14) entry.count += 1;
       } else if (v.profession === 'builder') {
         village.stone += 1;
@@ -2081,6 +2224,77 @@ export function updateVillageSimulation(
             }
           }
         }
+      } else if (
+        (v.profession === 'carpenter' || v.profession === 'mason') &&
+        getObjectById &&
+        onVillagerHarvestHit &&
+        !v.enslavedByPlayer
+      ) {
+        const isCarpenter = v.profession === 'carpenter';
+        let targetObj = v.harvestTargetId ? getObjectById(v.harvestTargetId) : undefined;
+        if (
+          !targetObj ||
+          targetObj.hp <= 0 ||
+          (isCarpenter ? !isVillagerTreeTarget(targetObj.type) : !isVillagerRockTarget(targetObj.type))
+        ) {
+          v.harvestTargetId = undefined;
+          targetObj = undefined;
+          if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {
+            aiBudgetRemaining--;
+            v.aiTimer = 2.4 + Math.random() * 1.4;
+            const found = findNearestHarvestObj(
+              world,
+              getObjectById,
+              village.centerTx,
+              village.centerTy,
+              v.x,
+              v.y,
+              isCarpenter,
+              15
+            );
+            if (found) {
+              v.harvestTargetId = found.id;
+              targetObj = found;
+            }
+          }
+        }
+        if (targetObj) {
+          const ox = (targetObj.tx + 0.5) * TILE_SIZE;
+          const oy = (targetObj.ty + 0.85) * TILE_SIZE;
+          v.targetX = ox;
+          v.targetY = oy;
+          const dxh = ox - v.x;
+          const dyh = oy - v.y;
+          const distHarvSq = dxh * dxh + dyh * dyh;
+          if (distHarvSq <= 44 * 44) {
+            v.activity = isCarpenter ? 'chopping' : 'mining';
+            // Face the tree or rock cleanly while swinging
+            if (Math.abs(dxh) > Math.abs(dyh)) {
+              v.dir = dxh < 0 ? 'left' : 'right';
+            } else {
+              v.dir = dyh < 0 ? 'up' : 'down';
+            }
+            if (v.attackCooldown <= 0) {
+              v.swingKind = isCarpenter ? 'axe' : 'pick';
+              v.swingDuration = 0.28;
+              v.swingTimer = 0.28;
+              v.attackCooldown = 0.72;
+              onVillagerHarvestHit(targetObj, v);
+              if (targetObj.hp <= 0) {
+                v.harvestTargetId = undefined;
+                v.aiTimer = 1.0;
+              }
+            }
+          } else {
+            v.activity = 'working';
+          }
+        } else if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {
+          aiBudgetRemaining--;
+          v.aiTimer = 3.2 + Math.random() * 2.5;
+          v.activity = 'working';
+          v.targetX = v.workX + (Math.random() - 0.5) * 60;
+          v.targetY = v.workY + (Math.random() - 0.5) * 48;
+        }
       } else if (v.aiTimer <= 0 && aiBudgetRemaining > 0) {
         aiBudgetRemaining--;
         _villPerfReplans++;
@@ -2121,7 +2335,10 @@ export function updateVillageSimulation(
       mot.moving = false;
       continue;
     }
-    mot.wantsMove = distSq > 16 && !(mot.yieldTimer > 0);
+    mot.wantsMove =
+      distSq > (v.activity === 'chopping' || v.activity === 'mining' ? 44 * 44 : 16) &&
+      !(mot.yieldTimer > 0) &&
+      !((v.swingTimer ?? 0) > 0.05);
     if (mot.yieldTimer > 0) {
       mot.yieldTimer = Math.max(0, mot.yieldTimer - dt);
     }
@@ -2142,8 +2359,24 @@ export function updateVillageSimulation(
                 : 32;
       const sp = baseSp * ageMod;
       if (isSolidAt) {
+        // Carpenter avoids rocks/buildings & only relaxes collider of its assigned tree/log target;
+        // Mason avoids trees/logs/buildings & only relaxes collider of its assigned rock target.
+        const harvestObj =
+          (v.profession === 'carpenter' || v.profession === 'mason') && v.harvestTargetId && getObjectById
+            ? getObjectById(v.harvestTargetId)
+            : undefined;
+        const hBoxMinX = harvestObj ? harvestObj.tx * TILE_SIZE - 4 : 0;
+        const hBoxMaxX = harvestObj ? (harvestObj.tx + 1) * TILE_SIZE + 4 : 0;
+        const hBoxMinY = harvestObj ? harvestObj.ty * TILE_SIZE - 4 : 0;
+        const hBoxMaxY = harvestObj ? (harvestObj.ty + 1) * TILE_SIZE + 4 : 0;
+        const solidCheck = harvestObj
+          ? (sx: number, sy: number) => {
+              if (sx >= hBoxMinX && sx <= hBoxMaxX && sy >= hBoxMinY && sy <= hBoxMaxY) return false;
+              return isSolidAt(sx, sy);
+            }
+          : isSolidAt;
         moveSmoothWithSteering(v, v.targetX, v.targetY, sp, dt, {
-          isSolidAt,
+          isSolidAt: solidCheck,
           lookAhead: 18,
         });
       } else {

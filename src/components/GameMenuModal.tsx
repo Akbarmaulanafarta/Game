@@ -182,7 +182,6 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
     { id: 'inventory', label: 'Bag', icon: <Backpack className="h-3.5 w-3.5" /> },
     { id: 'crafting', label: 'Craft', icon: <Hammer className="h-3.5 w-3.5" /> },
     { id: 'village', label: 'Village', icon: <Users className="h-3.5 w-3.5" /> },
-    { id: 'world', label: 'World', icon: <Globe className="h-3.5 w-3.5" /> },
     { id: 'status', label: 'Status', icon: <Shield className="h-3.5 w-3.5" /> },
     { id: 'quests', label: 'Quests', icon: <ScrollText className="h-3.5 w-3.5" /> },
     { id: 'map', label: 'Map', icon: <MapIcon className="h-3.5 w-3.5" /> },
@@ -2577,9 +2576,6 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
             </div>
           )}
 
-          {tab === 'world' && (
-            <EcosystemPanel hud={hud} engine={engine} />
-          )}
         </div>
       </div>
     </div>

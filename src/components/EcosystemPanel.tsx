@@ -11,14 +11,13 @@ import {
   Sparkles,
   Swords,
 } from 'lucide-react';
-import { BlackMarketPanel } from './BlackMarketPanel';
 import { EmpirePanel } from './EmpirePanel';
 import { OgrePanel } from './OgrePanel';
 import { WorldLifePanel } from './WorldLifePanel';
 import type { ElariaEngine } from '../game/engine';
 import type { HudSnapshot, MythicThreatKind } from '../game/types';
 
-type EcoTab = 'events' | 'worldlife' | 'goblins' | 'elves' | 'market' | 'empire' | 'ogres' | 'threats' | 'dragons';
+type EcoTab = 'events' | 'worldlife' | 'goblins' | 'elves' | 'empire' | 'ogres' | 'threats' | 'dragons';
 
 export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEngine | null }) {
   const [sub, setSub] = useState<EcoTab>('events');
@@ -41,10 +40,6 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
   );
   const aliveDragons = eco.dragons.filter((d) => d.state !== 'dead');
 
-  const bmAlertCount =
-    (eco.blackMarket?.bountyGold ? 1 : 0) +
-    (eco.blackMarket?.witnesses.filter((w) => !w.reported && !w.silenced).length ?? 0);
-
   const empireAlertCount =
     (eco.empire?.law.playerPrison.jailed ? 1 : 0) +
     (eco.empire?.law.wantedLevel ? 1 : 0);
@@ -58,7 +53,6 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
     { id: 'worldlife', label: 'Dunia & Faksi' },
     { id: 'goblins', label: 'Goblins', badge: activeCaptives.length || undefined },
     { id: 'elves', label: 'Elves', badge: activeElfCaptives.length || (elfCiv?.activeRaidSettlementId ? 1 : undefined) },
-    { id: 'market', label: 'Pasar Gelap', badge: bmAlertCount || undefined },
     { id: 'empire', label: 'Kekaisaran', badge: empireAlertCount || undefined },
     { id: 'ogres', label: 'Ogres', badge: ogreAlertCount || undefined },
     { id: 'threats', label: 'Mythic', badge: eco.panicMode ? 1 : undefined },
@@ -804,7 +798,6 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
       )}
 
       {sub === 'worldlife' && <WorldLifePanel hud={hud} engine={engine} />}
-      {sub === 'market' && <BlackMarketPanel hud={hud} engine={engine} />}
       {sub === 'empire' && <EmpirePanel hud={hud} engine={engine} />}
       {sub === 'ogres' && <OgrePanel hud={hud} engine={engine} />}
     </div>

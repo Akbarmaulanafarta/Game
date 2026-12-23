@@ -25,6 +25,7 @@ import type {
   DragonHatchlingState,
   ItemId,
   RegionalCaravan,
+  Villager,
 } from './types';
 
 export const MAX_ACTIVE_BANDITS = 3;
@@ -320,6 +321,7 @@ export function performBanditShadowStep(
 export interface BanditStepCallbacks {
   onAttackPlayer: (dmg: number, bandit: BanditUnit) => void;
   onCaravanRaided: (bandit: BanditUnit, caravan: RegionalCaravan, simulated: boolean) => void;
+  onVillagerRaided?: (bandit: BanditUnit, villager: Villager) => void;
   onSmoke?: (oldX: number, oldY: number, newX: number, newY: number) => void;
   onTriggerPlayerMist?: (px: number, py: number) => void;
   isSolidAt: (wx: number, wy: number) => boolean;
@@ -331,6 +333,7 @@ export interface BanditStepCallbacks {
  * - Default aggroToPlayer = false (never attacks player unprovoked).
  * - Opportunistic caravan execution: ALWAYS prioritizes executing a lone traveling caravan first
  *   even if player stands nearby; immediately spawns thin player mist & Shadow Steps away (2-3 tiles).
+ * - Also targets exposed outdoor villagers (especially working carpenters/masons!) and steals supplies.
  * - Fleeing: when player approaches without attacking, runs away at natural speed with walk animation
  *   and short-range Shadow Step (cooldown 3.5s, collision-checked).
  * - Only attacks player directly if aggroToPlayer === true (triggered when player hits/attacks bandit).
@@ -342,7 +345,8 @@ export function stepBandits(
   playerX: number,
   playerY: number,
   caravans: RegionalCaravan[],
-  cb: BanditStepCallbacks
+  cb: BanditStepCallbacks,
+  villagers?: Villager[]
 ): void {
   const baseSpeed = isNight ? 64 : 38;
 
@@ -421,6 +425,28 @@ export function stepBandits(
       b.raidSimCd = 24;
     }
 
+    // 1b. Opportunistic villager target (especially outdoor carpenter/mason working near forests/rocks!)
+    let targetVillager: Villager | null = null;
+    let bestVilDist = isNight ? 240 : 190;
+    if (!isAggro && !targetCaravan && villagers && villagers.length > 0 && cb.onVillagerRaided) {
+      for (let vi = 0; vi < villagers.length; vi++) {
+        const vv = villagers[vi];
+        if (vv.isIndoors || vv.deathRecorded || vv.marriedToPlayer || vv.profession === 'guard' || vv.hp <= 0) continue;
+        const dxv = vv.x - b.x;
+        const dyv = vv.y - b.y;
+        const dSq = dxv * dxv + dyv * dyv;
+        const bias = vv.profession === 'carpenter' || vv.profession === 'mason' ? 0.72 : 1.0;
+        const effLimit = bestVilDist / bias;
+        if (dSq < effLimit * effLimit) {
+          const d = Math.sqrt(dSq);
+          if (d * bias < bestVilDist) {
+            bestVilDist = d * bias;
+            targetVillager = vv;
+          }
+        }
+      }
+    }
+
     let goalX = b.targetX;
     let goalY = b.targetY;
     let moveSpeed = 38;
@@ -445,6 +471,29 @@ export function stepBandits(
         targetCaravan.tradeTimer = 32;
         // Immediately trigger thin mist around player & Ninja Shadow Step escape if player witnessed raid!
         if (distPlayer <= 250 && !b.aggroToPlayer) {
+          cb.onTriggerPlayerMist?.(playerX, playerY);
+          performBanditShadowStep(b, playerX, playerY, cb.isSolidAt, cb.onSmoke);
+        }
+        continue;
+      }
+    } else if (targetVillager && cb.onVillagerRaided) {
+      goalX = targetVillager.x;
+      goalY = targetVillager.y;
+      moveSpeed = 60;
+      movingGoal = true;
+      const dv = Math.hypot(targetVillager.x - b.x, targetVillager.y - b.y);
+      if (dv <= 30 && b.atkCd <= 0) {
+        b.atkCd = 2.4;
+        const lootItem: ItemId =
+          targetVillager.profession === 'carpenter'
+            ? 'wood'
+            : targetVillager.profession === 'mason'
+              ? 'stone'
+              : 'fiber';
+        addLootToBandit(b, lootItem, 2);
+        b.coins += 10;
+        cb.onVillagerRaided(b, targetVillager);
+        if (distPlayer <= 260 && !b.aggroToPlayer) {
           cb.onTriggerPlayerMist?.(playerX, playerY);
           performBanditShadowStep(b, playerX, playerY, cb.isSolidAt, cb.onSmoke);
         }
