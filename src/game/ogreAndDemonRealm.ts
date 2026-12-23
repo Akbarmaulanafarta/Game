@@ -212,7 +212,7 @@ export function normalizeOgreVillageState(
         x: typeof found.x === 'number' && Number.isFinite(found.x) ? found.x : dv.x,
         y: typeof found.y === 'number' && Number.isFinite(found.y) ? found.y : dv.y,
         hostileToEmpire: typeof found.hostileToEmpire === 'boolean' ? found.hostileToEmpire : true,
-        coalitionActive: Boolean(found.coalitionActive),
+        coalitionActive: Boolean(found.playerIsKing),
         kingAlive: typeof found.kingAlive === 'boolean' ? found.kingAlive : dv.kingAlive,
         playerIsKing: Boolean(found.playerIsKing),
         captives: typeof found.captives === 'number' && Number.isFinite(found.captives) ? Math.max(0, Math.floor(found.captives)) : dv.captives,
@@ -227,10 +227,10 @@ export function normalizeOgreVillageState(
       };
     });
   } else {
-    // Legacy save migration: copy primary legacy village state into first village
-    defaultVillages[0].coalitionActive = Boolean(o.coalitionActive);
-    defaultVillages[0].kingAlive = typeof o.kingAlive === 'boolean' ? o.kingAlive : true;
+    // Legacy save migration: copy primary legacy village state into first village (no free coalition without killing King)
     defaultVillages[0].playerIsKing = Boolean(o.playerIsKing);
+    defaultVillages[0].coalitionActive = Boolean(o.playerIsKing);
+    defaultVillages[0].kingAlive = typeof o.kingAlive === 'boolean' ? o.kingAlive : true;
     defaultVillages[0].captives =
       typeof o.captives === 'number' && Number.isFinite(o.captives)
         ? Math.max(0, Math.floor(o.captives))

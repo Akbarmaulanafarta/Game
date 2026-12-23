@@ -1,6 +1,17 @@
 import { sound } from './audio';
 import { ChunkManager } from './chunks';
-import { NPC_WALK_MOVE_THRESHOLD, NPC_WALK_PHASE_SPEED, moveSmoothWithSteering, resolveFacing4 } from './walkAnim';
+import {
+  NPC_WALK_MOVE_THRESHOLD,
+  NPC_WALK_PHASE_SPEED,
+  moveSmoothWithSteering,
+  resolveFacing4,
+  updateWalkAnim,
+} from './walkAnim';
+import {
+  beginSeparationPass,
+  registerSeparationActor,
+  resolveSeparationPass,
+} from './separation';
 import {
   SPIRIT_GATE_RITUAL,
   SPIRIT_REGION_LABELS,
@@ -203,6 +214,7 @@ import {
   type VillageBuilding,
   type VillageGuardian,
   type Villager,
+  type VillageLandmark,
   type VillageState,
   type WeatherType,
   type WorldData,
@@ -389,7 +401,19 @@ import {
   syncCaptivesFromWorld,
   updateMerchantGuardFear,
 } from './blackMarket';
-import { drawBlackMarketSiteProps, drawHideoutProps } from './blackMarketSprites';
+import {
+  drawBlackMarketSiteProps,
+  drawHideoutProps,
+  getBlackMarketSiteFootY,
+  isBlackMarketStructureBlocked,
+} from './blackMarketSprites';
+import {
+  drawVillageLandmark,
+  ensureVillageLandmarks,
+  getVillageLandmarkCullBounds,
+  getVillageLandmarkFootY,
+  isVillageLandmarkBlocked,
+} from './villageLandmarks';
 import {
   addImperialCharge,
   advanceEmpireDay,
@@ -523,6 +547,113 @@ const _roadWorkerDrawScratch: UnifiedVillagerDrawParams = {
   roleOverlay: 'road_worker',
   overlayAccent: '#e8b339',
 };
+const _bmBanditDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'citizen',
+  isChild: false,
+  isElder: false,
+  skinColor: '#dfb08a',
+  hairColor: '#1f1a24',
+  tunicColor: '#282230',
+  pantsColor: '#1a1620',
+  accentColor: '#7d2040',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+  roleOverlay: 'bandit',
+  overlayColor: '#7d2040',
+};
+const _bmGuardDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'guard',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e2b992',
+  hairColor: '#3a2b20',
+  tunicColor: '#3c5270',
+  pantsColor: '#283242',
+  accentColor: '#b8cde0',
+  badgeColor: '#d9b54a',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+};
+const _impReinfDrawScratch: UnifiedVillagerDrawParams = {
+  role: 'guard',
+  isChild: false,
+  isElder: false,
+  skinColor: '#e5bc96',
+  hairColor: '#2d241d',
+  tunicColor: '#1e3a6d',
+  pantsColor: '#1f2937',
+  accentColor: '#eab308',
+  badgeColor: '#60a5fa',
+  facing: 'down',
+  moving: false,
+  animTime: 0,
+  phaseOffset: 0,
+};
+interface ImperialReinforcementActor {
+  id: number;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  facing: Direction;
+  isMoving: boolean;
+  walkAnimTime: number;
+  phase: number;
+  hp: number;
+  maxHp: number;
+  atkCd: number;
+  retreating: boolean;
+  sideBias: 1 | -1;
+}
+interface BlackMarketBanditActor {
+  id: string;
+  siteId: string;
+  role: 'broker' | 'dealer' | 'lookout';
+  name: string;
+  homeX: number;
+  homeY: number;
+  x: number;
+  y: number;
+  goalX?: number;
+  goalY?: number;
+  waitTimer: number;
+  hp: number;
+  maxHp: number;
+  atkCd: number;
+  raidState: 'calm' | 'flee' | 'fight' | 'escaped' | 'captured';
+  facing?: Direction;
+  facingLeft: boolean;
+  facingHold?: number;
+  walkAnimTime?: number;
+  isMoving?: boolean;
+  lastAnimX?: number;
+  lastAnimY?: number;
+  phase: number;
+}
+interface BlackMarketGuardActor {
+  id: string;
+  siteId: string;
+  x: number;
+  y: number;
+  spawnX: number;
+  spawnY: number;
+  hp: number;
+  maxHp: number;
+  atkCd: number;
+  mode: 'approach' | 'raid' | 'retreat';
+  facing?: Direction;
+  facingLeft: boolean;
+  facingHold?: number;
+  walkAnimTime?: number;
+  isMoving?: boolean;
+  lastAnimX?: number;
+  lastAnimY?: number;
+  phase: number;
+}
 import {
   advancePoliticalIntrigueDay,
   decaySocialGrudgesDay,
@@ -645,6 +776,7 @@ import {
 import type {
   ChildState,
   DragonEntity,
+  DragonHatchlingMode,
   EcosystemState,
   FuneralEventState,
   GoblinDisposition,
@@ -675,6 +807,15 @@ interface ActiveGoblin {
   fleeing: boolean;
   disposition: GoblinDisposition;
   stunTimer?: number;
+  facing?: Direction;
+  walkAnimTime?: number;
+  isMoving?: boolean;
+  lastAnimX?: number;
+  lastAnimY?: number;
+  goalX?: number;
+  goalY?: number;
+  waitTimer?: number;
+  facingHold?: number;
 }
 
 interface ActiveElfNpc {
@@ -698,6 +839,15 @@ interface ActiveElfNpc {
   targetVillagerId: string | null;
   diplomacy: 'allied' | 'friendly' | 'neutral' | 'tense' | 'hostile' | 'at_war';
   stunTimer?: number;
+  facing?: Direction;
+  walkAnimTime?: number;
+  isMoving?: boolean;
+  lastAnimX?: number;
+  lastAnimY?: number;
+  goalX?: number;
+  goalY?: number;
+  waitTimer?: number;
+  facingHold?: number;
 }
 
 export type ModalTab = 'inventory' | 'crafting' | 'status' | 'quests' | 'map' | 'journal' | 'shop' | 'chest' | 'customize' | 'village' | 'world' | 'none';
@@ -754,7 +904,12 @@ interface RenderEntry {
     | 'hatchling'
     | 'official'
     | 'official_guard'
-    | 'road_worker';
+    | 'road_worker'
+    | 'black_market_site'
+    | 'bm_bandit'
+    | 'bm_guard'
+    | 'imp_reinf'
+    | 'village_landmark';
   ref: unknown;
 }
 
@@ -876,6 +1031,16 @@ export class ElariaEngine {
   private activeVillagerId: string | null = null;
   private activeWorldNpcId: string | null = null;
   private activeCapitalShopId: string | null = null;
+  private activeBlackMarketSiteId: string | null = null;
+  private bmBandits: BlackMarketBanditActor[] = [];
+  private bmGuards: BlackMarketGuardActor[] = [];
+  private bmRaidCheckTimer = 18;
+  private bmActiveRaidSiteId: string | null = null;
+  private bmRaidTimer = 0;
+  private bmRaidCaughtCount = 0;
+  private bmRaidFledCount = 0;
+  private bmRaidGuardsDefeated = 0;
+  private teahouseRestCooldown = 0;
   private pendingWorldDoorMap = new Map<string, WorldDoorDescriptor>();
   private minimapCacheCanvas: HTMLCanvasElement;
   private minimapDirty = true;
@@ -1095,6 +1260,8 @@ export class ElariaEngine {
   private royalGuardAlertCooldown = 0;
   private banditState: BanditState = createInitialBanditState(1);
   private dragonHatchling: DragonHatchlingState | null = null;
+  private dragonWarmthCooldown = 0;
+  private dragonDetectCooldown = 0;
   private empirePatrolAtkCd = 0;
   private capitalFrostPreserveCooldown = 0;
   private officialVisit: OfficialVisitState | null = null;
@@ -1119,6 +1286,59 @@ export class ElariaEngine {
     maxLife: 1.5,
     scale: 1,
   }));
+  // Pre-allocated pooled wheel dust trail for moving caravans (zero per-frame allocations!)
+  private readonly caravanDustPool: {
+    active: boolean;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    life: number;
+    maxLife: number;
+  }[] = Array.from({ length: 24 }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    life: 0,
+    maxLife: 0.55,
+  }));
+  private caravanDustTimer = 0;
+  // Pre-allocated pooled fire/ember/smoke particles for Dragon village attacks (zero GC!)
+  private readonly dragonFirePool: {
+    active: boolean;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    life: number;
+    maxLife: number;
+    kind: 0 | 1 | 2; // 0=flame, 1=ember, 2=smoke
+  }[] = Array.from({ length: 36 }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    life: 0,
+    maxLife: 0.7,
+    kind: 0,
+  }));
+  private buildingBurnTimers = new Map<number, number>();
+  private imperialReinforcements: ImperialReinforcementActor[] = [];
+  private nextImpReinfId = 1;
+  private impReinfCooldown = 0;
+  private dragonGuardAtkMap = new Map<string, number>();
+  // Lightweight runtime-only NPC expression states (zero save schema impact!)
+  private villagerExprMap = new Map<
+    string,
+    {
+      kind: 'none' | 'roadside_sleep' | 'angry_argue' | 'yawn' | 'wipe_sweat' | 'wave';
+      timer: number;
+      cooldown: number;
+    }
+  >();
   private mistSpriteCache: HTMLCanvasElement | null = null;
   // Rare encounters, Demension shadow demons, Mountain teleport & Demon God boss
   private whiteMythicCreature = { active: false, x: 0, y: 0, life: 0, maxLife: 45, alpha: 0, animTime: 0, interacted: false, hasGivenItem: false, fadeOutTimer: 0 };
@@ -1520,6 +1740,10 @@ export class ElariaEngine {
     this.chunks.setSeason(this.season);
     ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
     this.applyRoadTerrainClearance();
+    // Re-validate cemetery after roads are stamped so it never touches a road tile (2-tile buffer)
+    ensureVillageCemetery(this.village, this.world);
+    this.clearCemeteryTerrainObjects(false);
+    this.ensureVillageLandmarksSafe();
     ensureFloodProneMap(this.flood, this.world);
     this.roadNetworkInitDone = true;
     this.critters = spawnCritters(this.world);
@@ -1849,7 +2073,24 @@ export class ElariaEngine {
     this.empirePatrolAtkCd = 0;
     this.officialVisit = null;
     this.fiveGodsTitle = null;
+    this.activeBlackMarketSiteId = null;
+    this.bmBandits = [];
+    this.bmGuards = [];
+    this.bmRaidCheckTimer = 18;
+    this.bmActiveRaidSiteId = null;
+    this.bmRaidTimer = 0;
+    this.bmRaidCaughtCount = 0;
+    this.bmRaidFledCount = 0;
+    this.bmRaidGuardsDefeated = 0;
     for (let mi = 0; mi < this.playerMistPool.length; mi++) this.playerMistPool[mi].active = false;
+    for (let di = 0; di < this.caravanDustPool.length; di++) this.caravanDustPool[di].active = false;
+    this.caravanDustTimer = 0;
+    for (let fi = 0; fi < this.dragonFirePool.length; fi++) this.dragonFirePool[fi].active = false;
+    this.buildingBurnTimers.clear();
+    this.imperialReinforcements = [];
+    this.impReinfCooldown = 0;
+    this.dragonGuardAtkMap.clear();
+    this.villagerExprMap.clear();
     this.knockedBackVillagers.clear();
     this.player.knockbackTimer = 0;
     this.player.knockbackVx = 0;
@@ -1997,6 +2238,9 @@ export class ElariaEngine {
     );
     ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
     this.applyRoadTerrainClearance();
+    ensureVillageCemetery(this.village, this.world);
+    this.clearCemeteryTerrainObjects(false);
+    this.ensureVillageLandmarksSafe();
     ensureFloodProneMap(this.flood, this.world);
     this.roadNetworkInitDone = true;
     this.lastScheduleHour = -1;
@@ -2286,10 +2530,31 @@ export class ElariaEngine {
       this.banditState = ensureBanditState(data.banditState, this.day);
       this.dragonHatchling =
         data.dragonHatchling && data.dragonHatchling.active
-          ? { ...data.dragonHatchling }
+          ? {
+              ...data.dragonHatchling,
+              mode: data.dragonHatchling.mode === 'guard' ? 'guard' : 'follow',
+              guardX:
+                typeof data.dragonHatchling.guardX === 'number' && Number.isFinite(data.dragonHatchling.guardX)
+                  ? data.dragonHatchling.guardX
+                  : data.dragonHatchling.x,
+              guardY:
+                typeof data.dragonHatchling.guardY === 'number' && Number.isFinite(data.dragonHatchling.guardY)
+                  ? data.dragonHatchling.guardY
+                  : data.dragonHatchling.y,
+              attackCooldown: 0,
+            }
           : null;
       this.officialVisit = ensureOfficialVisit(data.officialVisit);
       this.fiveGodsTitle = typeof data.fiveGodsTitle === 'string' ? data.fiveGodsTitle : null;
+      this.activeBlackMarketSiteId = null;
+      this.bmBandits = [];
+      this.bmGuards = [];
+      this.bmRaidCheckTimer = 18;
+      this.bmActiveRaidSiteId = null;
+      this.bmRaidTimer = 0;
+      this.bmRaidCaughtCount = 0;
+      this.bmRaidFledCount = 0;
+      this.bmRaidGuardsDefeated = 0;
       this.stormActiveTime = 0;
       this.inFloodZone = false;
       this.roadNetworkInitDone = false;
@@ -2467,6 +2732,10 @@ export class ElariaEngine {
       ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
       hydrateRoadSegments(this.roadNetwork, data.roadSegments);
       this.applyRoadTerrainClearance();
+      // Auto-relocate legacy save cemetery if it touches any stamped road tile
+      ensureVillageCemetery(this.village, this.world);
+      this.clearCemeteryTerrainObjects(false);
+      this.ensureVillageLandmarksSafe();
       this.hydrateRoadTileConditions(data.roadTileConditions);
       ensureFloodProneMap(this.flood, this.world);
       this.roadNetworkInitDone = true;
@@ -3827,6 +4096,10 @@ export class ElariaEngine {
         x: this.player.x - 18,
         y: this.player.y + 8,
         facingLeft: false,
+        mode: 'follow',
+        guardX: this.player.x - 18,
+        guardY: this.player.y + 8,
+        attackCooldown: 0,
       };
       // Expand inventory slots by bonusSlots for real added carrying/trade capacity
       for (let es = 0; es < bonusSlots; es++) {
@@ -6658,45 +6931,130 @@ export class ElariaEngine {
     this.emitHud();
   }
 
-  public proposeToVillager(id: string): void {
-    const v = this.village.villagers.find((x) => x.id === id);
+  public setDragonHatchlingMode(mode: DragonHatchlingMode): void {
+    const h = this.dragonHatchling;
+    if (!h?.active) {
+      this.showToast('Belum ada anakan naga aktif.');
+      this.emitHud();
+      return;
+    }
+    const nextMode: DragonHatchlingMode = mode === 'guard' ? 'guard' : 'follow';
+    h.mode = nextMode;
+    if (nextMode === 'guard') {
+      h.guardX = h.x;
+      h.guardY = h.y;
+      this.spawnFloatingText(h.x, h.y - 24, 'Jaga Area', '#ffe07d');
+      this.showToast(`${h.name} sekarang berjaga di area ini.`);
+    } else {
+      this.spawnFloatingText(h.x, h.y - 24, 'Ikut', '#b7f5a6');
+      this.showToast(`${h.name} kembali mengikutimu.`);
+    }
+    sound.playClick();
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public releaseDragonHatchling(): void {
+    const h = this.dragonHatchling;
+    if (!h?.active) {
+      this.showToast('Belum ada anakan naga aktif untuk dilepas.');
+      this.emitHud();
+      return;
+    }
+    const releasedName = h.name;
+    const rx = h.x;
+    const ry = h.y;
+    const bonusSlots = Math.max(0, Math.min(8, h.bonusSlots || 0));
+
+    // Safely trim ONLY trailing empty slots so zero player items are ever lost
+    let trimmed = 0;
+    const minBaseSlots = INVENTORY_SIZE;
+    for (let i = this.inventory.length - 1; i >= minBaseSlots && trimmed < bonusSlots; i--) {
+      if (this.inventory[i] === null) {
+        this.inventory.pop();
+        trimmed++;
+      } else {
+        break;
+      }
+    }
+
+    this.dragonHatchling = null;
+    this.dragonWarmthCooldown = 0;
+    this.dragonDetectCooldown = 0;
+
+    // Light nature & reputation effect + Buku Besar record
+    this.village.reputation = Math.min(100, this.village.reputation + 5);
+    pushWorldEvent(this.civilization, {
+      day: this.day,
+      kind: 'generation',
+      title: `Pelepasan Naga: ${releasedName}`,
+      detail: `${releasedName} dilepasliarkan kembali ke alam bebas Elaria (+5 Reputasi Desa).`,
+    });
+    addEcosystemEvent(this.ecosystem, {
+      day: this.day,
+      kind: 'dragon_slain',
+      title: `${releasedName} Kembali ke Alam`,
+      detail: `Anakan naga dilepasliarkan dengan damai. Alam Elaria menyambutnya (+5 Reputasi).`,
+      source: 'Buku Besar',
+      tx: Math.floor(rx / TILE_SIZE),
+      ty: Math.floor(ry / TILE_SIZE),
+    });
+
+    sound.playAchievement();
+    this.spawnParticles(rx, ry - 12, '#a7f3d0', 22, 85);
+    this.spawnFloatingText(rx, ry - 30, 'Kembali ke Alam', '#a7f3d0');
+    const slotNote = trimmed < bonusSlots ? ' Item di slot ekstra tetap aman.' : '';
+    this.showBanner('achievement', `${releasedName} Dilepasliarkan`, `Reputasi desa +5 & tercatat di Buku Besar.${slotNote}`);
+    this.hudSlowCacheDirty = true;
+    this.saveGame();
+    this.emitHud();
+  }
+
+  public proposeToVillager(id: string): boolean {
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!cleanId) {
+      this.showToast('ID target pernikahan tidak valid.');
+      this.emitHud();
+      return false;
+    }
+    const v = this.village.villagers.find((x) => x.id === cleanId);
     if (!v) {
-      const worldNpc = this.ecosystem.livingWorld?.worldPopulation?.npcs?.find((n) => n.id === id);
+      const worldNpc = this.ecosystem.livingWorld?.worldPopulation?.npcs?.find((n) => n.id === cleanId);
       if (worldNpc) {
         this.showToast(`${worldNpc.name} tinggal di luar desa — bawa/rekrut ke desa terlebih dahulu untuk menikah.`);
       } else {
-        this.showToast('Target pernikahan tidak ditemukan.');
+        this.showToast('Target pernikahan tidak ditemukan di desa.');
       }
       this.emitHud();
-      return;
+      return false;
     }
     if (!v.romanceable && !v.enslavedByPlayer) {
       this.showToast(`${v.name} tidak bisa dinikahi saat ini.`);
       this.emitHud();
-      return;
+      return false;
     }
     const spouseIds = this.getSpouseIds();
     if (spouseIds.includes(v.id) || v.marriedToPlayer) {
       this.showToast(`Kamu sudah menikah dengan ${v.name}!`);
       this.emitHud();
-      return;
+      return false;
     }
     const minTrust = v.enslavedByPlayer ? 20 : 55;
     if (v.trust < minTrust) {
-      this.showToast(`Tingkatkan Trust ${v.name} hingga ${minTrust}+ terlebih dahulu (saat ini ${v.trust}).`);
+      this.showToast(`Tingkatkan Trust ${v.name} hingga ${minTrust}+ terlebih dahulu (Trust ${v.trust}, Aff ${v.affection ?? v.trust}).`);
       this.emitHud();
-      return;
+      return false;
     }
     const playerHouse = Array.from(this.interiors.values()).find((i) => i.ownerType === 'player');
     if (!playerHouse || !playerHouse.furniture.some((f) => isBedKind(f.kind))) {
       this.showToast('Bangun rumah pemain dengan Kasur (Bed) terlebih dahulu!');
       this.emitHud();
-      return;
+      return false;
     }
     if (this.countWeddingRings() < 1) {
       this.showToast('Kamu butuh Cincin Nikah (Starlight Ring) di tas/hotbar terlebih dahulu!');
       this.emitHud();
-      return;
+      return false;
     }
 
     // Dynamic personality-based acceptance when already married (no hard monogamy cap!)
@@ -6705,7 +7063,7 @@ export class ElariaEngine {
       v.jealousy = Math.min(100, (v.jealousy ?? 0) + 18);
       this.showToast(`${v.name} memegang janji tradisional dan butuh Trust 75+ (saat ini ${v.trust}).`);
       this.emitHud();
-      return;
+      return false;
     }
 
     // Handle existing NPC spouse link (e.g. Rina & Kael) cleanly on both sides
@@ -6769,11 +7127,13 @@ export class ElariaEngine {
       title: `Pernikahan: ${this.playerName} & ${v.name}`,
       detail: reactionNote,
     });
+    this.villagersHudDirty = true;
     sound.playAchievement();
     this.startWeddingCutscene(v);
     this.showBanner('achievement', `Menikah dengan ${v.name}!`, reactionNote);
     this.saveGame();
     this.emitHud();
+    return true;
   }
 
   public setChildName(name: string): void {
@@ -7285,6 +7645,162 @@ export class ElariaEngine {
       }
       this.rebuildObjectIndex();
     }
+  }
+
+  private ensureVillageLandmarksSafe(): void {
+    const clearNatural = (tx: number, ty: number) => {
+      if (tx < 1 || ty < 1 || tx >= this.world.width - 1 || ty >= this.world.height - 1) return;
+      if (this.addedObjectMap.has(`${tx},${ty}`)) return;
+      const idx = ty * this.world.width + tx;
+      const oid = this.world.objectGrid[idx];
+      if (oid === -1) return;
+      const obj = this.world.objects.find((o) => o.id === oid);
+      if (
+        obj &&
+        (obj.type === 'oak_tree' ||
+          obj.type === 'pine_tree' ||
+          obj.type === 'rock' ||
+          obj.type === 'berry_bush' ||
+          obj.type === 'wildflower' ||
+          obj.type === 'fiber_tuft' ||
+          obj.type === 'mushroom' ||
+          obj.type === 'log')
+      ) {
+        this.world.objects = this.world.objects.filter((o) => o.id !== oid);
+        this.world.objectGrid[idx] = -1;
+        this.chunks?.markTileDirty(tx, ty);
+      }
+    };
+    const ensureBench = (btx: number, bty: number) => {
+      const idx = bty * this.world.width + btx;
+      if (this.world.objectGrid[idx] !== -1) {
+        const oid = this.world.objectGrid[idx];
+        const existing = this.world.objects.find((o) => o.id === oid);
+        if (existing?.type === 'bench') return;
+        clearNatural(btx, bty);
+        if (this.world.objectGrid[idx] !== -1) return;
+      }
+      placeWorldObject(this.world, 'bench', btx, bty, 0);
+      this.rebuildObjectIndex();
+      this.chunks?.markTileDirty(btx, bty);
+    };
+    ensureVillageLandmarks(this.village, this.world, {
+      clearNaturalObj: clearNatural,
+      ensureBench,
+      day: this.day,
+    });
+    this.rebuildObjectIndex();
+  }
+
+  private interactVillageLandmark(landmarkId: string): void {
+    const lm = this.village.landmarks?.find((l) => l.id === landmarkId);
+    if (!lm) return;
+    const lx = Math.floor((lm.tx + 0.5) * TILE_SIZE);
+    const ly = getVillageLandmarkFootY(lm);
+    sound.playClick();
+
+    if (lm.kind === 'teahouse') {
+      const rumors: string[] = [];
+      const empRumors = this.ecosystem.empire?.cityRumors;
+      if (empRumors && empRumors.length > 0) rumors.push(empRumors[0]);
+      if (this.village.localEconomy?.recentRumor) rumors.push(this.village.localEconomy.recentRumor);
+      const bmActive = this.ecosystem.blackMarket?.sites.some((s) => s.raidedCooldownDays <= 0);
+      if (bmActive && isNightHour(this.minute)) {
+        rumors.push('Pedagang bisik-bisik soal Pasar Gelap yang buka malam ini di pinggir desa...');
+      }
+      if (this.roadConditionCount >= 5) {
+        rumors.push(`Banyak kusir mengeluh ada ${this.roadConditionCount} titik jalan rusak yang belum diperbaiki.`);
+      }
+      if (this.village.raidActive || this.ecosystem.panicMode) {
+        rumors.push('Suasana tegang! Warga diminta tetap waspada sampai lonceng berhenti berbunyi.');
+      }
+      const rumorLine =
+        rumors.length > 0
+          ? rumors[Math.floor((this.day + Math.floor(this.minute / 60)) % rumors.length)]
+          : 'Malam di Elaria tenang. Teh hangat selalu tersedia bagi pengembara.';
+
+      if (this.teahouseRestCooldown <= 0) {
+        this.teahouseRestCooldown = 25;
+        this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 45);
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 15);
+        this.player.thirst = Math.min(this.player.maxThirst, this.player.thirst + 22);
+        this.spawnParticles(this.player.x, this.player.y - 10, '#f5d08a', 8, 36);
+        this.spawnFloatingText(lx, ly - 48, '+45 Stamina · +15 HP', '#ffe699');
+        this.showToast('Menyeruput teh hangat di Kedai Teh Elaria!');
+        this.npcDialogue = { name: 'Kedai Teh Elaria', text: `Teh hangat memulihkan energimu (+45 Stamina, +15 HP). Rumor kota: "${rumorLine}"` };
+      } else {
+        this.npcDialogue = { name: 'Kedai Teh Elaria', text: `Kamu baru saja beristirahat (${Math.ceil(this.teahouseRestCooldown)}d lagi). Rumor kota: "${rumorLine}"` };
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (lm.kind === 'bell_tower') {
+      const hh = String(Math.floor(this.minute / 60) % 24).padStart(2, '0');
+      const mm = String(Math.floor(this.minute) % 60).padStart(2, '0');
+      const status =
+        this.village.raidActive || this.ecosystem.panicMode || this.bmActiveRaidSiteId
+          ? 'ALARM BERBUNYI — Waspada ancaman/razia!'
+          : isNightHour(this.minute)
+            ? 'Malam tenang — jaga lentera tetap menyala.'
+            : 'Situasi desa aman terkendali.';
+      this.npcDialogue = {
+        name: 'Menara Lonceng Alun-Alun',
+        text: `Pukul ${hh}:${mm} (${getDayPhase(this.minute)}) · Musim ${this.season} · Cuaca ${this.weather}. Status: ${status}`,
+      };
+      this.emitHud();
+      return;
+    }
+
+    if (lm.kind === 'garden_gazebo') {
+      this.player.thirst = Math.min(this.player.maxThirst, this.player.thirst + 30);
+      this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 12);
+      sound.playSplash();
+      this.spawnParticles(lx + 27, ly - 16, '#8ee1ff', 10, 42);
+      this.spawnFloatingText(lx + 27, ly - 32, '+30 Thirst', '#8ee1ff');
+      this.showToast('Air mancur taman terasa sangat segar!');
+      this.emitHud();
+      return;
+    }
+
+    // guard_post — Pos Jaga & Papan Sayembara
+    const reqItem = lm.contractItem ?? 'wood';
+    const reqQty = lm.contractQty ?? 6;
+    const reward = lm.contractRewardGold ?? 36;
+    const itemName = ITEMS[reqItem]?.name ?? reqItem;
+    const bm = this.ecosystem.blackMarket;
+    const bountyNote =
+      bm && bm.bountyGold > 0
+        ? `Status buronanmu saat ini: ${bm.bountyGold}g!`
+        : bm && bm.sites.some((s) => s.raidedCooldownDays > 0)
+          ? 'Guard baru saja menggerebek lapak Pasar Gelap.'
+          : 'Laporan Bandit: Waspadai pencurian karavan di jalur dagang luar desa.';
+
+    if (lm.contractDoneDay !== this.day && this.countItem(reqItem) >= reqQty) {
+      this.consumeItem(reqItem, reqQty);
+      this.player.coins += reward;
+      this.village.reputation = Math.min(100, this.village.reputation + 3);
+      lm.contractDoneDay = this.day;
+      this.spawnParticles(lx, ly - 24, '#ffd966', 12, 50);
+      this.spawnFloatingText(lx, ly - 40, `+${reward}g · +3 Rep`, '#ffe680');
+      this.showToast(`Kontrak suplai selesai! +${reward}g`);
+      this.npcDialogue = {
+        name: 'Pos Jaga & Papan Sayembara',
+        text: `Terima kasih atas suplai ${reqQty} ${itemName}! Upah +${reward}g dan Reputasi +3. ${bountyNote}`,
+      };
+    } else if (lm.contractDoneDay === this.day) {
+      this.npcDialogue = {
+        name: 'Pos Jaga & Papan Sayembara',
+        text: `Kontrak suplai hari ini sudah selesai. Kembali besok untuk tugas baru. ${bountyNote}`,
+      };
+    } else {
+      const owned = this.countItem(reqItem);
+      this.npcDialogue = {
+        name: 'Pos Jaga & Papan Sayembara',
+        text: `Kontrak Harian: Setor ${reqQty} ${itemName} (punya ${owned}) untuk upah ${reward}g + 3 Rep. ${bountyNote}`,
+      };
+    }
+    this.emitHud();
   }
 
   private pushOverheadLabelCandidate(
@@ -9460,6 +9976,14 @@ export class ElariaEngine {
       this.openCapitalShop(target.shopPlotId);
       return;
     }
+    if (target.actionType === 'black_market' && target.blackMarketSiteId) {
+      this.openBlackMarketSite(target.blackMarketSiteId);
+      return;
+    }
+    if (target.actionType === 'village_landmark' && target.villageLandmarkId) {
+      this.interactVillageLandmark(target.villageLandmarkId);
+      return;
+    }
     if (target.actionType === 'white_mythic') {
       this.interactWithWhiteMythicCreature();
       return;
@@ -9625,6 +10149,32 @@ export class ElariaEngine {
         this.emitHud();
         return;
       }
+    }
+
+    // Sit cleanly on interior chair (reuses exact same Stand Up & stamina regen flow!)
+    if (this.activeInteriorId && target.actionType === 'sit') {
+      if (this.player.sitting) {
+        this.standUpFromBench();
+      } else {
+        const sitX = (target.tx + 0.5) * TILE_SIZE;
+        const sitY = target.ty * TILE_SIZE + 21;
+        this.preSitPos = { x: this.player.x, y: this.player.y };
+        this.sittingBenchPos = { x: sitX, y: sitY, objectId: -1, tx: target.tx, ty: target.ty };
+        this.player.sitting = true;
+        this.player.moving = false;
+        this.player.vx = 0;
+        this.player.vy = 0;
+        this.player.dir = 'down';
+        this.player.x = sitX;
+        this.player.y = sitY;
+        this.syncPlayerPrevPos();
+        this.selectedTile = null;
+        this.player.interactCooldown = 0.22;
+        sound.playClick();
+        this.showToast('Sitting — tap Stand Up to get up.');
+        this.emitHud();
+      }
+      return;
     }
 
     if (target.actionType === 'station' && target.station) {
@@ -9919,15 +10469,23 @@ export class ElariaEngine {
       if (this.player.sitting) {
         this.standUpFromBench();
       } else {
+        const sitX = this.activeInteriorId ? (target.tx + 0.5) * TILE_SIZE : objCx;
+        const sitY = this.activeInteriorId ? target.ty * TILE_SIZE + 21 : target.ty * TILE_SIZE + 20;
         this.preSitPos = { x: this.player.x, y: this.player.y };
-        this.sittingBenchPos = { x: objCx, y: objCy, objectId: obj.id, tx: obj.tx, ty: obj.ty };
+        this.sittingBenchPos = {
+          x: sitX,
+          y: sitY,
+          objectId: this.activeInteriorId ? -1 : obj.id,
+          tx: target.tx,
+          ty: target.ty,
+        };
         this.player.sitting = true;
         this.player.moving = false;
         this.player.vx = 0;
         this.player.vy = 0;
         this.player.dir = 'down';
-        this.player.x = objCx;
-        this.player.y = objCy + 2;
+        this.player.x = sitX;
+        this.player.y = sitY;
         this.syncPlayerPrevPos();
         this.selectedTile = null;
         this.player.interactCooldown = 0.22;
@@ -11468,6 +12026,9 @@ export class ElariaEngine {
           if (furn.kind === 'lamp') {
             return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: (intr.lampLit ?? true) ? 'Matikan Lampu' : 'Nyalakan Lampu', actionType: 'toggle_lamp', interiorId: intr.id, furnitureId: furn.id });
           }
+          if (furn.kind === 'chair' && !furn.broken) {
+            return this.makeTarget({ objectId: null, tx: furn.tx, ty: furn.ty, label: 'Sit & Rest', actionType: 'sit' });
+          }
         }
         const slot = this.inventory[this.selectedSlot];
         const kind = slot ? FURNITURE_ITEM_TO_KIND[slot.item] : undefined;
@@ -11534,6 +12095,8 @@ export class ElariaEngine {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: 'Cook Meals', actionType: 'station', station: 'cooking' }), f.tx, f.ty, 42);
         } else if (f.kind === 'lamp') {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: (intr.lampLit ?? true) ? 'Matikan Lampu' : 'Nyalakan Lampu', actionType: 'toggle_lamp', interiorId: intr.id, furnitureId: f.id }), f.tx, f.ty, 42);
+        } else if (f.kind === 'chair' && !f.broken) {
+          pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: 'Sit & Rest', actionType: 'sit' }), f.tx, f.ty, 38);
         }
       }
       if (interiorCandidates.length === 0) return null;
@@ -11728,6 +12291,94 @@ export class ElariaEngine {
       }
     }
 
+    // Physical Black Market Bandit traders & stalls via USE button
+    const bmNear = this.ecosystem.blackMarket;
+    if (bmNear && !this.demonRealmState.active && !this.activeInteriorId) {
+      for (let bi = 0; bi < this.bmBandits.length; bi++) {
+        const tb = this.bmBandits[bi];
+        if (tb.raidState !== 'calm') continue;
+        const td = Math.hypot(tb.x - px, tb.y - py);
+        if (td <= 48) {
+          const site = bmNear.sites.find((s) => s.id === tb.siteId);
+          if (site) {
+            pushCandidate(
+              this.makeTarget({
+                objectId: null,
+                tx: site.mapTx,
+                ty: site.mapTy,
+                label:
+                  site.raidedCooldownDays > 0
+                    ? `${site.name} (Digerebek Guard)`
+                    : `Trade Gelap: ${tb.name}`,
+                actionType: 'black_market',
+                blackMarketSiteId: site.id,
+              }),
+              td,
+              tb.x,
+              tb.y
+            );
+          }
+        }
+      }
+      for (let si = 0; si < bmNear.sites.length; si++) {
+        const s = bmNear.sites[si];
+        const sx = (s.mapTx + 0.5) * TILE_SIZE;
+        const sy = (s.mapTy + 0.5) * TILE_SIZE + 8;
+        const sd = Math.hypot(sx - px, sy - py);
+        if (sd <= 54) {
+          pushCandidate(
+            this.makeTarget({
+              objectId: null,
+              tx: s.mapTx,
+              ty: s.mapTy,
+              label:
+                s.raidedCooldownDays > 0
+                  ? `${s.name} (Digerebek Guard)`
+                  : `Pasar Gelap: ${s.name}`,
+              actionType: 'black_market',
+              blackMarketSiteId: s.id,
+            }),
+            sd,
+            sx,
+            sy
+          );
+        }
+      }
+    }
+
+    // Functional Elaria Village Landmarks (Teahouse, Bell Tower, Fountain, Guard Post / Notice Board)
+    if (!this.demonRealmState.active && !this.activeInteriorId && this.village.landmarks) {
+      for (let li = 0; li < this.village.landmarks.length; li++) {
+        const lm = this.village.landmarks[li];
+        const lcx = (lm.tx + 0.5) * TILE_SIZE;
+        const lcy = getVillageLandmarkFootY(lm);
+        const ld = Math.hypot(lcx - px, lcy - py);
+        if (ld <= 66) {
+          const lmLabel =
+            lm.kind === 'teahouse'
+              ? 'Kedai Teh (Istirahat & Rumor)'
+              : lm.kind === 'bell_tower'
+                ? 'Menara Lonceng (Cek Jam)'
+                : lm.kind === 'garden_gazebo'
+                  ? 'Air Mancur Taman (Minum)'
+                  : 'Papan Sayembara (Kontrak & Buronan)';
+          pushCandidate(
+            this.makeTarget({
+              objectId: null,
+              tx: lm.tx,
+              ty: lm.ty,
+              label: lmLabel,
+              actionType: 'village_landmark',
+              villageLandmarkId: lm.id,
+            }),
+            ld,
+            lcx,
+            lcy
+          );
+        }
+      }
+    }
+
     // Nearby World Population NPCs across ALL civilizations (trade, talk, quests, social!)
     const wPopNear = this.ecosystem.livingWorld?.worldPopulation;
     if (wPopNear) {
@@ -11907,6 +12558,12 @@ export class ElariaEngine {
     if (!blocked && !this.activeInteriorId && isSpiritGateBlocked(this.spiritRealm.spiritGatePos, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
       blocked = true;
     }
+    if (!blocked && !this.activeInteriorId && !this.demonRealmState.active && isBlackMarketStructureBlocked(this.ecosystem.blackMarket?.sites, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
+      blocked = true;
+    }
+    if (!blocked && !this.activeInteriorId && !this.demonRealmState.active && isVillageLandmarkBlocked(this.village.landmarks, pBox.left, pBox.top, pBox.right, pBox.bottom)) {
+      blocked = true;
+    }
     if (!blocked && !this.activeInteriorId) {
       const buildings = this.village.buildings;
       for (let i = 0; i < buildings.length; i++) {
@@ -11914,11 +12571,11 @@ export class ElariaEngine {
         const bx = (b.tx + 0.5) * TILE_SIZE;
         const by = (b.ty + 0.92) * TILE_SIZE;
         if (b.type === 'well') {
-          if (pBox.right > bx - 11 && pBox.left < bx + 11 && pBox.bottom > by - 12 && pBox.top < by + 1) {
+          if (pBox.right > bx - 12 && pBox.left < bx + 12 && pBox.bottom > by - 14 && pBox.top < by + 2) {
             blocked = true;
             break;
           }
-        } else if (pBox.right > bx - 18 && pBox.left < bx + 18 && pBox.bottom > by - 20 && pBox.top < by - 7) {
+        } else if (pBox.right > bx - 22 && pBox.left < bx + 22 && pBox.bottom > by - 26 && pBox.top < by - 4) {
           blocked = true;
           break;
         }
@@ -11944,6 +12601,18 @@ export class ElariaEngine {
     if (tx < 0 || ty < 0 || tx >= this.world.width || ty >= this.world.height) return true;
     const t = this.world.tiles[ty * this.world.width + tx];
     return t === TileType.DEEP_WATER || t === TileType.WATER || t === TileType.LAVA;
+  }
+
+  /** Thin padded collision check (+3px) for Guard/Patrol AI so they skirt cleanly around house walls & doorways. */
+  private isNavBlockedPaddedAt(wx: number, wy: number): boolean {
+    if (this.isNavBlockedAt(wx, wy)) return true;
+    const pad = 3;
+    return (
+      this.isNavBlockedAt(wx + pad, wy) ||
+      this.isNavBlockedAt(wx - pad, wy) ||
+      this.isNavBlockedAt(wx, wy + pad) ||
+      this.isNavBlockedAt(wx, wy - pad)
+    );
   }
 
   /**
@@ -12127,6 +12796,7 @@ export class ElariaEngine {
     this.decayScreenShake(dt);
     if (this.spiritGateRitualAnimTimer > 0) this.spiritGateRitualAnimTimer = Math.max(0, this.spiritGateRitualAnimTimer - dt);
     if (this.smokeStealthTimer > 0) this.smokeStealthTimer = Math.max(0, this.smokeStealthTimer - dt);
+    if (this.teahouseRestCooldown > 0) this.teahouseRestCooldown = Math.max(0, this.teahouseRestCooldown - dt);
     if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
     if (this.attackBuffTimer > 0) this.attackBuffTimer = Math.max(0, this.attackBuffTimer - dt);
     if (this.shieldFlashTimer > 0) this.shieldFlashTimer = Math.max(0, this.shieldFlashTimer - dt);
@@ -12504,6 +13174,9 @@ export class ElariaEngine {
       if (!this.roadNetworkInitDone) {
         ensureRoadNetwork(this.roadNetwork, this.ecosystem.empire, this.village, this.civilization.settlements, this.world);
         this.applyRoadTerrainClearance();
+        ensureVillageCemetery(this.village, this.world);
+        this.clearCemeteryTerrainObjects(false);
+        this.ensureVillageLandmarksSafe();
         ensureFloodProneMap(this.flood, this.world);
         this.roadNetworkInitDone = true;
       }
@@ -12862,45 +13535,73 @@ export class ElariaEngine {
       const pty = Math.max(0, Math.min(this.world.height - 1, Math.floor(this.player.y / TILE_SIZE)));
       const footTile = this.world.tiles[pty * this.world.width + ptx];
       const footBiome = biomeAt(this.world, ptx, pty);
+      const onRoad =
+        !this.activeInteriorId &&
+        !this.player.inBoat &&
+        !this.player.isSwimming &&
+        this.isRoadTileAt(this.player.x, this.player.y);
       const inSwamp =
+        !onRoad &&
         !this.activeInteriorId &&
         !this.player.inBoat &&
         !this.player.isSwimming &&
         (footTile === TileType.SWAMP_MUD || footBiome === 'swamp');
       const inFlood =
+        !onRoad &&
         !this.activeInteriorId &&
         !this.player.inBoat &&
         !this.player.isSwimming &&
         !this.demonRealmState.active &&
         isTileFlooded(this.flood, this.world.width, ptx, pty);
+      const inDeepSnow =
+        !onRoad &&
+        !this.activeInteriorId &&
+        !this.player.inBoat &&
+        !this.player.isSwimming &&
+        (footTile === TileType.SNOW || footBiome === 'frozen_tundra' || footBiome === 'snow_mountains');
+      const hatchlingWarmNear =
+        this.dragonHatchling?.active &&
+        (this.dragonHatchling.x - this.player.x) ** 2 + (this.dragonHatchling.y - this.player.y) ** 2 <= 150 * 150;
       this.inSwampMud = inSwamp;
       this.inFloodZone = inFlood;
-      if (inSwamp) {
-        speed *= hasSwampBoots || hasMudBoots ? 0.88 : 0.66;
-      } else if (inFlood) {
-        speed *= hasMiniRaft ? 1.0 : hasMudBoots ? 0.85 : 0.62;
-      } else if (this.weather === 'rain' || this.weather === 'storm') {
-        speed *= getMudSpeedFactor(
-          this.weather,
-          footTile,
-          Boolean(this.activeInteriorId),
-          this.player.inBoat,
-          this.player.isSwimming
-        );
-      }
-      const roadCondAtFoot =
-        this.roadConditionMap && this.roadConditionMap.length === this.world.width * this.world.height
-          ? this.roadConditionMap[pty * this.world.width + ptx]
-          : 0;
-      if (this.weather === 'blizzard' || roadCondAtFoot > 0) {
-        speed *= getRoadConditionSpeedFactor(
-          this.weather,
-          roadCondAtFoot,
-          Boolean(this.activeInteriorId),
-          this.player.inBoat,
-          this.player.isSwimming,
-          hasStormCloak
-        );
+      // Road/path tiles are strictly penalty-free anywhere (swamp, snow, rain, storm, blizzard)
+      if (!onRoad) {
+        if (inSwamp) {
+          speed *= hasSwampBoots || hasMudBoots ? 0.88 : 0.66;
+        } else if (inFlood) {
+          speed *= hasMiniRaft ? 1.0 : hasMudBoots ? 0.85 : 0.62;
+        } else if (this.weather === 'rain' || this.weather === 'storm') {
+          speed *= getMudSpeedFactor(
+            this.weather,
+            footTile,
+            Boolean(this.activeInteriorId),
+            this.player.inBoat,
+            this.player.isSwimming
+          );
+        }
+        if (inDeepSnow) {
+          let snowFactor =
+            this.weather === 'blizzard'
+              ? hasStormCloak ? 0.9 : 0.78
+              : hasStormCloak ? 0.95 : 0.86;
+          if (hatchlingWarmNear && this.weather === 'blizzard') {
+            snowFactor = Math.min(1, snowFactor + (1 - snowFactor) * 0.35);
+          }
+          speed *= snowFactor;
+        } else if (this.weather === 'blizzard') {
+          let envFactor = getRoadConditionSpeedFactor(
+            this.weather,
+            0,
+            Boolean(this.activeInteriorId),
+            this.player.inBoat,
+            this.player.isSwimming,
+            hasStormCloak
+          );
+          if (hatchlingWarmNear) {
+            envFactor = Math.min(1, envFactor + (1 - envFactor) * 0.35);
+          }
+          speed *= envFactor;
+        }
       }
 
       this.player.vx = ix * speed;
@@ -12925,11 +13626,20 @@ export class ElariaEngine {
           if (this.player.hp <= 0) this.handleFaint('environment');
         }
       } else if (canSprint) {
-        const sMods = getSeasonalModifiers(this.season);
-        const swampSprintExtra = inSwamp ? (hasSwampBoots ? 1.05 : 1.45) : 1;
-        const floodSprintExtra = inFlood ? (hasMiniRaft ? 0.55 : hasMudBoots ? 1.15 : 1.55) : 1;
-        const cloakMult = this.weather === 'storm' && hasStormCloak ? 0.6 : 1;
-        this.player.stamina = Math.max(0, this.player.stamina - dt * 4.8 * sMods.staminaDrainMult * swampSprintExtra * floodSprintExtra * cloakMult * lanternStaminaMult);
+        if (onRoad) {
+          // Road/path sprint has no swamp/snow/weather extra stamina penalty
+          this.player.stamina = Math.max(0, this.player.stamina - dt * 4.8 * lanternStaminaMult);
+        } else {
+          const sMods = getSeasonalModifiers(this.season);
+          const swampSprintExtra = inSwamp ? (hasSwampBoots ? 1.05 : 1.45) : 1;
+          const floodSprintExtra = inFlood ? (hasMiniRaft ? 0.55 : hasMudBoots ? 1.15 : 1.55) : 1;
+          const snowSprintExtra = inDeepSnow ? (hasStormCloak ? 1.04 : 1.2) : 1;
+          const cloakMult = this.weather === 'storm' && hasStormCloak ? 0.6 : 1;
+          this.player.stamina = Math.max(
+            0,
+            this.player.stamina - dt * 4.8 * sMods.staminaDrainMult * swampSprintExtra * floodSprintExtra * snowSprintExtra * cloakMult * lanternStaminaMult
+          );
+        }
       } else if (inSwamp && this.player.moving) {
         this.player.stamina = Math.max(0, this.player.stamina - dt * (hasSwampBoots || hasMudBoots ? 0.9 : 3.6) * lanternStaminaMult);
         this.swampParticleTimer += dt;
@@ -12945,6 +13655,13 @@ export class ElariaEngine {
           this.swampParticleTimer = 0;
           this.spawnParticles(this.player.x, this.player.y + 5, '#7dd3fc', 2, 16);
         }
+      } else if (
+        inDeepSnow &&
+        this.player.moving &&
+        (this.weather === 'blizzard' || (this.season === 'Winter' && this.weather === 'snow'))
+      ) {
+        const snowDrain = (hasStormCloak ? 0.45 : 1.2) * (hatchlingWarmNear ? 0.65 : 1) * lanternStaminaMult;
+        this.player.stamina = Math.max(0, this.player.stamina - dt * snowDrain);
       } else if (!this.player.moving || this.player.inBoat) {
         const hungerFactor = this.player.hunger < 20 ? 0.35 : 1;
         const thirstFactor = this.player.thirst < 20 ? 0.45 : 1;
@@ -13137,7 +13854,8 @@ export class ElariaEngine {
           this.showToast(`Guard ${guard.name}: "Yang Mulia, hamba murka... namun kami tak berani menyentuh Raja!"`);
         }
       },
-      (x, y) => this.isSolidAt(x, y)
+      (x, y) => this.isSolidAt(x, y),
+      this.weather === 'storm' || this.weather === 'blizzard'
     );
     if (!this.achievements.village_founder?.unlocked) {
       let doneCnt = 0;
@@ -13187,9 +13905,10 @@ export class ElariaEngine {
       const walkAnimDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
       if (walkAnimDt > 0) {
         const navBlockedFn = (wx: number, wy: number) => this.isNavBlockedAt(wx, wy);
+        const navPaddedFn = (wx: number, wy: number) => this.isNavBlockedPaddedAt(wx, wy);
         const roadTileFn = (wx: number, wy: number) => this.isRoadTileAt(wx, wy);
         const empSmooth = this.ensureEmpire();
-        stepEmpirePatrols(empSmooth, this.village.centerTx, this.village.centerTy, walkAnimDt, navBlockedFn, roadTileFn);
+        stepEmpirePatrols(empSmooth, this.village.centerTx, this.village.centerTy, walkAnimDt, navPaddedFn, roadTileFn);
         const bCamps = this.getBanditCamps();
         seedBanditsIfEmpty(this.banditState, bCamps, this.day);
         stepBandits(this.banditState, walkAnimDt, isNight, this.player.x, this.player.y, empSmooth.economy.caravans, {
@@ -13254,6 +13973,60 @@ export class ElariaEngine {
             }
           }
         }
+        this.stepBlackMarketActors(walkAnimDt, isNight);
+        // Smooth per-frame caravan motion (clamped dt <= 0.05s, road steering, rotating wheels & pooled wheel dust)
+        const carConnected =
+          this.roadNetwork.homeConnected ||
+          this.roadNetwork.disconnectedVillages.length < this.roadNetwork.nodes.length - 1;
+        if (carConnected) {
+          stepRegionalCaravans(
+            empSmooth.economy,
+            empSmooth.locations,
+            this.roadNetwork.homeConnected ? walkAnimDt : walkAnimDt * 0.25,
+            { isSolidAt: navBlockedFn, isRoadAt: roadTileFn }
+          );
+        }
+        // Step pooled caravan wheel dust particles (zero heap allocations)
+        this.caravanDustTimer -= walkAnimDt;
+        if (this.caravanDustTimer <= 0) {
+          this.caravanDustTimer = 0.14;
+          for (let ci = 0; ci < empSmooth.economy.caravans.length; ci++) {
+            const c = empSmooth.economy.caravans[ci];
+            if (!c.moving || c.status !== 'traveling') continue;
+            const cx = (c.tx + 0.5) * TILE_SIZE;
+            const cy = (c.ty + 0.5) * TILE_SIZE;
+            if ((cx - this.player.x) ** 2 + (cy - this.player.y) ** 2 > 480 * 480) continue;
+            const dir = c.facing ?? 'right';
+            const backX = dir === 'right' ? -12 : dir === 'left' ? 12 : (Math.random() < 0.5 ? -10 : 10);
+            const backY = dir === 'down' ? -4 : dir === 'up' ? 10 : 8;
+            for (let pi = 0; pi < this.caravanDustPool.length; pi++) {
+              const p = this.caravanDustPool[pi];
+              if (!p.active) {
+                p.active = true;
+                p.x = cx + backX + (Math.random() - 0.5) * 4;
+                p.y = cy + backY + (Math.random() - 0.5) * 2;
+                p.vx = (dir === 'right' ? -8 : dir === 'left' ? 8 : (Math.random() - 0.5) * 6);
+                p.vy = -5 - Math.random() * 4;
+                p.maxLife = 0.45 + Math.random() * 0.25;
+                p.life = p.maxLife;
+                break;
+              }
+            }
+          }
+        }
+        for (let pi = 0; pi < this.caravanDustPool.length; pi++) {
+          const p = this.caravanDustPool[pi];
+          if (!p.active) continue;
+          p.life -= walkAnimDt;
+          if (p.life <= 0) {
+            p.active = false;
+            continue;
+          }
+          p.x += p.vx * walkAnimDt;
+          p.y += p.vy * walkAnimDt;
+        }
+        // Lightweight non-PANIC NPC expression stepper (roadside sleep, angry argue, yawn, sweat wipe, wave)
+        this.stepVillagerExpressions(walkAnimDt, isNight);
       }
 
       // Interval-based ecosystem AI stepper (lightweight for mobile/Android)
@@ -13300,11 +14073,8 @@ export class ElariaEngine {
             this.hudSlowCacheDirty = true;
           }
         }
-        // Caravans stay on interval step (Guard, Bandit & Official now move smoothly per-frame above)
+        // Caravans now step smoothly per-frame above with wheel rotation, horse stride & dust pool
         const emp = this.ensureEmpire();
-        if (this.roadNetwork.homeConnected || this.roadNetwork.disconnectedVillages.length < this.roadNetwork.nodes.length - 1) {
-          stepRegionalCaravans(emp.economy, emp.locations, this.roadNetwork.homeConnected ? stepDt : stepDt * 0.2);
-        }
         // Step pooled thin mist particles around player (~1.2-1.9s lightweight fade)
         for (let mi = 0; mi < this.playerMistPool.length; mi++) {
           const mp = this.playerMistPool[mi];
@@ -13369,21 +14139,164 @@ export class ElariaEngine {
             }
           }
         }
-        // Hatched baby dragon companion smoothly follows the player
+        // Hatched baby dragon companion: Follow / Guard, light breath vs Bandit/Raid, & Winter warmth/detection
         if (this.dragonHatchling?.active) {
-          const hx = this.player.x + (this.player.dir === 'left' ? 22 : -22);
-          const hy = this.player.y + 6;
-          const hdx = hx - this.dragonHatchling.x;
-          const hdy = hy - this.dragonHatchling.y;
+          const dh = this.dragonHatchling;
+          const safeDragonDt = stepDt > 0 ? (stepDt > 0.05 ? 0.05 : stepDt) : 0;
+          const dMode: DragonHatchlingMode = dh.mode === 'guard' ? 'guard' : 'follow';
+          if (dh.attackCooldown && dh.attackCooldown > 0) {
+            dh.attackCooldown = Math.max(0, dh.attackCooldown - safeDragonDt);
+          }
+          if (this.dragonWarmthCooldown > 0) this.dragonWarmthCooldown = Math.max(0, this.dragonWarmthCooldown - safeDragonDt);
+          if (this.dragonDetectCooldown > 0) this.dragonDetectCooldown = Math.max(0, this.dragonDetectCooldown - safeDragonDt);
+
+          let goalX = this.player.x + (this.player.dir === 'left' ? 22 : -22);
+          let goalY = this.player.y + 6;
+          if (dMode === 'guard') {
+            const gx = typeof dh.guardX === 'number' && Number.isFinite(dh.guardX) ? dh.guardX : dh.x;
+            const gy = typeof dh.guardY === 'number' && Number.isFinite(dh.guardY) ? dh.guardY : dh.y;
+            goalX = gx + Math.cos(this.worldAnimTime * 0.7) * 18;
+            goalY = gy + Math.sin(this.worldAnimTime * 0.7) * 12;
+          }
+          const hdx = goalX - dh.x;
+          const hdy = goalY - dh.y;
           const hd = Math.hypot(hdx, hdy);
-          if (hd > 180) {
-            this.dragonHatchling.x = hx;
-            this.dragonHatchling.y = hy;
+          if (dMode === 'follow' && hd > 180) {
+            dh.x = goalX;
+            dh.y = goalY;
           } else if (hd > 8) {
-            const sp = Math.min(125, 58 + hd * 1.4);
-            this.dragonHatchling.x += (hdx / hd) * sp * stepDt;
-            this.dragonHatchling.y += (hdy / hd) * sp * stepDt;
-            this.dragonHatchling.facingLeft = hdx < 0;
+            const sp = dMode === 'guard' ? Math.min(72, 36 + hd) : Math.min(125, 58 + hd * 1.4);
+            dh.x += (hdx / hd) * sp * safeDragonDt;
+            dh.y += (hdy / hd) * sp * safeDragonDt;
+            dh.facingLeft = hdx < 0;
+          }
+
+          // Light breath attack against nearby Bandit or active Raider (Goblin/Dark Elf)
+          if (!dh.attackCooldown || dh.attackCooldown <= 0) {
+            const RANGE_SQ = 140 * 140;
+            const breathCol =
+              dh.kind === 'fire' ? '#ff7d38' : dh.kind === 'ice' ? '#7ce8ff' : dh.kind === 'shadow' ? '#c084ff' : '#86efac';
+            let attacked = false;
+            for (let bi = this.banditState.units.length - 1; bi >= 0; bi--) {
+              const b = this.banditState.units[bi];
+              if (b.isChild || !b.aggroToPlayer || b.hp <= 0) continue;
+              const bdx = b.x - dh.x;
+              const bdy = b.y - dh.y;
+              if (bdx * bdx + bdy * bdy <= RANGE_SQ) {
+                b.hp -= 8;
+                b.hurtTimer = 0.2;
+                dh.facingLeft = bdx < 0;
+                dh.attackCooldown = 1.65;
+                this.spawnParticles(b.x, b.y - 10, breathCol, 6, 42);
+                this.spawnFloatingText(b.x, b.y - 24, 'Naga -8', breathCol);
+                if (b.hp <= 0) {
+                  this.banditState.units.splice(bi, 1);
+                  this.banditState.totalBanditsDefeated += 1;
+                }
+                attacked = true;
+                break;
+              }
+            }
+            if (!attacked) {
+              for (let gi = this.activeGoblins.length - 1; gi >= 0; gi--) {
+                const g = this.activeGoblins[gi];
+                if (!g.isRaider || g.fleeing || g.hp <= 0) continue;
+                const gdx = g.x - dh.x;
+                const gdy = g.y - dh.y;
+                if (gdx * gdx + gdy * gdy <= RANGE_SQ) {
+                  g.hp -= 8;
+                  g.hurtTimer = 0.2;
+                  dh.facingLeft = gdx < 0;
+                  dh.attackCooldown = 1.65;
+                  this.spawnParticles(g.x, g.y - 10, breathCol, 6, 42);
+                  this.spawnFloatingText(g.x, g.y - 26, 'Naga -8', breathCol);
+                  if (g.hp <= 0) {
+                    this.activeGoblins.splice(gi, 1);
+                    if (
+                      this.ecosystem.activeRaidTribeId === g.tribeId &&
+                      !this.activeGoblins.some((o) => o.isRaider && o.tribeId === g.tribeId)
+                    ) {
+                      this.ecosystem.activeRaidTribeId = null;
+                      this.hudSlowCacheDirty = true;
+                    }
+                  }
+                  attacked = true;
+                  break;
+                }
+              }
+            }
+            if (!attacked) {
+              for (let ei = this.activeElves.length - 1; ei >= 0; ei--) {
+                const e = this.activeElves[ei];
+                if (!e.isRaider || e.fleeing || e.hp <= 0) continue;
+                const edx = e.x - dh.x;
+                const edy = e.y - dh.y;
+                if (edx * edx + edy * edy <= RANGE_SQ) {
+                  e.hp -= 7;
+                  e.hurtTimer = 0.2;
+                  dh.facingLeft = edx < 0;
+                  dh.attackCooldown = 1.65;
+                  this.spawnParticles(e.x, e.y - 10, breathCol, 6, 42);
+                  this.spawnFloatingText(e.x, e.y - 28, 'Naga -7', breathCol);
+                  if (e.hp <= 0) {
+                    const sid = e.settlementId;
+                    this.activeElves.splice(ei, 1);
+                    if (
+                      this.ecosystem.elfCiv?.activeRaidSettlementId === sid &&
+                      !this.activeElves.some((o) => o.isRaider && o.settlementId === sid && !o.fleeing)
+                    ) {
+                      this.ecosystem.elfCiv.activeRaidSettlementId = null;
+                    }
+                  }
+                  break;
+                }
+              }
+            }
+          }
+
+          // Winter / blizzard passive warmth trickle & light threat detection ping
+          const isCold = this.weather === 'blizzard' || (this.season === 'Winter' && this.weather === 'snow');
+          if (isCold) {
+            const pDistSq = (dh.x - this.player.x) ** 2 + (dh.y - this.player.y) ** 2;
+            if (pDistSq <= 150 * 150 && this.dragonWarmthCooldown <= 0) {
+              this.dragonWarmthCooldown = 3.2;
+              if (this.player.stamina < this.player.maxStamina) {
+                this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 2.5);
+              }
+            }
+            if (this.dragonDetectCooldown <= 0) {
+              const DET_SQ = 220 * 220;
+              let spotted = false;
+              for (let bi = 0; bi < this.banditState.units.length; bi++) {
+                const b = this.banditState.units[bi];
+                if (!b.isChild && b.aggroToPlayer && (b.x - dh.x) ** 2 + (b.y - dh.y) ** 2 <= DET_SQ) {
+                  spotted = true;
+                  break;
+                }
+              }
+              if (!spotted) {
+                for (let gi = 0; gi < this.activeGoblins.length; gi++) {
+                  const g = this.activeGoblins[gi];
+                  if (g.isRaider && !g.fleeing && (g.x - dh.x) ** 2 + (g.y - dh.y) ** 2 <= DET_SQ) {
+                    spotted = true;
+                    break;
+                  }
+                }
+              }
+              if (!spotted) {
+                for (let ei = 0; ei < this.activeElves.length; ei++) {
+                  const e = this.activeElves[ei];
+                  if (e.isRaider && !e.fleeing && (e.x - dh.x) ** 2 + (e.y - dh.y) ** 2 <= DET_SQ) {
+                    spotted = true;
+                    break;
+                  }
+                }
+              }
+              if (spotted) {
+                this.dragonDetectCooldown = 6.0;
+                this.spawnFloatingText(dh.x, dh.y - 24, '! Ancaman', '#ffd166');
+              }
+            }
           }
         }
         // Frost Preserver Crystal passively prevents shop spoilage / tops up 1 fresh unit per day
@@ -13479,6 +14392,9 @@ export class ElariaEngine {
       this.updateMythicThreatsAndDefenses(dt, isNight);
       this.updateDragonCombatAndDisasters(dt);
       this.updateMagicalCreaturesAndNpcHero(dt, isNight);
+      // Run cross-entity separation STRICTLY at the end of the movement tick (after ALL AI/raid/reinforcement steering)
+      const sepDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+      if (sepDt > 0) this.stepCrossEntitySeparation(sepDt);
     } else {
       // Very light distant ecosystem clock while safe indoors (no combat/spawning/lava)
       this.ecoSimAccum += dt;
@@ -14999,7 +15915,12 @@ export class ElariaEngine {
         return;
       }
       const baseFootY = (obj.ty + 0.92) * TILE_SIZE;
-      const sortY = obj.type === 'wildflower' || obj.type === 'mushroom' || obj.type === 'fiber_tuft' ? baseFootY - 6 : baseFootY;
+      const sortY =
+        obj.type === 'bench'
+          ? (obj.ty + 0.78) * TILE_SIZE
+          : obj.type === 'wildflower' || obj.type === 'mushroom' || obj.type === 'fiber_tuft'
+            ? baseFootY - 6
+            : baseFootY;
       this.pushRenderEntry(sortY, 'obj', obj);
     }, true);
 
@@ -15157,8 +16078,59 @@ export class ElariaEngine {
       }
     }
 
-    // Player
-    this.pushRenderEntry(interpPy + 6, 'player', this.player);
+    // Physical Black Market stalls, Bandit traders & Guard raid squads (Y-sorted by footY + culled!)
+    const bmQueue = this.ecosystem.blackMarket;
+    if (bmQueue && !this.demonRealmState.active) {
+      for (let bi = 0; bi < bmQueue.sites.length; bi++) {
+        const s = bmQueue.sites[bi];
+        const bx = (s.mapTx + 0.5) * TILE_SIZE;
+        const by = (s.mapTy + 0.5) * TILE_SIZE;
+        if (bx < camX - 110 || bx > camX + viewWWorld + 110 || by < camY - 110 || by > camY + viewHWorld + 110) continue;
+        this.pushRenderEntry(getBlackMarketSiteFootY(s), 'black_market_site', s);
+      }
+      for (let bi = 0; bi < this.bmBandits.length; bi++) {
+        const tb = this.bmBandits[bi];
+        if (tb.raidState === 'escaped' || tb.raidState === 'captured') continue;
+        if (tb.x < camX - 80 || tb.x > camX + viewWWorld + 80 || tb.y < camY - 80 || tb.y > camY + viewHWorld + 80) continue;
+        this.pushRenderEntry(tb.y + 6, 'bm_bandit', tb);
+      }
+      for (let gi = 0; gi < this.bmGuards.length; gi++) {
+        const gd = this.bmGuards[gi];
+        if (gd.x < camX - 80 || gd.x > camX + viewWWorld + 80 || gd.y < camY - 80 || gd.y > camY + viewHWorld + 80) continue;
+        this.pushRenderEntry(gd.y + 6, 'bm_guard', gd);
+      }
+      for (let ri = 0; ri < this.imperialReinforcements.length; ri++) {
+        const soldier = this.imperialReinforcements[ri];
+        if (soldier.x < camX - 80 || soldier.x > camX + viewWWorld + 80 || soldier.y < camY - 80 || soldier.y > camY + viewHWorld + 80) continue;
+        this.pushRenderEntry(soldier.y + 6, 'imp_reinf', soldier);
+      }
+    }
+
+    // Elaria Village Landmarks (pre-baked, generous top culling margin so tall spires never flicker!)
+    if (!this.demonRealmState.active && this.village.landmarks) {
+      for (let li = 0; li < this.village.landmarks.length; li++) {
+        const lm = this.village.landmarks[li];
+        const lcx = (lm.tx + 0.5) * TILE_SIZE;
+        const lcy = getVillageLandmarkFootY(lm);
+        const cb = getVillageLandmarkCullBounds(lm);
+        if (
+          lcx + cb.halfW < camX - 48 ||
+          lcx - cb.halfW > camX + viewWWorld + 48 ||
+          lcy + cb.bot < camY - 48 ||
+          lcy - cb.top > camY + viewHWorld + 48
+        ) {
+          continue;
+        }
+        this.pushRenderEntry(lcy, 'village_landmark', lm);
+      }
+    }
+
+    // Player (when seated on a bench, guarantee sortY sits cleanly IN FRONT of bench backrest!)
+    const playerSortY =
+      this.player.sitting && this.sittingBenchPos
+        ? Math.max(interpPy + 6, (this.sittingBenchPos.ty + 0.78) * TILE_SIZE + 2)
+        : interpPy + 6;
+    this.pushRenderEntry(playerSortY, 'player', this.player);
 
     // Drops (viewport culled with 2-tile margin!)
     for (let i = 0; i < this.drops.length; i++) {
@@ -15261,6 +16233,19 @@ export class ElariaEngine {
             ctx.fillStyle = '#f2c14e';
             ctx.fillRect(Math.floor(pbx - 15), Math.floor(pby + 1), Math.floor(30 * (b.progress / 100)), 2);
           }
+          const burnRem = this.buildingBurnTimers.get(b.id) ?? 0;
+          if (burnRem > 0 && b.stage >= 3) {
+            const flick = Math.floor((Math.sin(this.worldAnimTime * 16 + b.id) + 1) * 2);
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(bx - 10, by - 36 - flick, 7, 8 + flick);
+            ctx.fillRect(bx + 3, by - 33 - (2 - flick), 6, 7 + (2 - flick));
+            ctx.fillStyle = '#fb923c';
+            ctx.fillRect(bx - 9, by - 34 - flick, 5, 6 + flick);
+            ctx.fillRect(bx + 4, by - 31 - (2 - flick), 4, 5 + (2 - flick));
+            ctx.fillStyle = '#fde047';
+            ctx.fillRect(bx - 8, by - 32 - Math.floor(flick * 0.5), 3, 3);
+            ctx.fillRect(bx + 5, by - 29, 2, 3);
+          }
           break;
         }
         case 'villager': {
@@ -15295,6 +16280,24 @@ export class ElariaEngine {
           vs.speechText = undefined;
           vs.speechTimer = 0;
           vs.name = v.name;
+          const expr = this.villagerExprMap.get(v.id);
+          const calmExpr =
+            expr &&
+            expr.kind !== 'none' &&
+            !this.village.raidActive &&
+            !this.ecosystem.panicMode &&
+            !v.panicTimer &&
+            !v.isEvacuating &&
+            !v.surrendered &&
+            !v.angryTimer;
+          const exprBounceY =
+            calmExpr && expr.kind === 'angry_argue'
+              ? Math.floor(Math.abs(Math.sin(this.worldAnimTime * 13 + v.animTime)) * -3)
+              : calmExpr && expr.kind === 'yawn'
+                ? -1
+                : 0;
+          const isSleepingSideways = Boolean(calmExpr && expr.kind === 'roadside_sleep');
+          const exprSleepOffsetY = isSleepingSideways ? 6 : 0;
           this.drawWithKnockbackTransform(
             ctx,
             vx,
@@ -15303,20 +16306,90 @@ export class ElariaEngine {
             v.knockbackDuration,
             v.knockbackDirX,
             () => {
-              drawUnifiedVillagerSprite(
-                ctx,
-                vs,
-                vx,
-                vy + 6,
-                this.worldAnimTime,
-                this.season === 'Winter',
-                false,
-                vLod,
-                0,
-                this.season
-              );
+              if (isSleepingSideways) {
+                // Actually recline sprite horizontally along the road edge with grounded shadow
+                const prevAlpha = ctx.globalAlpha;
+                ctx.fillStyle = 'rgba(0,0,0,0.28)';
+                ctx.fillRect(Math.floor(vx - 11), Math.floor(vy + 4), 22, 5);
+                ctx.globalAlpha = prevAlpha;
+                ctx.save();
+                ctx.translate(Math.floor(vx), Math.floor(vy + 5));
+                ctx.rotate(v.dir === 'left' ? -Math.PI * 0.46 : Math.PI * 0.46);
+                vs.moving = false;
+                drawUnifiedVillagerSprite(
+                  ctx,
+                  vs,
+                  0,
+                  4,
+                  this.worldAnimTime,
+                  this.season === 'Winter',
+                  false,
+                  vLod,
+                  0,
+                  this.season
+                );
+                ctx.restore();
+              } else {
+                drawUnifiedVillagerSprite(
+                  ctx,
+                  vs,
+                  vx,
+                  vy + 6 + exprBounceY + exprSleepOffsetY,
+                  this.worldAnimTime,
+                  this.season === 'Winter',
+                  false,
+                  vLod,
+                  0,
+                  this.season
+                );
+              }
             }
           );
+          // Crisp lightweight micro-icons for calm NPC expressions (integer Math.floor, zero heavy text!)
+          if (calmExpr && vDistSq < 280 * 280) {
+            const ix = Math.floor(vx);
+            const iy = Math.floor(vy - 24 + exprBounceY + exprSleepOffsetY);
+            if (expr.kind === 'roadside_sleep') {
+              // Floating pixel Zzz
+              const zFloat = Math.floor((this.worldAnimTime * 6 + v.animTime) % 10);
+              ctx.fillStyle = '#dce8ff';
+              ctx.fillRect(ix + 5, iy - zFloat, 4, 1);
+              ctx.fillRect(ix + 7, iy - zFloat + 1, 2, 1);
+              ctx.fillRect(ix + 5, iy - zFloat + 2, 4, 1);
+              ctx.fillRect(ix + 10, iy - Math.floor((zFloat + 4) % 10) - 2, 3, 1);
+              ctx.fillRect(ix + 11, iy - Math.floor((zFloat + 4) % 10) - 1, 1, 1);
+              ctx.fillRect(ix + 10, iy - Math.floor((zFloat + 4) % 10), 3, 1);
+            } else if (expr.kind === 'angry_argue') {
+              // Tiny crisp pixel 💢 anger mark
+              const pulse = Math.sin(this.worldAnimTime * 10 + v.animTime) > 0 ? 1 : 0;
+              ctx.fillStyle = '#e03e3e';
+              ctx.fillRect(ix + 5, iy - 4 - pulse, 2, 1);
+              ctx.fillRect(ix + 8, iy - 4 - pulse, 2, 1);
+              ctx.fillRect(ix + 4, iy - 2 - pulse, 1, 2);
+              ctx.fillRect(ix + 10, iy - 2 - pulse, 1, 2);
+              ctx.fillStyle = '#ff9999';
+              ctx.fillRect(ix + 6, iy - 3 - pulse, 3, 2);
+            } else if (expr.kind === 'yawn') {
+              // Subtle morning stretch sparkle
+              ctx.fillStyle = '#ffe999';
+              ctx.fillRect(ix + 6, iy - 2, 1, 3);
+              ctx.fillRect(ix + 5, iy - 1, 3, 1);
+            } else if (expr.kind === 'wipe_sweat') {
+              // Tiny falling cyan sweat droplet
+              const drop = Math.floor((this.worldAnimTime * 9 + v.animTime) % 5);
+              ctx.fillStyle = '#7dd3fc';
+              ctx.fillRect(ix + 6, iy + 2 + drop, 2, 2);
+              ctx.fillStyle = '#e0f2fe';
+              ctx.fillRect(ix + 6, iy + 2 + drop, 1, 1);
+            } else if (expr.kind === 'wave') {
+              // Short friendly raised hand wave shimmer
+              const sway = Math.sin(this.worldAnimTime * 14 + v.animTime) > 0 ? 1 : -1;
+              ctx.fillStyle = '#ffd166';
+              ctx.fillRect(ix + 7 + sway, iy + 4, 2, 2);
+              ctx.fillStyle = '#fff5cc';
+              ctx.fillRect(ix + 8 + sway, iy + 1, 1, 2);
+            }
+          }
           const vNearPlayer = vDistSq < 110 * 110;
           const vInViewport =
             vx >= camX + 20 &&
@@ -15643,9 +16716,21 @@ export class ElariaEngine {
         }
         case 'goblin': {
           const g = entry.ref as (typeof this.activeGoblins)[number];
-          const gx = snapRelX(g.x);
-          const gy = snapRelY(g.y);
-          drawGoblinSprite(ctx, g.role, gx, gy + 6, g.phase, g.hurtTimer > 0, g.facingLeft, g.disposition, false);
+          const gx = Math.floor(snapRelX(g.x));
+          const gy = Math.floor(snapRelY(g.y));
+          drawGoblinSprite(
+            ctx,
+            g.role,
+            gx,
+            gy + 6,
+            g.walkAnimTime ?? g.phase,
+            g.hurtTimer > 0,
+            g.facingLeft,
+            g.disposition,
+            true,
+            g.facing,
+            Boolean(g.isMoving)
+          );
           if (g.hp < g.maxHp) {
             const bx = gx - 10;
             const by = gy - 29;
@@ -15661,9 +16746,20 @@ export class ElariaEngine {
         }
         case 'elf': {
           const e = entry.ref as (typeof this.activeElves)[number];
-          const ex = snapRelX(e.x);
-          const ey = snapRelY(e.y);
-          drawElfSprite(ctx, e.faction, e.role, ex, ey + 6, e.phase, e.hurtTimer > 0, e.facingLeft);
+          const ex = Math.floor(snapRelX(e.x));
+          const ey = Math.floor(snapRelY(e.y));
+          drawElfSprite(
+            ctx,
+            e.faction,
+            e.role,
+            ex,
+            ey + 6,
+            e.walkAnimTime ?? e.phase,
+            e.hurtTimer > 0,
+            e.facingLeft,
+            e.facing,
+            Boolean(e.isMoving)
+          );
           if (e.hp < e.maxHp) {
             ctx.fillStyle = '#140f1c';
             ctx.fillRect(ex - 10, ey - 32, 20, 3);
@@ -15773,6 +16869,95 @@ export class ElariaEngine {
           );
           break;
         }
+        case 'black_market_site': {
+          const site = entry.ref as NonNullable<typeof bmRender>['sites'][number];
+          drawBlackMarketSiteProps(ctx, site, this.worldAnimTime, isNight);
+          break;
+        }
+        case 'village_landmark': {
+          const lm = entry.ref as VillageLandmark;
+          const alarmOn = Boolean(this.village.raidActive || this.ecosystem.panicMode || this.bmActiveRaidSiteId);
+          drawVillageLandmark(ctx, lm, this.worldAnimTime, this.minute, isNight, this.season, alarmOn);
+          break;
+        }
+        case 'bm_bandit': {
+          const tb = entry.ref as BlackMarketBanditActor;
+          const bdx = tb.x - interpPx;
+          const bdy = tb.y - interpPy;
+          const near = bdx * bdx + bdy * bdy < 110 * 110;
+          const s = _bmBanditDrawScratch;
+          s.facing = tb.facing ?? (tb.facingLeft ? 'left' : 'right');
+          s.moving = Boolean(tb.isMoving);
+          s.walkPhase = tb.walkAnimTime ?? 0;
+          s.animTime = this.worldAnimTime;
+          s.phaseOffset = tb.phase;
+          s.tunicColor = tb.role === 'broker' ? '#361f33' : '#26202e';
+          s.accentColor = tb.role === 'broker' ? '#b07cf2' : '#8c2238';
+          s.overlayColor = tb.role === 'broker' ? '#5e2b6b' : '#8c2238';
+          s.name = near ? (tb.raidState === 'flee' ? 'KABUR!' : tb.raidState === 'fight' ? 'MELAWAN!' : tb.name) : undefined;
+          drawUnifiedVillagerSprite(
+            ctx,
+            s,
+            snapRelX(tb.x),
+            snapRelY(tb.y) + 3,
+            this.worldAnimTime,
+            false,
+            near,
+            0,
+            0
+          );
+          break;
+        }
+        case 'bm_guard': {
+          const gd = entry.ref as BlackMarketGuardActor;
+          const gdx = gd.x - interpPx;
+          const gdy = gd.y - interpPy;
+          const near = gdx * gdx + gdy * gdy < 120 * 120;
+          const s = _bmGuardDrawScratch;
+          s.facing = gd.facing ?? (gd.facingLeft ? 'left' : 'right');
+          s.moving = Boolean(gd.isMoving);
+          s.walkPhase = gd.walkAnimTime ?? 0;
+          s.animTime = this.worldAnimTime;
+          s.phaseOffset = gd.phase;
+          s.name = near ? 'Guard Razia' : undefined;
+          drawUnifiedVillagerSprite(
+            ctx,
+            s,
+            snapRelX(gd.x),
+            snapRelY(gd.y) + 3,
+            this.worldAnimTime,
+            false,
+            near,
+            0,
+            0
+          );
+          break;
+        }
+        case 'imp_reinf': {
+          const soldier = entry.ref as ImperialReinforcementActor;
+          const sdx = soldier.x - interpPx;
+          const sdy = soldier.y - interpPy;
+          const near = sdx * sdx + sdy * sdy < 160 * 160;
+          const s = _impReinfDrawScratch;
+          s.facing = soldier.facing;
+          s.moving = soldier.isMoving;
+          s.walkPhase = soldier.walkAnimTime;
+          s.animTime = this.worldAnimTime;
+          s.phaseOffset = soldier.phase;
+          s.name = near ? 'Prajurit Kekaisaran' : undefined;
+          drawUnifiedVillagerSprite(
+            ctx,
+            s,
+            snapRelX(soldier.x),
+            snapRelY(soldier.y) + 3,
+            this.worldAnimTime,
+            false,
+            near,
+            0,
+            0
+          );
+          break;
+        }
       }
     }
 
@@ -15809,6 +16994,38 @@ export class ElariaEngine {
         }
         ctx.globalAlpha = prevAlpha;
       }
+    }
+
+    // Pooled thin wheel dust puffs behind moving caravans (integer Math.floor, viewport culled)
+    {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.fillStyle = '#d4be96';
+      for (let pi = 0; pi < this.caravanDustPool.length; pi++) {
+        const p = this.caravanDustPool[pi];
+        if (!p.active) continue;
+        if (p.x < camX - 24 || p.x > camX + viewWWorld + 24 || p.y < camY - 24 || p.y > camY + viewHWorld + 24) continue;
+        const fade = Math.max(0, Math.min(1, p.life / p.maxLife));
+        ctx.globalAlpha = 0.55 * fade;
+        const sz = fade < 0.45 ? 3 : 2;
+        ctx.fillRect(Math.floor(p.x), Math.floor(p.y), sz, sz);
+      }
+      ctx.globalAlpha = prevAlpha;
+    }
+
+    // Pooled Dragon fire, ember & smoke particles (integer Math.floor, viewport culled, zero GC)
+    {
+      const prevAlpha = ctx.globalAlpha;
+      for (let pi = 0; pi < this.dragonFirePool.length; pi++) {
+        const p = this.dragonFirePool[pi];
+        if (!p.active) continue;
+        if (p.x < camX - 24 || p.x > camX + viewWWorld + 24 || p.y < camY - 24 || p.y > camY + viewHWorld + 24) continue;
+        const fade = Math.max(0, Math.min(1, p.life / p.maxLife));
+        ctx.globalAlpha = (p.kind === 2 ? 0.42 : 0.85) * fade;
+        ctx.fillStyle = p.kind === 0 ? (fade > 0.55 ? '#fde047' : '#f97316') : p.kind === 1 ? '#fb923c' : '#57534e';
+        const sz = p.kind === 2 ? 4 : p.kind === 0 ? 3 : 2;
+        ctx.fillRect(Math.floor(p.x), Math.floor(p.y), sz, sz);
+      }
+      ctx.globalAlpha = prevAlpha;
     }
 
     // Dynamic Ecosystem layer (zero per-frame array/closure allocations + strict viewport culling)
@@ -15857,22 +17074,13 @@ export class ElariaEngine {
       drawDragonSprite(ctx, d, snapRelX(dWx), snapRelY(dWy), this.worldAnimTime, false);
     }
 
-    // Black Market sites & personal hideout (strict viewport culling)
+    // Personal Hideout (strict viewport culling; Black Market stalls are Y-sorted in renderQueue above)
     const bmRender = this.ecosystem.blackMarket;
-    if (bmRender) {
-      for (let bi = 0; bi < bmRender.sites.length; bi++) {
-        const s = bmRender.sites[bi];
-        const bx = (s.mapTx + 0.5) * TILE_SIZE;
-        const by = (s.mapTy + 0.5) * TILE_SIZE;
-        if (bx < camX - 120 || bx > camX + viewWWorld + 120 || by < camY - 120 || by > camY + viewHWorld + 120) continue;
-        drawBlackMarketSiteProps(ctx, s, this.worldAnimTime);
-      }
-      if (bmRender.network.hideoutLevel > 0) {
-        const hx = (bmRender.network.hideoutTx + 0.5) * TILE_SIZE;
-        const hy = (bmRender.network.hideoutTy + 0.5) * TILE_SIZE;
-        if (hx >= camX - 120 && hx <= camX + viewWWorld + 120 && hy >= camY - 120 && hy <= camY + viewHWorld + 120) {
-          drawHideoutProps(ctx, bmRender.network.hideoutTx, bmRender.network.hideoutTy, bmRender.network.hideoutLevel);
-        }
+    if (bmRender && bmRender.network.hideoutLevel > 0) {
+      const hx = (bmRender.network.hideoutTx + 0.5) * TILE_SIZE;
+      const hy = (bmRender.network.hideoutTy + 0.5) * TILE_SIZE;
+      if (hx >= camX - 120 && hx <= camX + viewWWorld + 120 && hy >= camY - 120 && hy <= camY + viewHWorld + 120) {
+        drawHideoutProps(ctx, bmRender.network.hideoutTx, bmRender.network.hideoutTy, bmRender.network.hideoutLevel);
       }
     }
 
@@ -17499,6 +18707,90 @@ export class ElariaEngine {
     }
   }
 
+  /** Picks a clear stationary waypoint near a camp/settlement station (mirrors calm village NPC wandering). */
+  private pickStationWaypoint(baseX: number, baseY: number, rx: number, ry: number): { x: number; y: number } {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const wx = baseX + (Math.random() - 0.5) * 2 * rx;
+      const wy = baseY + (Math.random() - 0.5) * 2 * ry;
+      if (!this.isNavBlockedAt(wx, wy)) return { x: wx, y: wy };
+    }
+    return { x: baseX, y: baseY };
+  }
+
+  /**
+   * Hysteresis-guarded 4-way facing & walk-cycle phase advance (prevents left/right flipping
+   * near targets or 45-degree diagonals while keeping exact village NPC walk rhythm).
+   */
+  private stepStableNpcWalkAnim(
+    entity: {
+      facing?: Direction;
+      facingLeft: boolean;
+      facingHold?: number;
+      walkAnimTime?: number;
+      isMoving?: boolean;
+      lastAnimX?: number;
+      lastAnimY?: number;
+      phase: number;
+    },
+    x: number,
+    y: number,
+    safeDt: number,
+    allowMove: boolean
+  ): void {
+    const prevX = entity.lastAnimX;
+    const prevY = entity.lastAnimY;
+    entity.lastAnimX = x;
+    entity.lastAnimY = y;
+
+    if (entity.facingHold && entity.facingHold > 0) {
+      entity.facingHold = Math.max(0, entity.facingHold - safeDt);
+    }
+
+    if (prevX === undefined || prevY === undefined) {
+      if (!entity.facing) entity.facing = entity.facingLeft ? 'left' : 'right';
+      entity.isMoving = false;
+      entity.phase = entity.walkAnimTime ?? 0;
+      return;
+    }
+
+    const dx = x - prevX;
+    const dy = y - prevY;
+    const distSq = dx * dx + dy * dy;
+    const moveThresh = Math.max(0.08, NPC_WALK_MOVE_THRESHOLD * (safeDt > 0 ? Math.min(1, safeDt / 0.05) : 1) * 0.85);
+
+    if (!allowMove || distSq <= moveThresh * moveThresh || distSq >= 42 * 42) {
+      entity.isMoving = false;
+      entity.phase = entity.walkAnimTime ?? 0;
+      return;
+    }
+
+    const cur: Direction = entity.facing ?? (entity.facingLeft ? 'left' : 'right');
+    const adx = dx < 0 ? -dx : dx;
+    const ady = dy < 0 ? -dy : dy;
+    let next: Direction = cur;
+    if (cur === 'left' || cur === 'right') {
+      if (ady > adx * 1.3) next = dy < 0 ? 'up' : 'down';
+      else if (adx > 0.14) next = dx < 0 ? 'left' : 'right';
+    } else {
+      if (adx > ady * 1.3) next = dx < 0 ? 'left' : 'right';
+      else if (ady > 0.14) next = dy < 0 ? 'up' : 'down';
+    }
+
+    if (next !== cur && (!entity.facingHold || entity.facingHold <= 0)) {
+      entity.facing = next;
+      entity.facingHold = 0.24;
+    } else if (!entity.facing) {
+      entity.facing = next;
+    }
+
+    if (entity.facing === 'left') entity.facingLeft = true;
+    else if (entity.facing === 'right') entity.facingLeft = false;
+
+    entity.walkAnimTime = ((entity.walkAnimTime ?? 0) + safeDt * NPC_WALK_PHASE_SPEED) % (Math.PI * 200);
+    entity.phase = entity.walkAnimTime;
+    entity.isMoving = true;
+  }
+
   private updateActiveGoblins(dt: number): void {
     const tribes = this.ecosystem.goblinTribes;
     // 1. Spawn/despawn camp defenders on a 0.5s interval (zero per-frame allocations!)
@@ -17704,49 +18996,95 @@ export class ElariaEngine {
         goalY = this.player.y;
         moveSpeed = 62;
       } else if (tribe) {
-        // Daily settlement routine tied to real village structures!
+        // Calm stationary waypoint routine matching village NPCs (no continuous sine-wave jitter!)
         const layout = getCachedGoblinLayout(tribe);
-        if (isNightNow && g.role !== 'guard' && g.role !== 'scout') {
-          const ang = this.worldAnimTime * 0.25 + g.id * 1.4;
-          goalX = homeX + Math.cos(ang) * 32;
-          goalY = homeY + Math.sin(ang) * 24;
-          moveSpeed = 24;
+        const safeRoutineDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+        if (g.waitTimer && g.waitTimer > 0) {
+          g.waitTimer = Math.max(0, g.waitTimer - safeRoutineDt);
+          goalX = g.x;
+          goalY = g.y;
+          moveSpeed = 0;
         } else {
-          const st =
-            g.role === 'chief'
-              ? layout.stations.chief
-              : g.role === 'guard'
-                ? layout.stations.gate
-                : g.role === 'builder'
-                  ? layout.stations.workshop
-                  : g.role === 'trader'
-                    ? layout.stations.market ?? layout.stations.storage
-                    : g.role === 'hunter'
-                      ? layout.stations.mine
-                      : g.role === 'warrior'
-                        ? layout.stations.training
-                        : layout.stations.tower;
-          const swayX = Math.sin(this.worldAnimTime * 0.45 + g.id * 1.7) * 18;
-          const swayY = Math.cos(this.worldAnimTime * 0.4 + g.id * 2.1) * 14;
-          goalX = homeX + st.dx + swayX;
-          goalY = homeY + st.dy + swayY;
-          moveSpeed = g.role === 'guard' || g.role === 'scout' ? 36 : 26;
+          let anchorX = homeX;
+          let anchorY = homeY;
+          let rx = 28;
+          let ry = 22;
+          if (isNightNow && g.role !== 'guard' && g.role !== 'scout') {
+            rx = 30;
+            ry = 22;
+          } else {
+            const st =
+              g.role === 'chief'
+                ? layout.stations.chief
+                : g.role === 'guard'
+                  ? layout.stations.gate
+                  : g.role === 'builder'
+                    ? layout.stations.workshop
+                    : g.role === 'trader'
+                      ? layout.stations.market ?? layout.stations.storage
+                      : g.role === 'hunter'
+                        ? layout.stations.mine
+                        : g.role === 'warrior'
+                          ? layout.stations.training
+                          : layout.stations.tower;
+            anchorX = homeX + st.dx;
+            anchorY = homeY + st.dy;
+            rx = g.role === 'guard' ? 18 : 26;
+            ry = g.role === 'guard' ? 12 : 20;
+          }
+          if (
+            g.goalX === undefined ||
+            g.goalY === undefined ||
+            (g.goalX - g.x) * (g.goalX - g.x) + (g.goalY - g.y) * (g.goalY - g.y) <= 100
+          ) {
+            const wp = this.pickStationWaypoint(anchorX, anchorY, rx, ry);
+            g.goalX = wp.x;
+            g.goalY = wp.y;
+            g.waitTimer = 1.8 + Math.random() * 2.4;
+            goalX = g.x;
+            goalY = g.y;
+            moveSpeed = 0;
+          } else {
+            goalX = g.goalX;
+            goalY = g.goalY;
+            moveSpeed = g.role === 'guard' || g.role === 'scout' ? 36 : 32;
+          }
         }
       }
 
+      const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
       const dx = goalX - g.x;
       const dy = goalY - g.y;
       const distSq = dx * dx + dy * dy;
-      if (distSq > 36) {
-        const dist = Math.sqrt(distSq);
-        g.x += (dx / dist) * moveSpeed * dt + g.vx * dt;
-        g.y += (dy / dist) * moveSpeed * dt + g.vy * dt;
-        g.facingLeft = dx < 0;
-        g.phase += dt;
-      } else {
-        g.x += g.vx * dt;
-        g.y += g.vy * dt;
+      const stopSq = g.isRaider || g.disposition === 'aggressive' ? 24 * 24 : 100;
+      const wantsMove = moveSpeed > 0 && distSq > stopSq;
+      if (wantsMove) {
+        const prevGx = g.x;
+        const prevGy = g.y;
+        moveSmoothWithSteering(g, goalX, goalY, moveSpeed, safeDt, {
+          isSolidAt: (wx, wy) => this.isNavBlockedAt(wx, wy),
+          isRoadAt: (wx, wy) => this.isRoadTileAt(wx, wy),
+          lookAhead: 22,
+        });
+        // If blocked against an obstacle while wandering, pause calmly instead of vibrating
+        if (
+          !g.isRaider &&
+          !g.fleeing &&
+          g.disposition !== 'aggressive' &&
+          (g.x - prevGx) * (g.x - prevGx) + (g.y - prevGy) * (g.y - prevGy) < 0.0025
+        ) {
+          g.goalX = undefined;
+          g.goalY = undefined;
+          g.waitTimer = 1.4 + Math.random() * 1.6;
+        }
       }
+      if (g.vx !== 0 || g.vy !== 0) {
+        const kx = g.x + g.vx * safeDt;
+        const ky = g.y + g.vy * safeDt;
+        if (!this.isNavBlockedAt(kx, g.y)) g.x = kx;
+        if (!this.isNavBlockedAt(g.x, ky)) g.y = ky;
+      }
+      this.stepStableNpcWalkAnim(g, g.x, g.y, safeDt, wantsMove);
 
       if (!g.fleeing && (g.isRaider || g.disposition === 'aggressive') && pDistSq < 26 * 26 && g.attackCooldown <= 0 && this.player.invulnTimer <= 0) {
         g.attackCooldown = 1.15;
@@ -18350,10 +19688,32 @@ export class ElariaEngine {
           continue;
         }
       } else if (e.isAlliedAid) {
-        // High Elf allies patrol Elaria Village & attack hostile raiders/monsters
-        goalX = vilX + Math.cos(this.worldAnimTime * 0.4 + e.id) * 90;
-        goalY = vilY + Math.sin(this.worldAnimTime * 0.4 + e.id) * 72;
-        spd = 66;
+        // High Elf allies patrol Elaria Village calmly & attack hostile raiders/monsters
+        const safePatrolDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+        if (
+          e.goalX === undefined ||
+          e.goalY === undefined ||
+          (e.goalX - e.x) * (e.goalX - e.x) + (e.goalY - e.y) * (e.goalY - e.y) <= 100
+        ) {
+          if (e.waitTimer && e.waitTimer > 0) {
+            e.waitTimer = Math.max(0, e.waitTimer - safePatrolDt);
+            goalX = e.x;
+            goalY = e.y;
+            spd = 0;
+          } else {
+            const wp = this.pickStationWaypoint(vilX, vilY, 88, 68);
+            e.goalX = wp.x;
+            e.goalY = wp.y;
+            e.waitTimer = 1.6 + Math.random() * 2.0;
+            goalX = e.x;
+            goalY = e.y;
+            spd = 0;
+          }
+        } else {
+          goalX = e.goalX;
+          goalY = e.goalY;
+          spd = 36;
+        }
         let hitTarget = false;
         for (let oi = this.activeElves.length - 1; oi >= 0; oi--) {
           const o = this.activeElves[oi];
@@ -18362,6 +19722,7 @@ export class ElariaEngine {
           if (dSq < 280 * 280) {
             goalX = o.x;
             goalY = o.y;
+            spd = 66;
             hitTarget = true;
             if (dSq < 36 * 36 && e.attackCooldown <= 0) {
               e.attackCooldown = 1.0;
@@ -18460,29 +19821,79 @@ export class ElariaEngine {
           goalY = this.player.y;
           spd = 60;
         } else {
-          const layout = getCachedElfLayout(s);
-          const st = e.role === 'leader' ? layout.stations.palace
-            : e.role === 'guard' ? layout.stations.gate
-              : e.role === 'merchant' ? (layout.stations.blackMarket ?? layout.stations.market)
-                : e.role === 'slaver' ? (layout.stations.prison ?? layout.stations.plaza)
-                  : e.role === 'warrior' ? layout.stations.barracks
-                    : layout.stations.guardPost;
-          goalX = homeX + st.dx + Math.sin(this.worldAnimTime * 0.4 + e.id * 1.5) * 16;
-          goalY = homeY + st.dy + Math.cos(this.worldAnimTime * 0.35 + e.id * 1.9) * 12;
-          spd = 28;
+          // Calm stationary waypoint routine matching village NPCs (no continuous sine-wave jitter!)
+          const safeRoutineDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+          if (e.waitTimer && e.waitTimer > 0) {
+            e.waitTimer = Math.max(0, e.waitTimer - safeRoutineDt);
+            goalX = e.x;
+            goalY = e.y;
+            spd = 0;
+          } else {
+            const layout = getCachedElfLayout(s);
+            const st = e.role === 'leader' ? layout.stations.palace
+              : e.role === 'guard' ? layout.stations.gate
+                : e.role === 'merchant' ? (layout.stations.blackMarket ?? layout.stations.market)
+                  : e.role === 'slaver' ? (layout.stations.prison ?? layout.stations.plaza)
+                    : e.role === 'warrior' ? layout.stations.barracks
+                      : layout.stations.guardPost;
+            const anchorX = homeX + st.dx;
+            const anchorY = homeY + st.dy;
+            if (
+              e.goalX === undefined ||
+              e.goalY === undefined ||
+              (e.goalX - e.x) * (e.goalX - e.x) + (e.goalY - e.y) * (e.goalY - e.y) <= 100
+            ) {
+              const rx = e.role === 'guard' ? 18 : 26;
+              const ry = e.role === 'guard' ? 12 : 20;
+              const wp = this.pickStationWaypoint(anchorX, anchorY, rx, ry);
+              e.goalX = wp.x;
+              e.goalY = wp.y;
+              e.waitTimer = 1.9 + Math.random() * 2.5;
+              goalX = e.x;
+              goalY = e.y;
+              spd = 0;
+            } else {
+              goalX = e.goalX;
+              goalY = e.goalY;
+              spd = e.role === 'guard' || e.role === 'scout' ? 36 : 32;
+            }
+          }
         }
       }
 
+      const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
       const dx = goalX - e.x;
       const dy = goalY - e.y;
       const dSq = dx * dx + dy * dy;
-      if (dSq > 36) {
-        const d = Math.sqrt(dSq);
-        e.x += (dx / d) * spd * dt + e.vx * dt;
-        e.y += (dy / d) * spd * dt + e.vy * dt;
-        e.facingLeft = dx < 0;
-        e.phase += dt;
+      const isHostileChase = e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war';
+      const stopSq = isHostileChase && !e.fleeing ? 24 * 24 : 100;
+      const wantsMove = spd > 0 && dSq > stopSq;
+      if (wantsMove) {
+        const prevEx = e.x;
+        const prevEy = e.y;
+        moveSmoothWithSteering(e, goalX, goalY, spd, safeDt, {
+          isSolidAt: (wx, wy) => this.isNavBlockedAt(wx, wy),
+          isRoadAt: (wx, wy) => this.isRoadTileAt(wx, wy),
+          lookAhead: 22,
+        });
+        if (
+          !e.isRaider &&
+          !e.fleeing &&
+          !isHostileChase &&
+          (e.x - prevEx) * (e.x - prevEx) + (e.y - prevEy) * (e.y - prevEy) < 0.0025
+        ) {
+          e.goalX = undefined;
+          e.goalY = undefined;
+          e.waitTimer = 1.5 + Math.random() * 1.6;
+        }
       }
+      if (e.vx !== 0 || e.vy !== 0) {
+        const kx = e.x + e.vx * safeDt;
+        const ky = e.y + e.vy * safeDt;
+        if (!this.isNavBlockedAt(kx, e.y)) e.x = kx;
+        if (!this.isNavBlockedAt(e.x, ky)) e.y = ky;
+      }
+      this.stepStableNpcWalkAnim(e, e.x, e.y, safeDt, wantsMove);
 
       if (!e.fleeing && !e.isAlliedAid && (e.isRaider || e.diplomacy === 'hostile' || e.diplomacy === 'at_war') && pDistSq < 26 * 26 && e.attackCooldown <= 0 && this.player.invulnTimer <= 0) {
         e.attackCooldown = 1.15;
@@ -18496,18 +19907,150 @@ export class ElariaEngine {
     }
   }
 
-  private updateDragonCombatAndDisasters(_dt: number): void {
+  private spawnDragonFireParticle(x: number, y: number, vx: number, vy: number, maxLife: number, kind: 0 | 1 | 2): void {
+    for (let i = 0; i < this.dragonFirePool.length; i++) {
+      const p = this.dragonFirePool[i];
+      if (!p.active) {
+        p.active = true;
+        p.x = x;
+        p.y = y;
+        p.vx = vx;
+        p.vy = vy;
+        p.life = maxLife;
+        p.maxLife = maxLife;
+        p.kind = kind;
+        return;
+      }
+    }
+  }
+
+  private applyDefenderDamageToDragon(d: DragonEntity, dmg: number, color: string): void {
+    if (d.hp <= 0 || d.state === 'dead') return;
+    d.hp -= dmg;
+    const dx = (d.tx + 0.5) * TILE_SIZE;
+    const dy = (d.ty + 0.5) * TILE_SIZE;
+    if ((dx - this.player.x) ** 2 + (dy - this.player.y) ** 2 < 520 * 520) {
+      this.spawnFloatingText(dx, dy - 38, `-${dmg}`, color);
+    }
+    if (d.hp <= 0) {
+      d.hp = 0;
+      d.state = 'dead';
+      d.respawnDay = this.day + 10;
+      if (this.ecosystem.activeDragonDisasterId === d.id) this.ecosystem.activeDragonDisasterId = null;
+      const lw = this.ensureLivingWorld();
+      const honor = grantImperialHonorAward(lw, `${d.id}_g${d.generation}`, d.name, 'dragon', this.day);
+      if (honor.awarded) {
+        this.player.coins += honor.rewardGold;
+        this.addItem(honor.bonusItem, 1, false);
+        this.showBanner('achievement', `${d.name} Dipukul Mundur!`, `Penjaga Desa & Prajurit Kekaisaran melindungi Elaria! (+${honor.rewardGold}g)`);
+      } else {
+        this.showToast(`${d.name} tumbang berkat bantuan Penjaga Desa & Prajurit Kekaisaran!`);
+      }
+      sound.playAchievement();
+    }
+  }
+
+  private spawnImperialReinforcements(dragonX: number, dragonY: number): void {
+    if (this.imperialReinforcements.length >= 4 || this.impReinfCooldown > 0) return;
+    const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    const spawnBaseX = vilX + (dragonX >= vilX ? -120 : 120);
+    const spawnBaseY = vilY + 32;
+    const needed = 4 - this.imperialReinforcements.length;
+    for (let i = 0; i < needed; i++) {
+      const ox = (i % 2) * 24 - 12;
+      const oy = Math.floor(i / 2) * 22 - 11;
+      const sx = spawnBaseX + ox;
+      const sy = spawnBaseY + oy;
+      this.imperialReinforcements.push({
+        id: this.nextImpReinfId++,
+        x: sx,
+        y: sy,
+        homeX: sx,
+        homeY: sy,
+        facing: dragonX >= sx ? 'right' : 'left',
+        isMoving: false,
+        walkAnimTime: i * 1.1,
+        phase: i * 0.85,
+        hp: 150,
+        maxHp: 150,
+        atkCd: 0.4 + i * 0.15,
+        retreating: false,
+        sideBias: i % 2 === 0 ? 1 : -1,
+      });
+    }
+    this.impReinfCooldown = 20;
+    this.showBanner('rare', 'BANTUAN KEKAISARAN!', 'Prajurit Kekaisaran tiba untuk membantu melawan Naga di desa!');
+  }
+
+  private updateDragonCombatAndDisasters(dt: number): void {
+    const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+    if (this.impReinfCooldown > 0) this.impReinfCooldown = Math.max(0, this.impReinfCooldown - safeDt);
+
+    // 1. Step pooled fire/ember/smoke particles
+    for (let pi = 0; pi < this.dragonFirePool.length; pi++) {
+      const p = this.dragonFirePool[pi];
+      if (!p.active) continue;
+      p.life -= safeDt;
+      if (p.life <= 0) {
+        p.active = false;
+        continue;
+      }
+      p.x += p.vx * safeDt;
+      p.y += p.vy * safeDt;
+    }
+
+    // 2. Step burning village building timers & emit occasional pooled embers
+    if (this.buildingBurnTimers.size > 0) {
+      for (const [bId, rem] of this.buildingBurnTimers) {
+        const nextRem = rem - safeDt;
+        if (nextRem <= 0) {
+          this.buildingBurnTimers.delete(bId);
+          continue;
+        }
+        this.buildingBurnTimers.set(bId, nextRem);
+        if (Math.random() < safeDt * 4.5) {
+          const b = this.village.buildings.find((x) => x.id === bId);
+          if (b) {
+            const bx = (b.tx + 0.5) * TILE_SIZE + (Math.random() - 0.5) * 20;
+            const by = (b.ty + 0.1) * TILE_SIZE - 8;
+            this.spawnDragonFireParticle(bx, by, (Math.random() - 0.5) * 14, -18 - Math.random() * 14, 0.55 + Math.random() * 0.35, Math.random() < 0.35 ? 2 : 1);
+          }
+        }
+      }
+    }
+
+    // 3. Decrement villager guard cooldowns vs dragon
+    if (this.dragonGuardAtkMap.size > 0) {
+      for (const [gid, cd] of this.dragonGuardAtkMap) {
+        if (cd - safeDt <= 0) this.dragonGuardAtkMap.delete(gid);
+        else this.dragonGuardAtkMap.set(gid, cd - safeDt);
+      }
+    }
+
     const dragons = this.ecosystem.dragons;
     const activeId = this.ecosystem.activeDragonDisasterId;
     const MAX_SQ = 1100 * 1100;
-    let vilX = -1;
-    let vilY = -1;
+    const vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
+    const vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
+    let villageThreatDragon: DragonEntity | null = null;
+    let villageThreatDistSq = 340 * 340;
+
     for (let di = 0; di < dragons.length; di++) {
       const d = dragons[di];
-      if (d.state !== 'attacking' || d.attackCooldown > 0 || d.abilities.length === 0) continue;
-      const isDisaster = activeId === d.id;
+      if (d.state !== 'attacking' || d.hp <= 0) continue;
       const dWx = (d.tx + 0.5) * TILE_SIZE;
       const dWy = (d.ty + 0.5) * TILE_SIZE;
+      const vdxCheck = dWx - vilX;
+      const vdyCheck = dWy - vilY;
+      const vDistSq = vdxCheck * vdxCheck + vdyCheck * vdyCheck;
+      if (vDistSq < villageThreatDistSq) {
+        villageThreatDistSq = vDistSq;
+        villageThreatDragon = d;
+      }
+
+      if (d.attackCooldown > 0 || d.abilities.length === 0) continue;
+      const isDisaster = activeId === d.id;
       const pdx = dWx - this.player.x;
       const pdy = dWy - this.player.y;
       const pDistSq = pdx * pdx + pdy * pdy;
@@ -18533,20 +20076,45 @@ export class ElariaEngine {
         if (taken > 0) sound.playHit();
         if (this.player.hp <= 0) this.handleFaint('dragon');
       }
-      if (vilX < 0) {
-        vilX = (this.village.centerTx + 0.5) * TILE_SIZE;
-        vilY = (this.village.centerTy + 0.5) * TILE_SIZE;
-      }
-      const vdx = dWx - vilX;
-      const vdy = dWy - vilY;
-      if (vdx * vdx + vdy * vdy < 260 * 260) {
+      if (vDistSq < 280 * 280) {
+        // Ignite nearby village houses & damage them
         for (let bi = 0; bi < this.village.buildings.length; bi++) {
           const b = this.village.buildings[bi];
           if (b.stage < 4) continue;
-          const bdx = (b.tx + 0.5) * TILE_SIZE - dWx;
-          const bdy = (b.ty + 0.5) * TILE_SIZE - dWy;
-          if (bdx * bdx + bdy * bdy < 160 * 160) {
+          const bx = (b.tx + 0.5) * TILE_SIZE;
+          const by = (b.ty + 0.5) * TILE_SIZE;
+          const bdx = bx - dWx;
+          const bdy = by - dWy;
+          if (bdx * bdx + bdy * bdy < 165 * 165) {
             b.hp = Math.max(5, b.hp - 18);
+            const curBurn = this.buildingBurnTimers.get(b.id) ?? 0;
+            this.buildingBurnTimers.set(b.id, Math.min(18, curBurn + 9));
+            for (let k = 0; k < 4; k++) {
+              this.spawnDragonFireParticle(bx + (Math.random() - 0.5) * 20, by - 16, (Math.random() - 0.5) * 26, -24 - Math.random() * 20, 0.5 + Math.random() * 0.35, 0);
+            }
+          }
+        }
+        // Damage nearby road tiles & re-bake ONLY the affected chunk(s)
+        const mask = this.roadMaskCache;
+        if (mask) {
+          const map = this.ensureRoadConditionMap();
+          const ww = this.world.width;
+          const wh = this.world.height;
+          let damagedTiles = 0;
+          for (let dyR = -3; dyR <= 3 && damagedTiles < 3; dyR++) {
+            for (let dxR = -3; dxR <= 3 && damagedTiles < 3; dxR++) {
+              const rtx = Math.floor(d.tx) + dxR;
+              const rty = Math.floor(d.ty) + dyR;
+              if (rtx < 2 || rty < 2 || rtx >= ww - 2 || rty >= wh - 2) continue;
+              const rIdx = rty * ww + rtx;
+              if (mask[rIdx] !== 1 || map[rIdx] !== 0) continue;
+              const rt = this.world.tiles[rIdx];
+              if (rt === TileType.WATER || rt === TileType.DEEP_WATER || rt === TileType.BRIDGE) continue;
+              map[rIdx] = 1;
+              this.roadConditionCount++;
+              this.chunks.invalidateRoadConditionTile(rtx, rty);
+              damagedTiles++;
+            }
           }
         }
         if (ab === 'fire_breath') {
@@ -18575,6 +20143,112 @@ export class ElariaEngine {
         const adx = a.x - dWx;
         const ady = a.y - dWy;
         if (adx * adx + ady * ady < 210 * 210) a.fleeTimer = 5;
+      }
+    }
+
+    // 4. Guards, Village Guardians & Imperial Reinforcements actively fight attacking Dragons!
+    const navPaddedFn = (wx: number, wy: number) => this.isNavBlockedPaddedAt(wx, wy);
+    if (villageThreatDragon) {
+      const td = villageThreatDragon;
+      const tdx = (td.tx + 0.5) * TILE_SIZE;
+      const tdy = (td.ty + 0.5) * TILE_SIZE;
+      this.spawnImperialReinforcements(tdx, tdy);
+
+      // Village Guards automatically target & attack the Dragon
+      for (let vi = 0; vi < this.village.villagers.length; vi++) {
+        const v = this.village.villagers[vi];
+        if (v.profession !== 'guard' || v.surrendered || v.sheltered || v.isIndoors || this.abductedVillagerIds.has(v.id)) continue;
+        v.activity = 'defending';
+        v.targetX = tdx;
+        v.targetY = tdy;
+        const dSq = (tdx - v.x) ** 2 + (tdy - v.y) ** 2;
+        if (dSq > 44 * 44) {
+          moveSmoothWithSteering(v, tdx, tdy, 52, safeDt, { isSolidAt: navPaddedFn, lookAhead: 20 });
+          v.dir = Math.abs(tdx - v.x) > Math.abs(tdy - v.y) ? (tdx < v.x ? 'left' : 'right') : (tdy < v.y ? 'up' : 'down');
+        }
+        if (dSq <= 68 * 68 && !this.dragonGuardAtkMap.has(v.id)) {
+          this.dragonGuardAtkMap.set(v.id, 1.15);
+          this.applyDefenderDamageToDragon(td, 16 + this.village.level * 2, '#ffd97d');
+        }
+      }
+
+      // Village Guardians (Sentinels) strike the attacking Dragon
+      for (let gi = 0; gi < this.village.guardians.length; gi++) {
+        const g = this.village.guardians[gi];
+        const dSq = (tdx - g.x) ** 2 + (tdy - g.y) ** 2;
+        if (dSq > 46 * 46) {
+          moveSmoothWithSteering(g, tdx, tdy, 36, safeDt, { isSolidAt: navPaddedFn, lookAhead: 20 });
+        }
+        if (dSq <= 74 * 74 && g.attackCooldown <= 0) {
+          g.attackCooldown = 2.0;
+          g.slamTimer = 0.55;
+          g.slamX = g.x;
+          g.slamY = g.y;
+          this.applyDefenderDamageToDragon(td, 38, '#a5f3fc');
+        }
+      }
+    }
+
+    // 5. Step Imperial Reinforcements (NPC 4-way walk cycle, full collision, zero tile jumps)
+    for (let ri = this.imperialReinforcements.length - 1; ri >= 0; ri--) {
+      const soldier = this.imperialReinforcements[ri];
+      if (soldier.atkCd > 0) soldier.atkCd -= safeDt;
+      if (villageThreatDragon && villageThreatDragon.hp > 0 && villageThreatDragon.state === 'attacking') {
+        soldier.retreating = false;
+        const tdx = (villageThreatDragon.tx + 0.5) * TILE_SIZE;
+        const tdy = (villageThreatDragon.ty + 0.5) * TILE_SIZE;
+        const distSq = (tdx - soldier.x) ** 2 + (tdy - soldier.y) ** 2;
+        if (distSq > 46 * 46) {
+          const ox = soldier.x;
+          const oy = soldier.y;
+          soldier.isMoving = moveSmoothWithSteering(soldier, tdx, tdy, 54, safeDt, {
+            isSolidAt: navPaddedFn,
+            lookAhead: 22,
+            sideBias: soldier.sideBias,
+          });
+          const mx = soldier.x - ox;
+          const my = soldier.y - oy;
+          if (Math.abs(mx) > 0.04 || Math.abs(my) > 0.04) {
+            soldier.facing = Math.abs(mx) > Math.abs(my) ? (mx < 0 ? 'left' : 'right') : (my < 0 ? 'up' : 'down');
+          }
+          if (soldier.isMoving) {
+            soldier.walkAnimTime = (soldier.walkAnimTime + safeDt * NPC_WALK_PHASE_SPEED) % (Math.PI * 200);
+          }
+        } else {
+          soldier.isMoving = false;
+          soldier.facing = Math.abs(tdx - soldier.x) > Math.abs(tdy - soldier.y) ? (tdx < soldier.x ? 'left' : 'right') : (tdy < soldier.y ? 'up' : 'down');
+        }
+        if (distSq <= 74 * 74 && soldier.atkCd <= 0) {
+          soldier.atkCd = 1.05;
+          this.applyDefenderDamageToDragon(villageThreatDragon, 22, '#93c5fd');
+        }
+      } else {
+        soldier.retreating = true;
+        const dxH = soldier.homeX - soldier.x;
+        const dyH = soldier.homeY - soldier.y;
+        const dH = dxH * dxH + dyH * dyH;
+        if (dH <= 26 * 26) {
+          this.imperialReinforcements.splice(ri, 1);
+          continue;
+        }
+        const ox = soldier.x;
+        const oy = soldier.y;
+        soldier.isMoving = moveSmoothWithSteering(soldier, soldier.homeX, soldier.homeY, 48, safeDt, {
+          isSolidAt: navPaddedFn,
+          lookAhead: 22,
+          sideBias: soldier.sideBias,
+        });
+        const mx = soldier.x - ox;
+        const my = soldier.y - oy;
+        if (Math.abs(mx) > 0.04 || Math.abs(my) > 0.04) {
+          soldier.facing = Math.abs(mx) > Math.abs(my) ? (mx < 0 ? 'left' : 'right') : (my < 0 ? 'up' : 'down');
+        }
+        if (soldier.isMoving) {
+          soldier.walkAnimTime = (soldier.walkAnimTime + safeDt * NPC_WALK_PHASE_SPEED) % (Math.PI * 200);
+        } else {
+          // Despawn gracefully if blocked while leaving after the battle
+          this.imperialReinforcements.splice(ri, 1);
+        }
       }
     }
   }
@@ -18810,6 +20484,679 @@ export class ElariaEngine {
     }
     syncCaptivesFromWorld(this.ecosystem.blackMarket, this.ecosystem, this.village.villagers);
     return this.ecosystem.blackMarket;
+  }
+
+  public openBlackMarketSite(siteId: string): void {
+    const bm = this.ensureBlackMarket();
+    const site = bm.sites.find((s) => s.id === siteId);
+    if (!site) return;
+    if (!site.discovered) {
+      site.discovered = true;
+      site.unlocked = true;
+      this.showBanner('rare', 'Pasar Gelap Ditemukan!', site.name);
+      this.ecosystem.events.unshift({
+        id: `bm_disc_${this.day}_${site.id}`,
+        day: this.day,
+        kind: 'black_market_rumor',
+        title: 'Pasar Gelap Ditemukan',
+        detail: `Kamu menemukan ${site.name} yang beroperasi saat malam hari.`,
+        source: 'Pasar Gelap',
+        tx: site.mapTx,
+        ty: site.mapTy,
+      });
+      if (this.ecosystem.events.length > 48) this.ecosystem.events.length = 48;
+    }
+    if (site.raidedCooldownDays > 0) {
+      this.showToast(`${site.name} sedang ditutup akibat razia Guard. Coba kembali besok malam.`);
+    } else if (!isNightHour(this.minute)) {
+      this.showToast('Pasar Gelap ramai saat malam (margin ilegal +35% & risiko razia Guard).');
+    }
+    this.activeBlackMarketSiteId = site.id;
+    this.emitHud();
+  }
+
+  public closeBlackMarketSite(): void {
+    if (!this.activeBlackMarketSiteId) return;
+    this.activeBlackMarketSiteId = null;
+    this.emitHud();
+  }
+
+  private ensureBlackMarketBandits(): void {
+    const bm = this.ecosystem.blackMarket;
+    if (!bm) return;
+    if (this.bmBandits.length > 0) return;
+    const dealerNames = ['Karsa', 'Seno', 'Remo', 'Damar', 'Bara', 'Tomi'];
+    for (let si = 0; si < bm.sites.length; si++) {
+      const s = bm.sites[si];
+      const bx = (s.mapTx + 0.5) * TILE_SIZE;
+      const by = (s.mapTy + 0.5) * TILE_SIZE;
+      const slots: { role: BlackMarketBanditActor['role']; dx: number; dy: number; name: string }[] = [
+        { role: 'broker', dx: 0, dy: 18, name: s.merchant.name },
+        { role: 'dealer', dx: -44, dy: 20, name: dealerNames[(si * 2) % dealerNames.length] },
+        { role: 'lookout', dx: 44, dy: 16, name: dealerNames[(si * 2 + 1) % dealerNames.length] },
+      ];
+      for (let k = 0; k < slots.length; k++) {
+        const sl = slots[k];
+        this.bmBandits.push({
+          id: `bmb_${s.id}_${k}`,
+          siteId: s.id,
+          role: sl.role,
+          name: sl.name,
+          homeX: bx + sl.dx,
+          homeY: by + sl.dy,
+          x: bx + sl.dx,
+          y: by + sl.dy,
+          waitTimer: 1.5 + k * 0.9,
+          hp: sl.role === 'broker' ? 75 : 58,
+          maxHp: sl.role === 'broker' ? 75 : 58,
+          atkCd: 0,
+          raidState: 'calm',
+          facing: 'down',
+          facingLeft: k === 2,
+          walkAnimTime: 0,
+          isMoving: false,
+          phase: (si * 3 + k) * 1.1,
+        });
+      }
+    }
+  }
+
+  private resolveBlackMarketRaid(siteId: string): void {
+    const bm = this.ecosystem.blackMarket;
+    const site = bm?.sites.find((s) => s.id === siteId);
+    if (!bm || !site) {
+      this.bmActiveRaidSiteId = null;
+      return;
+    }
+    site.merchant.fearfulOfGuards = false;
+    let outcomeMsg = '';
+    if (this.bmRaidCaughtCount > 0) {
+      site.raidedCooldownDays = Math.max(1, site.raidedCooldownDays);
+      site.heat = Math.max(5, site.heat - 18);
+      outcomeMsg = `Razia Guard: ${this.bmRaidCaughtCount} bandit ditangkap di ${site.name}; lapak ditutup 1 hari.`;
+      this.ecosystem.events.unshift({
+        id: `bm_raid_${this.day}_${Date.now()}`,
+        day: this.day,
+        kind: 'guard_arrest',
+        title: 'Razia Pasar Gelap',
+        detail: outcomeMsg,
+        source: 'Patroli Guard',
+        tx: site.mapTx,
+        ty: site.mapTy,
+      });
+    } else if (this.bmRaidGuardsDefeated >= 2) {
+      site.heat = Math.min(100, site.heat + 14);
+      outcomeMsg = `Bandit melawan dan memukul mundur patroli Guard di ${site.name}!`;
+      this.ecosystem.events.unshift({
+        id: `bm_raid_${this.day}_${Date.now()}`,
+        day: this.day,
+        kind: 'black_market_raid',
+        title: 'Bentrok Pasar Gelap',
+        detail: outcomeMsg,
+        source: 'Pasar Gelap',
+        tx: site.mapTx,
+        ty: site.mapTy,
+      });
+    } else {
+      outcomeMsg = `Razia malam di ${site.name}: ${this.bmRaidFledCount > 0 ? 'para bandit kabur ke kegelapan!' : 'patroli tidak menemukan bukti.'}`;
+      this.ecosystem.events.unshift({
+        id: `bm_raid_${this.day}_${Date.now()}`,
+        day: this.day,
+        kind: 'black_market_raid',
+        title: 'Patroli Pasar Gelap',
+        detail: outcomeMsg,
+        source: 'Patroli Guard',
+        tx: site.mapTx,
+        ty: site.mapTy,
+      });
+    }
+    if (this.ecosystem.events.length > 48) this.ecosystem.events.length = 48;
+    this.pushCityRumor(outcomeMsg);
+    const sx = (site.mapTx + 0.5) * TILE_SIZE;
+    const sy = (site.mapTy + 0.5) * TILE_SIZE;
+    if (site.discovered || Math.hypot(this.player.x - sx, this.player.y - sy) < 460) {
+      this.showToast(outcomeMsg);
+    }
+    for (let gi = 0; gi < this.bmGuards.length; gi++) {
+      if (this.bmGuards[gi].siteId === siteId) this.bmGuards[gi].mode = 'retreat';
+    }
+    this.bmActiveRaidSiteId = null;
+    this.bmRaidTimer = 0;
+    this.bmRaidCaughtCount = 0;
+    this.bmRaidFledCount = 0;
+    this.bmRaidGuardsDefeated = 0;
+    this.hudSlowCacheDirty = true;
+  }
+
+  private stepVillagerExpressions(safeDt: number, isNight: boolean): void {
+    const panicOrRaid = Boolean(this.village.raidActive || this.ecosystem.panicMode || this.demonRealmState.active);
+    if (panicOrRaid) {
+      if (this.villagerExprMap.size > 0) this.villagerExprMap.clear();
+      return;
+    }
+    const hour = (this.minute % 1440) / 60;
+    const isMorning = hour >= 5.5 && hour <= 9.5;
+    const isWarmMidday = (hour >= 11 && hour <= 15.5) && (this.season === 'Summer' || this.weather === 'clear');
+    const hasHighPrices = (this.village.localEconomy?.shortages?.length ?? 0) > 0;
+    const badMorale =
+      this.village.reputation < 35 ||
+      this.roadConditionCount >= 5 ||
+      hasHighPrices ||
+      this.weather === 'storm' ||
+      this.weather === 'blizzard';
+    const px = this.player.x;
+    const py = this.player.y;
+
+    for (let i = 0; i < this.village.villagers.length; i++) {
+      const v = this.village.villagers[i];
+      if (v.isIndoors || v.sheltered || v.marriedToPlayer || this.abductedVillagerIds.has(v.id)) continue;
+      const dSq = (v.x - px) ** 2 + (v.y - py) ** 2;
+      if (dSq > 380 * 380) continue;
+
+      // Immediately clear expression if villager is stressed, fleeing, angry in combat, or following
+      if (
+        v.panicTimer ||
+        v.isEvacuating ||
+        v.surrendered ||
+        v.angryTimer ||
+        v.activity === 'fleeing' ||
+        v.activity === 'defending' ||
+        v.activity === 'chasing_thief' ||
+        v.followTarget === 'player'
+      ) {
+        const cur = this.villagerExprMap.get(v.id);
+        if (cur && cur.kind !== 'none') cur.kind = 'none';
+        continue;
+      }
+
+      let expr = this.villagerExprMap.get(v.id);
+      if (!expr) {
+        expr = { kind: 'none', timer: 0, cooldown: 1 + Math.random() * 4 };
+        this.villagerExprMap.set(v.id, expr);
+      }
+
+      // Auto-wake roadside sleeper when player walks close
+      if (expr.kind === 'roadside_sleep' && dSq <= 44 * 44) {
+        expr.kind = 'yawn';
+        expr.timer = 1.6;
+        expr.cooldown = 12;
+        continue;
+      }
+
+      if (expr.kind !== 'none') {
+        expr.timer -= safeDt;
+        if (expr.timer <= 0) {
+          expr.kind = 'none';
+          expr.cooldown = 4.5 + Math.random() * 6.5;
+        }
+        continue;
+      }
+
+      expr.cooldown -= safeDt;
+      if (expr.cooldown > 0) continue;
+
+      // Trigger brief friendly wave when calm villager passes near player
+      if (dSq <= 92 * 92 && dSq >= 28 * 28 && !isNight && Math.random() < 0.45) {
+        expr.kind = 'wave';
+        expr.timer = 1.7;
+      } else if (badMorale && v.profession !== 'guard' && Math.random() < 0.48) {
+        expr.kind = 'angry_argue';
+        expr.timer = 3.5;
+      } else if (isMorning && Math.random() < 0.42) {
+        expr.kind = 'yawn';
+        expr.timer = 2.2;
+      } else if (isWarmMidday && Math.random() < 0.4) {
+        expr.kind = 'wipe_sweat';
+        expr.timer = 2.3;
+      } else if (
+        v.lifeStage !== 'infant' &&
+        v.profession !== 'guard' &&
+        ((hour >= 12 && hour <= 16.5) || hour >= 19.5 || hour < 6.5) &&
+        !isVillagerActuallyMoving(v) &&
+        Math.random() < 0.36
+      ) {
+        expr.kind = 'roadside_sleep';
+        expr.timer = 11 + Math.random() * 8;
+      } else {
+        expr.cooldown = 3.5 + Math.random() * 5;
+      }
+    }
+
+    // Calm evening NPC gathering near Kedai Teh Elaria (16:00–02:00, strictly outside PANIC/Raid!)
+    if (hour >= 16 || hour < 2) {
+      const teahouse = this.village.landmarks?.find((l) => l.kind === 'teahouse');
+      if (teahouse) {
+        const thx = (teahouse.tx + 0.5) * TILE_SIZE;
+        const thy = getVillageLandmarkFootY(teahouse) + 18;
+        let gathered = 0;
+        for (let i = 0; i < this.village.villagers.length && gathered < 3; i++) {
+          const v = this.village.villagers[i];
+          if (v.isIndoors || v.marriedToPlayer || v.profession === 'guard' || v.lifeStage === 'infant' || v.panicTimer || v.isEvacuating) continue;
+          const distTh = Math.hypot(v.x - thx, v.y - thy);
+          if (distTh > 44 && distTh < 220) {
+            v.targetX = thx + (gathered - 1) * 24;
+            v.targetY = thy + (gathered % 2) * 10;
+          }
+          gathered++;
+        }
+      }
+    }
+  }
+
+  /**
+   * Bounded O(N) spatial-grid separation pass across ALL outdoor entity types near the player
+   * (villagers, settlement NPCs, Imperial Guards, Official, Hero, Bandits, Goblins, Elves).
+   * Never disturbs player sitting, roadside sleepers, indoors NPCs, PANIC/Raid timers, or aggroToPlayer.
+   */
+  private stepCrossEntitySeparation(safeDt: number): void {
+    if (this.activeInteriorId || this.demonRealmState.active) return;
+    const px = this.player.x;
+    const py = this.player.y;
+    const RANGE_SQ = 420 * 420;
+    const inRange = (x: number, y: number) => (x - px) * (x - px) + (y - py) * (y - py) <= RANGE_SQ;
+
+    beginSeparationPass();
+
+    // 1. Village residents & local guards (skip sleeping / indoors / married / roadside sleepers)
+    for (let i = 0; i < this.village.villagers.length; i++) {
+      const v = this.village.villagers[i];
+      if (
+        v.isIndoors ||
+        v.sheltered ||
+        v.activity === 'sleeping' ||
+        (v.marriedToPlayer && v.livesAtPlayerHome !== false) ||
+        (v.knockbackTimer && v.knockbackTimer > 0) ||
+        this.abductedVillagerIds.has(v.id)
+      ) {
+        continue;
+      }
+      const expr = this.villagerExprMap.get(v.id);
+      if (expr?.kind === 'roadside_sleep') continue;
+      if (!inRange(v.x, v.y)) continue;
+      const isGuard = v.profession === 'guard';
+      registerSeparationActor(v.x, v.y, isGuard ? 22 : 19, isGuard ? 0.65 : 1.0, i, (nx, ny) => {
+        v.x = nx;
+        v.y = ny;
+      });
+    }
+
+    // 2. Living World Settlement NPCs
+    const wPop = this.ecosystem.livingWorld?.worldPopulation;
+    if (wPop) {
+      for (let i = 0; i < wPop.npcs.length; i++) {
+        const n = wPop.npcs[i];
+        if (!n.alive || n.isIndoors || !inRange(n.x, n.y)) continue;
+        registerSeparationActor(n.x, n.y, 19, 1.0, i + 7, (nx, ny) => {
+          n.x = nx;
+          n.y = ny;
+        });
+      }
+    }
+
+    // 3. Imperial Patrols (Guard)
+    const emp = this.ecosystem.empire;
+    if (emp) {
+      for (let i = 0; i < emp.patrols.length; i++) {
+        const p = emp.patrols[i];
+        const wx = (p.tx + 0.5) * TILE_SIZE;
+        const wy = (p.ty + 0.5) * TILE_SIZE;
+        if (!inRange(wx, wy)) continue;
+        registerSeparationActor(wx, wy, 20, 0.7, i + 13, (nx, ny) => {
+          p.tx = nx / TILE_SIZE - 0.5;
+          p.ty = ny / TILE_SIZE - 0.5;
+        });
+      }
+    }
+
+    // 4. Visiting Imperial Official & escort guards
+    const ov = this.officialVisit;
+    if (ov && ov.active && !ov.dead) {
+      if (inRange(ov.x, ov.y)) {
+        registerSeparationActor(ov.x, ov.y, 20, 0.55, 19, (nx, ny) => {
+          ov.x = nx;
+          ov.y = ny;
+        });
+      }
+      for (let i = 0; i < ov.guards.length; i++) {
+        const g = ov.guards[i];
+        if (!inRange(g.x, g.y)) continue;
+        registerSeparationActor(g.x, g.y, 19, 0.7, i + 23, (nx, ny) => {
+          g.x = nx;
+          g.y = ny;
+        });
+      }
+    }
+
+    // 5. Black Market Bandits & Guard Raid Squads
+    for (let i = 0; i < this.bmBandits.length; i++) {
+      const tb = this.bmBandits[i];
+      if (tb.raidState === 'escaped' || tb.raidState === 'captured' || !inRange(tb.x, tb.y)) continue;
+      registerSeparationActor(tb.x, tb.y, 18, 0.9, i + 31, (nx, ny) => {
+        tb.x = nx;
+        tb.y = ny;
+      });
+    }
+    for (let i = 0; i < this.bmGuards.length; i++) {
+      const gd = this.bmGuards[i];
+      if (!inRange(gd.x, gd.y)) continue;
+      registerSeparationActor(gd.x, gd.y, 19, 0.7, i + 37, (nx, ny) => {
+        gd.x = nx;
+        gd.y = ny;
+      });
+    }
+
+    // 6. Road Bandits
+    for (let i = 0; i < this.banditState.units.length; i++) {
+      const b = this.banditState.units[i];
+      if (!inRange(b.x, b.y)) continue;
+      registerSeparationActor(b.x, b.y, 18, 0.9, i + 41, (nx, ny) => {
+        b.x = nx;
+        b.y = ny;
+      });
+    }
+
+    // 7. Active Goblins & Elves
+    for (let i = 0; i < this.activeGoblins.length; i++) {
+      const g = this.activeGoblins[i];
+      if (!inRange(g.x, g.y)) continue;
+      registerSeparationActor(g.x, g.y, 17, 0.9, i + 47, (nx, ny) => {
+        g.x = nx;
+        g.y = ny;
+      });
+    }
+    for (let i = 0; i < this.activeElves.length; i++) {
+      const e = this.activeElves[i];
+      if (!inRange(e.x, e.y)) continue;
+      registerSeparationActor(e.x, e.y, 18, 0.9, i + 53, (nx, ny) => {
+        e.x = nx;
+        e.y = ny;
+      });
+    }
+
+    // 8. Active True Hero NPC & Imperial Reinforcements
+    const hero = this.civilization.npcHero?.active;
+    if (hero && inRange(hero.x, hero.y)) {
+      registerSeparationActor(hero.x, hero.y, 20, 0.65, 59, (nx, ny) => {
+        hero.x = nx;
+        hero.y = ny;
+      });
+    }
+    for (let i = 0; i < this.imperialReinforcements.length; i++) {
+      const soldier = this.imperialReinforcements[i];
+      if (!inRange(soldier.x, soldier.y)) continue;
+      registerSeparationActor(soldier.x, soldier.y, 22, 0.72, i + 61, (nx, ny) => {
+        soldier.x = nx;
+        soldier.y = ny;
+      });
+    }
+
+    resolveSeparationPass(safeDt, (wx, wy) => this.isNavBlockedAt(wx, wy));
+  }
+
+  private stepBlackMarketActors(safeDt: number, isNight: boolean): void {
+    const bm = this.ecosystem.blackMarket;
+    if (!bm || this.demonRealmState.active) return;
+    this.ensureBlackMarketBandits();
+
+    // Recover bandits calmly when raid is over or daytime arrives
+    if (!isNight && this.bmActiveRaidSiteId) {
+      this.resolveBlackMarketRaid(this.bmActiveRaidSiteId);
+    }
+    if (!isNight) {
+      this.bmGuards.length = 0;
+      for (let bi = 0; bi < this.bmBandits.length; bi++) {
+        const tb = this.bmBandits[bi];
+        if (tb.raidState !== 'calm') {
+          tb.raidState = 'calm';
+          tb.hp = tb.maxHp;
+          tb.x = tb.homeX;
+          tb.y = tb.homeY;
+          tb.goalX = undefined;
+          tb.goalY = undefined;
+          tb.waitTimer = 1.5;
+        }
+      }
+    }
+
+    // Periodically trigger an occasional Guard patrol/raid at night around heated/discovered Black Market sites
+    if (isNight && !this.bmActiveRaidSiteId && this.bmGuards.length === 0) {
+      this.bmRaidCheckTimer -= safeDt;
+      if (this.bmRaidCheckTimer <= 0) {
+        this.bmRaidCheckTimer = 28 + Math.random() * 18;
+        const candidates = bm.sites.filter((s) => s.discovered && s.raidedCooldownDays <= 0);
+        if (candidates.length > 0) {
+          // Prefer site near player or highest heat
+          candidates.sort((a, b) => b.heat - a.heat);
+          const pick = candidates[0];
+          const raidChance = Math.min(0.75, 0.22 + (pick.heat + bm.crimeHeat) * 0.004);
+          if (Math.random() < raidChance) {
+            const sx = (pick.mapTx + 0.5) * TILE_SIZE;
+            const sy = (pick.mapTy + 0.5) * TILE_SIZE;
+            const baseAng = Math.random() * Math.PI * 2;
+            const spx = sx + Math.cos(baseAng) * 195;
+            const spy = sy + Math.sin(baseAng) * 195;
+            this.bmActiveRaidSiteId = pick.id;
+            this.bmRaidTimer = 24;
+            this.bmRaidCaughtCount = 0;
+            this.bmRaidFledCount = 0;
+            this.bmRaidGuardsDefeated = 0;
+            for (let k = 0; k < 2; k++) {
+              this.bmGuards.push({
+                id: `bmg_${pick.id}_${k}`,
+                siteId: pick.id,
+                x: spx + (k === 0 ? -10 : 10),
+                y: spy + (k === 0 ? -6 : 6),
+                spawnX: spx,
+                spawnY: spy,
+                hp: 68,
+                maxHp: 68,
+                atkCd: 0,
+                mode: 'approach',
+                facing: 'down',
+                facingLeft: spx > sx,
+                walkAnimTime: 0,
+                isMoving: false,
+                phase: k * 1.4,
+              });
+            }
+            if (Math.hypot(this.player.x - sx, this.player.y - sy) < 420) {
+              this.showToast(`Patroli Guard malam mendekati ${pick.name}!`);
+            }
+          }
+        }
+      }
+    }
+
+    const navBlocked = (wx: number, wy: number) => this.isNavBlockedAt(wx, wy);
+    const roadAt = (wx: number, wy: number) => this.isRoadTileAt(wx, wy);
+
+    // Step Guard raid squad
+    for (let gi = this.bmGuards.length - 1; gi >= 0; gi--) {
+      const gd = this.bmGuards[gi];
+      if (gd.atkCd > 0) gd.atkCd = Math.max(0, gd.atkCd - safeDt);
+      const site = bm.sites.find((s) => s.id === gd.siteId);
+      if (!site || gd.hp <= 0) {
+        this.bmGuards.splice(gi, 1);
+        if (gd.hp <= 0) this.bmRaidGuardsDefeated++;
+        continue;
+      }
+      const sx = (site.mapTx + 0.5) * TILE_SIZE;
+      const sy = (site.mapTy + 0.5) * TILE_SIZE + 16;
+      if (gd.mode === 'retreat') {
+        const dSq = (gd.x - gd.spawnX) ** 2 + (gd.y - gd.spawnY) ** 2;
+        if (dSq < 18 * 18) {
+          this.bmGuards.splice(gi, 1);
+          continue;
+        }
+        moveSmoothWithSteering(gd, gd.spawnX, gd.spawnY, 44, safeDt, {
+          isSolidAt: navBlocked,
+          isRoadAt: roadAt,
+          lookAhead: 20,
+        });
+        this.stepStableNpcWalkAnim(gd, gd.x, gd.y, safeDt, true);
+        continue;
+      }
+      // Find nearest active bandit at this site
+      let targetB: BlackMarketBanditActor | null = null;
+      let bestBSq = Infinity;
+      for (let bi = 0; bi < this.bmBandits.length; bi++) {
+        const tb = this.bmBandits[bi];
+        if (tb.siteId !== gd.siteId || tb.raidState === 'escaped' || tb.raidState === 'captured') continue;
+        const dSq = (tb.x - gd.x) ** 2 + (tb.y - gd.y) ** 2;
+        if (dSq < bestBSq) {
+          bestBSq = dSq;
+          targetB = tb;
+        }
+      }
+      const distStallSq = (gd.x - sx) ** 2 + (gd.y - sy) ** 2;
+      if (gd.mode === 'approach' && distStallSq <= 115 * 115) {
+        gd.mode = 'raid';
+        site.merchant.fearfulOfGuards = true;
+        // Assign Bandit reactions: flee (kabur) or fight (melawan)
+        for (let bi = 0; bi < this.bmBandits.length; bi++) {
+          const tb = this.bmBandits[bi];
+          if (tb.siteId !== gd.siteId || tb.raidState !== 'calm') continue;
+          tb.raidState = tb.role === 'broker' || Math.random() < 0.58 ? 'flee' : 'fight';
+        }
+      }
+      if (gd.mode === 'raid' && targetB) {
+        const stopSq = 24 * 24;
+        const wantsMove = bestBSq > stopSq;
+        if (wantsMove) {
+          moveSmoothWithSteering(gd, targetB.x, targetB.y, 60, safeDt, {
+            isSolidAt: navBlocked,
+            isRoadAt: roadAt,
+            lookAhead: 20,
+          });
+        }
+        this.stepStableNpcWalkAnim(gd, gd.x, gd.y, safeDt, wantsMove);
+        if (bestBSq <= 28 * 28 && gd.atkCd <= 0) {
+          gd.atkCd = 1.15;
+          targetB.hp -= 16;
+          if (targetB.hp <= 0) {
+            targetB.raidState = 'captured';
+            this.bmRaidCaughtCount++;
+          }
+        }
+      } else {
+        const wantsMove = distStallSq > 16 * 16;
+        if (wantsMove) {
+          moveSmoothWithSteering(gd, sx, sy, 44, safeDt, {
+            isSolidAt: navBlocked,
+            isRoadAt: roadAt,
+            lookAhead: 20,
+          });
+        }
+        this.stepStableNpcWalkAnim(gd, gd.x, gd.y, safeDt, wantsMove);
+      }
+    }
+
+    // Step Black Market Bandit traders (only simulate closely when near player or during active raid)
+    const pX = this.player.x;
+    const pY = this.player.y;
+    for (let bi = 0; bi < this.bmBandits.length; bi++) {
+      const tb = this.bmBandits[bi];
+      if (tb.raidState === 'escaped' || tb.raidState === 'captured') continue;
+      if (tb.atkCd > 0) tb.atkCd = Math.max(0, tb.atkCd - safeDt);
+      const isRaidSite = tb.siteId === this.bmActiveRaidSiteId;
+      if (!isRaidSite && (tb.x - pX) ** 2 + (tb.y - pY) ** 2 > 540 * 540) continue;
+
+      let goalX = tb.homeX;
+      let goalY = tb.homeY;
+      let spd = 32; // matches village NPC/merchant casual speed
+      let wantsMove = false;
+
+      if (tb.raidState === 'flee') {
+        const guard = this.bmGuards.find((g) => g.siteId === tb.siteId);
+        if (!guard) {
+          tb.raidState = 'escaped';
+          this.bmRaidFledCount++;
+          continue;
+        }
+        const awayX = tb.x - guard.x;
+        const awayY = tb.y - guard.y;
+        const awayLen = Math.hypot(awayX, awayY);
+        if (awayLen > 175) {
+          tb.raidState = 'escaped';
+          this.bmRaidFledCount++;
+          continue;
+        }
+        const inv = awayLen > 0.1 ? 1 / awayLen : 1;
+        goalX = tb.x + awayX * inv * 64;
+        goalY = tb.y + awayY * inv * 64;
+        spd = 64;
+        wantsMove = true;
+      } else if (tb.raidState === 'fight') {
+        const guard = this.bmGuards.find((g) => g.siteId === tb.siteId);
+        if (!guard) {
+          tb.raidState = 'calm';
+          continue;
+        }
+        const dSq = (guard.x - tb.x) ** 2 + (guard.y - tb.y) ** 2;
+        goalX = guard.x;
+        goalY = guard.y;
+        spd = 64;
+        wantsMove = dSq > 24 * 24;
+        if (dSq <= 28 * 28 && tb.atkCd <= 0) {
+          tb.atkCd = 1.2;
+          guard.hp -= 12;
+        }
+      } else {
+        // Calm stationary patrol waypoints matching village NPCs/merchants
+        const rx = tb.role === 'broker' ? 14 : 26;
+        const ry = tb.role === 'broker' ? 8 : 16;
+        if (tb.waitTimer > 0) {
+          tb.waitTimer = Math.max(0, tb.waitTimer - safeDt);
+          wantsMove = false;
+        } else {
+          if (tb.goalX === undefined || tb.goalY === undefined) {
+            const wp = this.pickStationWaypoint(tb.homeX, tb.homeY, rx, ry);
+            tb.goalX = wp.x;
+            tb.goalY = wp.y;
+          }
+          const dSq = (tb.goalX - tb.x) ** 2 + (tb.goalY - tb.y) ** 2;
+          if (dSq <= 100) {
+            tb.goalX = undefined;
+            tb.goalY = undefined;
+            tb.waitTimer = 2.6 + Math.random() * 2.4;
+            wantsMove = false;
+          } else {
+            goalX = tb.goalX;
+            goalY = tb.goalY;
+            wantsMove = true;
+          }
+        }
+      }
+
+      if (wantsMove) {
+        const prevX = tb.x;
+        const prevY = tb.y;
+        moveSmoothWithSteering(tb, goalX, goalY, spd, safeDt, {
+          isSolidAt: navBlocked,
+          isRoadAt: roadAt,
+          lookAhead: 18,
+        });
+        if (tb.raidState === 'calm' && (tb.x - prevX) ** 2 + (tb.y - prevY) ** 2 < 0.0025) {
+          tb.goalX = undefined;
+          tb.goalY = undefined;
+          tb.waitTimer = 1.8 + Math.random() * 1.4;
+        }
+      }
+      this.stepStableNpcWalkAnim(tb, tb.x, tb.y, safeDt, wantsMove);
+    }
+
+    // Resolve active raid when timer runs out, all guards defeated, or all bandits dealt with
+    if (this.bmActiveRaidSiteId) {
+      const rSiteId = this.bmActiveRaidSiteId;
+      this.bmRaidTimer -= safeDt;
+      const guardsLeft = this.bmGuards.filter((g) => g.siteId === rSiteId && g.mode !== 'retreat').length;
+      const activeBanditsLeft = this.bmBandits.filter(
+        (tb) => tb.siteId === rSiteId && tb.raidState !== 'escaped' && tb.raidState !== 'captured'
+      ).length;
+      if (this.bmRaidTimer <= 0 || guardsLeft === 0 || activeBanditsLeft === 0) {
+        this.resolveBlackMarketRaid(rSiteId);
+      }
+    }
   }
 
   public getBlackMarketPrice(siteId: string, basePrice: number, demandMult: number, side: 'buy' | 'sell', isRareOrIllegal = true) {
@@ -25438,6 +27785,12 @@ export class ElariaEngine {
               spouseName: this.weddingCutsceneSpouseName,
             }
           : null,
+      dragonHatchling: this.dragonHatchling?.active
+        ? {
+            ...this.dragonHatchling,
+            mode: this.dragonHatchling.mode === 'guard' ? 'guard' : 'follow',
+          }
+        : null,
       toast: this.toast ? { id: this.toast.id, text: this.toast.text } : null,
       banner: this.banner ? { id: this.banner.id, kind: this.banner.kind, title: this.banner.title, subtitle: this.banner.subtitle } : null,
       activity: this.activityBar ? { ...this.activityBar } : null,
@@ -25466,6 +27819,7 @@ export class ElariaEngine {
       npcDialogue: this.npcDialogue,
       activeVillager: activeV ? { ...activeV, shopStock: activeV.shopStock.map((e) => ({ ...e })) } : null,
       activeWorldNpc: this.buildCurrentActiveWorldNpcSnapshot(),
+      activeBlackMarketSiteId: this.activeBlackMarketSiteId,
       activeCapitalShop: this.buildCurrentActiveCapitalShopSnapshot(),
       fiveGodsTitle: this.fiveGodsTitle,
       banditSummary: {
@@ -28400,6 +30754,7 @@ export class ElariaEngine {
           `${og.name.toUpperCase()} TUMBANG!`,
           `Kamu kini dapat mengklaim Takhta ${v?.name ?? 'Desa Ogre'} (+Terompet Perang Ogre & 320g)!`
         );
+        this.showToast(`Raja Ogre tumbang! Kamu kini dapat memimpin ${v?.name ?? 'Desa Ogre'} lewat Klaim Takhta.`);
       } else {
         if (v && v.regularTroops > 0) v.regularTroops -= 1;
         this.showToast(`${og.name} tumbang (+Daging Manusia).`);
@@ -28617,21 +30972,11 @@ export class ElariaEngine {
     if (villageId) ov.selectedVillageId = villageId;
     const v = getSelectedOgreVillage(ov);
     if (!v || v.defeated) return false;
-    if (v.coalitionActive) return true;
-    const cost = 150;
-    if (this.player.coins < cost) {
-      this.showToast(`Butuh ${cost}g untuk perjanjian koalisi dengan ${v.name}.`);
-      return false;
-    }
-    this.player.coins -= cost;
-    v.coalitionActive = true;
-    syncOgreLegacyFields(ov);
-    this.village.reputation = Math.max(-100, this.village.reputation - 20);
-    sound.playAchievement();
-    this.showBanner('rare', `KOALISI ${v.name.toUpperCase()}!`, 'Suku Ogre ini kini menjadi sekutumu dan siap dilatih/berdagang.');
-    void this.saveGame();
-    this.emitHud();
-    return true;
+    if (v.playerIsKing) return true;
+    this.showToast(
+      `Suku ${v.name} menolak aliansi! Kunjungi markas mereka dan kalahkan ${v.chiefName} untuk memimpin desa ini.`
+    );
+    return false;
   }
 
   public attackOgreKing(villageId?: string): boolean {

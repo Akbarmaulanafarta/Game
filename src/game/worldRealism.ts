@@ -565,7 +565,6 @@ export function getMudSpeedFactor(
   if (isIndoor || inBoat || isSwimming) return 1;
   if (weather !== 'rain' && weather !== 'storm') return 1;
   if (
-    tile === TileType.DIRT ||
     tile === TileType.SWAMP_MUD ||
     tile === TileType.TILLED_SOIL ||
     tile === TileType.WATERED_SOIL ||

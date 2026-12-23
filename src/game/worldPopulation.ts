@@ -1,6 +1,6 @@
 import { TILE_SIZE } from './constants';
 import { createRng } from './noise';
-import { NPC_WALK_PHASE_SPEED, sampleNpcWalkBob, sampleNpcWalkStep } from './walkAnim';
+import { NPC_WALK_PHASE_SPEED, moveSmoothWithSteering, sampleNpcWalkBob, sampleNpcWalkStep } from './walkAnim';
 import type {
   CivilizationState,
   ElfCivilizationState,
@@ -1070,22 +1070,21 @@ export function stepWorldPopulation(
       const mdy = npc.targetY - npc.y;
       const mDistSq = mdx * mdx + mdy * mdy;
       if (mDistSq > 9) {
-        const mDist = Math.sqrt(mDistSq);
-        const step = Math.min(mDist, 36 * stepDt);
-        const stepX = (mdx / mDist) * step;
-        const stepY = (mdy / mDist) * step;
         if (isSolidAt) {
-          const startBlocked = isSolidAt(npc.x, npc.y);
-          const candX = npc.x + stepX;
-          if (startBlocked || !isSolidAt(candX, npc.y)) npc.x = candX;
-          const candY = npc.y + stepY;
-          if (startBlocked || !isSolidAt(npc.x, candY)) npc.y = candY;
+          const prevNpcX = npc.x;
+          moveSmoothWithSteering(npc, npc.targetX, npc.targetY, 36, stepDt, {
+            isSolidAt,
+            lookAhead: 18,
+          });
+          if (Math.abs(npc.x - prevNpcX) > 0.04) npc.facingLeft = npc.x < prevNpcX;
         } else {
-          npc.x += stepX;
-          npc.y += stepY;
+          const mDist = Math.sqrt(mDistSq);
+          const step = Math.min(mDist, 36 * Math.min(0.05, Math.max(0, stepDt)));
+          npc.x += (mdx / mDist) * step;
+          npc.y += (mdy / mDist) * step;
+          npc.facingLeft = mdx < 0;
         }
-        npc.facingLeft = mdx < 0;
-        npc.animTime += stepDt * 1.1;
+        npc.animTime += Math.min(0.05, Math.max(0, stepDt)) * 1.1;
       } else {
         npc.activityTimer -= stepDt;
         if (npc.activityTimer <= 0 && decisionBudget > 0) {
@@ -1380,20 +1379,20 @@ export function stepWorldPopulation(
             : npc.role === 'child'
               ? 46
               : 38;
-      const step = Math.min(mDist, speed * dt);
-      const stepX = (mdx / mDist) * step;
-      const stepY = (mdy / mDist) * step;
       if (isSolidAt) {
-        const startBlocked = isSolidAt(npc.x, npc.y);
-        const candX = npc.x + stepX;
-        if (startBlocked || !isSolidAt(candX, npc.y)) npc.x = candX;
-        const candY = npc.y + stepY;
-        if (startBlocked || !isSolidAt(npc.x, candY)) npc.y = candY;
+        moveSmoothWithSteering(npc, npc.targetX, npc.targetY, speed, dt, {
+          isSolidAt,
+          lookAhead: 18,
+        });
+        const movedDx = npc.x - mot.prevX;
+        if (Math.abs(movedDx) > 0.04) npc.facingLeft = movedDx < 0;
       } else {
-        npc.x += stepX;
-        npc.y += stepY;
+        const mDist = Math.sqrt(mDistSq);
+        const step = Math.min(mDist, speed * Math.min(0.05, Math.max(0, dt)));
+        npc.x += (mdx / mDist) * step;
+        npc.y += (mdy / mDist) * step;
+        npc.facingLeft = mdx < 0;
       }
-      npc.facingLeft = mdx < 0;
     } else if (mDistSq <= 9 && npc.activity === 'walking') {
       npc.activity = 'resting';
     }
@@ -2238,6 +2237,8 @@ export interface UnifiedVillagerDrawParams {
   overlayAccent?: string;
   /** Brief attack slash intensity (0..1) for Hero combat swing. */
   attackFlash?: number;
+  /** Render compact seated bent-leg pose aligned atop bench/chair seat. */
+  sitting?: boolean;
 }
 
 /**
@@ -2280,35 +2281,56 @@ export function drawUnifiedVillagerSprite(
   const headH = isChild ? 8 : 9;
   const halfHW = headW >> 1;
 
-  // Feet touch strictly at footY (y); shadow is anchored directly under boots at y
-  const legTop = y - 5 + bob;
+  // Feet touch strictly at footY (y); shadow is anchored directly under boots or hips when sitting
+  const isSitting = Boolean(p.sitting);
+  const sitLift = isSitting ? 1 : 0;
+  const legTop = y - 5 + (isSitting ? 0 : bob) + sitLift;
   const bodyTop = legTop - bodyH + 1;
   const headTopPx = bodyTop - headH + 1;
 
-  // 1. Grounded chamfered contact shadow (stays planted at footY — never bobs or floats!)
+  // 1. Grounded chamfered contact shadow (stays planted at footY or tight on seat when sitting!)
   ctx.fillStyle = 'rgba(24, 30, 26, 0.30)';
-  const shW = isChild ? 11 : 13;
-  const shX = x - (shW >> 1);
-  ctx.fillRect(shX + 1, y - 2, shW - 2, 4);
-  ctx.fillRect(shX, y - 1, shW, 2);
+  if (isSitting) {
+    ctx.fillRect(x - 5, y - 4, 10, 3);
+  } else {
+    const shW = isChild ? 11 : 13;
+    const shX = x - (shW >> 1);
+    ctx.fillRect(shX + 1, y - 2, shW - 2, 4);
+    ctx.fillRect(shX, y - 1, shW, 2);
+  }
 
-  // 2. Animated legs & shaded leather boots anchored on footY
+  // 2. Animated legs & shaded leather boots (compact bent seated legs when sitting!)
   const pantsCol = p.pantsColor ?? '#4f3b2e';
   const pantsDk = shadeHex(pantsCol, 0.76);
-  const lOff = step > 0 ? -1 : 0;
-  const rOff = step < 0 ? -1 : 0;
-  ctx.fillStyle = outline;
-  ctx.fillRect(x - 4, legTop + lOff, 4, 5);
-  ctx.fillRect(x + 0, legTop + rOff, 4, 5);
-  ctx.fillStyle = pantsCol;
-  ctx.fillRect(x - 3, legTop + lOff, 2, 3);
-  ctx.fillStyle = pantsDk;
-  ctx.fillRect(x + 1, legTop + rOff, 2, 3);
-  // Boots
-  ctx.fillStyle = '#5e3d24';
-  ctx.fillRect(x - 3, legTop + 3 + lOff, 3, 2);
-  ctx.fillStyle = '#472d1a';
-  ctx.fillRect(x + 1, legTop + 3 + rOff, 3, 2);
+  const lOff = isSitting ? 0 : step > 0 ? -1 : 0;
+  const rOff = isSitting ? 0 : step < 0 ? -1 : 0;
+  if (isSitting) {
+    const kneeShift = facingSide ? (facingLeft ? -2 : 2) : 0;
+    ctx.fillStyle = outline;
+    ctx.fillRect(x - 4 + kneeShift, legTop, 4, 3);
+    ctx.fillRect(x + 0 + kneeShift, legTop, 4, 3);
+    ctx.fillStyle = pantsCol;
+    ctx.fillRect(x - 3 + kneeShift, legTop, 2, 2);
+    ctx.fillStyle = pantsDk;
+    ctx.fillRect(x + 1 + kneeShift, legTop, 2, 2);
+    ctx.fillStyle = '#5e3d24';
+    ctx.fillRect(x - 3 + kneeShift, legTop + 2, 3, 2);
+    ctx.fillStyle = '#472d1a';
+    ctx.fillRect(x + 1 + kneeShift, legTop + 2, 3, 2);
+  } else {
+    ctx.fillStyle = outline;
+    ctx.fillRect(x - 4, legTop + lOff, 4, 5);
+    ctx.fillRect(x + 0, legTop + rOff, 4, 5);
+    ctx.fillStyle = pantsCol;
+    ctx.fillRect(x - 3, legTop + lOff, 2, 3);
+    ctx.fillStyle = pantsDk;
+    ctx.fillRect(x + 1, legTop + rOff, 2, 3);
+    // Boots
+    ctx.fillStyle = '#5e3d24';
+    ctx.fillRect(x - 3, legTop + 3 + lOff, 3, 2);
+    ctx.fillStyle = '#472d1a';
+    ctx.fillRect(x + 1, legTop + 3 + rOff, 3, 2);
+  }
 
   // 2b. Role back-layer props (cape / trailing scarf / weapon behind torso when facing up)
   if (overlay === 'hero' && !p.isChild) {

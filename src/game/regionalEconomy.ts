@@ -1,4 +1,5 @@
-import { ITEMS } from './constants';
+import { ITEMS, TILE_SIZE } from './constants';
+import { moveSmoothWithSteering } from './walkAnim';
 import type {
   EmpireState,
   ImperialLocation,
@@ -186,18 +187,29 @@ export function computeRegionalPrice(
   };
 }
 
+export interface CaravanSteerOptions {
+  isSolidAt?: (wx: number, wy: number) => boolean;
+  isRoadAt?: (wx: number, wy: number) => boolean;
+}
+
+const _caravanPosScratch = { x: 0, y: 0 };
+
 export function stepRegionalCaravans(
   economy: RegionalEconomyState,
   locations: ImperialLocation[],
-  dt: number
+  dt: number,
+  opts?: CaravanSteerOptions
 ): { delivered?: string } {
+  const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
+  if (safeDt <= 0) return {};
   let delivered: string | undefined;
   for (let i = 0; i < economy.caravans.length; i++) {
     const c = economy.caravans[i];
     if (c.status === 'trading') {
-      c.tradeTimer -= dt;
+      c.moving = false;
+      c.speedPx = 0;
+      c.tradeTimer -= safeDt;
       if (c.tradeTimer <= 0) {
-        // Swap destination and pick new cargo from current location
         const prevFrom = c.fromLocationId;
         c.fromLocationId = c.toLocationId;
         c.toLocationId = prevFrom;
@@ -218,22 +230,71 @@ export function stepRegionalCaravans(
       continue;
     }
 
-    const dx = c.targetTx - c.tx;
-    const dy = c.targetTy - c.ty;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= 1.5) {
+    const dxT = c.targetTx - c.tx;
+    const dyT = c.targetTy - c.ty;
+    const distT = Math.hypot(dxT, dyT);
+    if (distT <= 1.5) {
       c.status = 'trading';
+      c.moving = false;
+      c.speedPx = 0;
       c.tradeTimer = 8;
-      // Gently boost supply of cargo at destination region
       const dest = locations.find((l) => l.id === c.toLocationId);
       if (dest) {
         const mkt = economy.markets.find((m) => m.region === dest.region && m.itemId === c.cargoItem);
         if (mkt) mkt.supply = clamp(mkt.supply + 5, 10, 100);
         delivered = `${c.name} tiba di ${dest.name} membawa ${ITEMS[c.cargoItem]?.name ?? c.cargoItem}`;
       }
+      continue;
+    }
+
+    const startPxX = (c.tx + 0.5) * TILE_SIZE;
+    const startPxY = (c.ty + 0.5) * TILE_SIZE;
+    const goalPxX = (c.targetTx + 0.5) * TILE_SIZE;
+    const goalPxY = (c.targetTy + 0.5) * TILE_SIZE;
+    const speedPx = c.speedTilesPerSec * TILE_SIZE;
+
+    if (opts?.isSolidAt) {
+      _caravanPosScratch.x = startPxX;
+      _caravanPosScratch.y = startPxY;
+      moveSmoothWithSteering(_caravanPosScratch, goalPxX, goalPxY, speedPx, safeDt, {
+        isSolidAt: opts.isSolidAt,
+        isRoadAt: opts.isRoadAt,
+        lookAhead: 24,
+      });
+      c.tx = _caravanPosScratch.x / TILE_SIZE - 0.5;
+      c.ty = _caravanPosScratch.y / TILE_SIZE - 0.5;
     } else {
-      c.tx += (dx / dist) * c.speedTilesPerSec * dt;
-      c.ty += (dy / dist) * c.speedTilesPerSec * dt;
+      c.tx += (dxT / distT) * c.speedTilesPerSec * safeDt;
+      c.ty += (dyT / distT) * c.speedTilesPerSec * safeDt;
+    }
+
+    const endPxX = (c.tx + 0.5) * TILE_SIZE;
+    const endPxY = (c.ty + 0.5) * TILE_SIZE;
+    const mx = endPxX - startPxX;
+    const my = endPxY - startPxY;
+    const movedPx = Math.hypot(mx, my);
+    if (movedPx > 0.04) {
+      c.moving = true;
+      c.speedPx = movedPx / safeDt;
+      // Wheel spoke rotation strictly proportional to actual distance rolled (radius ~4.5px)
+      c.wheelAngle = ((c.wheelAngle ?? 0) + movedPx / 4.5) % (Math.PI * 200);
+      c.stridePhase = ((c.stridePhase ?? 0) + movedPx * 0.24) % (Math.PI * 200);
+      c.suspensionPhase = ((c.suspensionPhase ?? 0) + movedPx * 0.32) % (Math.PI * 200);
+      // Smooth 4-way facing hysteresis (prevents diagonal flickering)
+      const adx = mx < 0 ? -mx : mx;
+      const ady = my < 0 ? -my : my;
+      const cur = c.facing ?? 'right';
+      const isHoriz = cur === 'left' || cur === 'right';
+      if (isHoriz ? ady > adx * 1.25 : adx > ady * 1.25) {
+        c.facing = isHoriz ? (my < 0 ? 'up' : 'down') : (mx < 0 ? 'left' : 'right');
+      } else if (isHoriz) {
+        c.facing = mx < 0 ? 'left' : 'right';
+      } else {
+        c.facing = my < 0 ? 'up' : 'down';
+      }
+    } else {
+      c.moving = false;
+      c.speedPx = 0;
     }
   }
   return { delivered };

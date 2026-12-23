@@ -1451,7 +1451,7 @@ export function renderHouseInterior(
   const pX = Math.floor(playerRenderX ?? player.x);
   const pY = Math.floor(playerRenderY ?? player.y);
   drawables.push({
-    y: pY,
+    y: player.sitting ? pY + 2 : pY,
     draw: () =>
       drawPlayerSprite(
         ctx,

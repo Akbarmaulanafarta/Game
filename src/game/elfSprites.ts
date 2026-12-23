@@ -1,10 +1,13 @@
 import { TILE_SIZE } from './constants';
 import { getCachedElfLayout, type ElfStructure } from './elfCivilization';
-import type { ElfFaction, ElfRole, ElfSettlement } from './types';
+import type { Direction, ElfFaction, ElfRole, ElfSettlement } from './types';
+import { computeWalkPose, createWalkPose } from './walkAnim';
+
+const _elfPose = createWalkPose();
 
 function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
   ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
 }
 
 export function drawElfSprite(
@@ -15,13 +18,18 @@ export function drawElfSprite(
   footY: number,
   phase: number,
   hurt: boolean,
-  facingLeft: boolean
+  facingLeft: boolean,
+  facing?: Direction,
+  moving = false
 ): void {
-  ctx.save();
-  ctx.translate(cx, footY);
-  if (facingLeft) ctx.scale(-1, 1);
+  const dir: Direction = facing ?? (facingLeft ? 'left' : 'right');
+  const pose = computeWalkPose(dir, phase, moving, { strideAmp: 2, legLift: 1, bobAmp: 1, armAmp: 1, capeAmp: 1 }, _elfPose);
 
-  const bob = Math.abs(Math.sin(phase * 5.5)) * -1.4;
+  ctx.save();
+  ctx.translate(Math.floor(cx), Math.floor(footY));
+  if (pose.facingLeft) ctx.scale(-1, 1);
+
+  const bob = pose.bob;
   const isDark = faction === 'dark_elf';
 
   const skin = hurt ? '#ffffff' : isDark ? '#706385' : '#f2d9c2';
@@ -43,40 +51,112 @@ export function drawElfSprite(
           : '#d6eadc';
   const trim = isDark ? '#c75eff' : '#f0c85c';
   const eyeCol = isDark ? (role === 'assassin' || role === 'slaver' ? '#ff4a6b' : '#d28aff') : '#52d6b6';
+  const bootCol = isDark ? '#1a1224' : '#59422f';
+  const sashFlutter = pose.moving ? (pose.capeSway > 0 ? 2 : 1) : 0;
+  const accentCol = isDark ? 'rgba(199, 94, 255, 0.72)' : 'rgba(148, 240, 178, 0.78)';
 
   // Ground shadow
   px(ctx, -7, -3, 14, 5, 'rgba(10, 8, 18, 0.36)');
-  // Legs / boots
-  px(ctx, -4, -8, 3, 7, isDark ? '#1a1224' : '#59422f');
-  px(ctx, 1, -8, 3, 7, isDark ? '#1a1224' : '#59422f');
-  // Torso + cloak
-  px(ctx, -6, -19 + bob, 12, 12, '#140f1c');
-  px(ctx, -5, -18 + bob, 10, 10, cloak);
-  px(ctx, -5, -10 + bob, 10, 2, trim);
-  // Head + pointed Elf ears
-  px(ctx, -5, -29 + bob, 10, 10, '#140f1c');
-  px(ctx, -4, -28 + bob, 8, 8, skin);
-  // Long hair & pointed ears
-  px(ctx, -6, -29 + bob, 12, 3, hair);
-  px(ctx, -9, -26 + bob, 5, 2, skin);
-  px(ctx, 4, -26 + bob, 5, 2, skin);
-  px(ctx, -2, -24 + bob, 2, 2, eyeCol);
-  px(ctx, 2, -24 + bob, 2, 2, eyeCol);
+  // Legs / boots with 4-way walk stride / strictly still idle
+  px(ctx, -4 + pose.leftLegX, -8 + pose.leftLegY, 3, 7, bootCol);
+  px(ctx, 1 + pose.rightLegX, -8 + pose.rightLegY, 3, 7, bootCol);
 
-  if (role === 'leader') {
-    px(ctx, -5, -33 + bob, 10, 3, trim);
-    px(ctx, -1, -35 + bob, 2, 3, isDark ? '#ff4a6b' : '#8ef7ff');
-    px(ctx, 6, -26 + bob, 2, 24, '#2f2036');
-    px(ctx, 5, -29 + bob, 4, 4, trim);
-  } else if (role === 'assassin' || role === 'slaver') {
-    px(ctx, -6, -22 + bob, 12, 3, '#1b1124'); // mask
-    px(ctx, 6, -20 + bob, 2, 14, isDark ? '#c0c7d1' : '#f5e6c8'); // dagger / chain blade
-  } else if (role === 'warrior' || role === 'guard') {
-    px(ctx, 6, -24 + bob, 2, 20, '#9aa5b5');
-    px(ctx, 5, -27 + bob, 4, 4, trim);
-  } else if (role === 'merchant') {
-    px(ctx, -8, -18 + bob, 4, 7, '#a87c32');
-    px(ctx, -7, -16 + bob, 2, 3, '#ffe066');
+  if (pose.facingSide) {
+    // Side-view silhouette (facing +X; flipped cleanly for 'left')
+    // Flowing cloak tail + thin sash ribbon trailing behind movement
+    px(ctx, -7 - pose.capeSway, -17 + bob, 4, 9, cloak);
+    px(ctx, -8 - sashFlutter, -12 + bob, 2 + sashFlutter, 2, trim);
+    // Tiny trailing leaf / twilight spark strictly while moving
+    if (pose.moving) {
+      px(ctx, -11 - sashFlutter, -14 + bob + (pose.bob === 0 ? 1 : 0), 2, 2, accentCol);
+    }
+    // Torso + trim
+    px(ctx, -5, -19 + bob, 10, 12, '#140f1c');
+    px(ctx, -4, -18 + bob, 8, 10, cloak);
+    px(ctx, -4, -10 + bob, 8, 2, trim);
+    // Arm swing
+    px(ctx, -1 + pose.armSwing, -16 + bob, 3, 6, skin);
+    if (role === 'merchant') {
+      px(ctx, -8, -18 + bob, 4, 7, '#a87c32');
+      px(ctx, -7, -16 + bob, 2, 3, '#ffe066');
+    }
+    // Head + flowing hair + rear pointed Elf ear
+    px(ctx, -5, -29 + bob, 10, 10, '#140f1c');
+    px(ctx, -4, -28 + bob, 8, 8, skin);
+    px(ctx, -6, -29 + bob, 11, 3, hair);
+    px(ctx, -6 - (pose.moving ? pose.capeSway : 0), -26 + bob, 3, 6, hair);
+    px(ctx, -9, -26 + bob, 4, 2, skin);
+    // Profile eye
+    px(ctx, 2, -24 + bob, 2, 2, eyeCol);
+    // Side role gear
+    if (role === 'leader') {
+      px(ctx, -4, -33 + bob, 9, 3, trim);
+      px(ctx, 1, -35 + bob, 2, 3, isDark ? '#ff4a6b' : '#8ef7ff');
+      px(ctx, 4, -26 + bob + pose.armSwing, 2, 24, '#2f2036');
+      px(ctx, 3, -29 + bob + pose.armSwing, 4, 4, trim);
+    } else if (role === 'assassin' || role === 'slaver') {
+      px(ctx, -1, -22 + bob, 6, 3, '#1b1124');
+      px(ctx, 4, -20 + bob + pose.armSwing, 2, 14, isDark ? '#c0c7d1' : '#f5e6c8');
+    } else if (role === 'warrior' || role === 'guard') {
+      px(ctx, 4, -24 + bob + pose.armSwing, 2, 20, '#9aa5b5');
+      px(ctx, 3, -27 + bob + pose.armSwing, 4, 4, trim);
+    }
+  } else {
+    // Front ('down') or Back ('up') view
+    // Subtle moving leaf / twilight spark drifting gently behind shoulder
+    if (pose.moving) {
+      const swayX = pose.stride > 0 ? -9 : 7;
+      px(ctx, swayX, -15 + bob + (pose.facingUp ? 2 : 0), 2, 2, accentCol);
+    }
+    // Torso + cloak
+    px(ctx, -6, -19 + bob, 12, 12, '#140f1c');
+    px(ctx, -5, -18 + bob, 10, 10, cloak);
+    px(ctx, -5, -10 + bob, 10, 2, trim);
+    // Subtle arms along cloak sides
+    px(ctx, -7, -16 + bob + (pose.armSwing > 0 ? 1 : 0), 2, 6, skin);
+    px(ctx, 5, -16 + bob + (pose.armSwing < 0 ? 1 : 0), 2, 6, skin);
+    // Head + pointed Elf ears
+    px(ctx, -5, -29 + bob, 10, 10, '#140f1c');
+    px(ctx, -4, -28 + bob, 8, 8, pose.facingUp ? hair : skin);
+    // Long hair & pointed ears
+    px(ctx, -6, -29 + bob, 12, 3, hair);
+    px(ctx, -9, -26 + bob, 5, 2, skin);
+    px(ctx, 4, -26 + bob, 5, 2, skin);
+
+    if (pose.facingUp) {
+      // Back cloak hair drapery + flowing thin sash tail + merchant pack
+      px(ctx, -4, -26 + bob, 8, 8, hair);
+      px(ctx, -4, -18 + bob, 8, 8 + pose.capeSway, cloak);
+      px(ctx, -4, -10 + bob, 8, 2, trim);
+      px(ctx, pose.stride > 0 ? -2 : 0, -9 + bob, 2, 2 + sashFlutter, trim);
+      if (role === 'merchant') {
+        px(ctx, -4, -17 + bob, 8, 7, '#a87c32');
+        px(ctx, -2, -15 + bob, 4, 3, '#ffe066');
+      }
+    } else {
+      px(ctx, -2, -24 + bob, 2, 2, eyeCol);
+      px(ctx, 2, -24 + bob, 2, 2, eyeCol);
+      // Thin front sash accent
+      if (pose.moving) {
+        px(ctx, pose.stride > 0 ? -2 : 1, -9 + bob, 2, 2, trim);
+      }
+    }
+
+    if (role === 'leader') {
+      px(ctx, -5, -33 + bob, 10, 3, trim);
+      px(ctx, -1, -35 + bob, 2, 3, isDark ? '#ff4a6b' : '#8ef7ff');
+      px(ctx, 6, -26 + bob - pose.armSwing, 2, 24, '#2f2036');
+      px(ctx, 5, -29 + bob - pose.armSwing, 4, 4, trim);
+    } else if (role === 'assassin' || role === 'slaver') {
+      if (!pose.facingUp) px(ctx, -6, -22 + bob, 12, 3, '#1b1124'); // mask
+      px(ctx, 6, -20 + bob - pose.armSwing, 2, 14, isDark ? '#c0c7d1' : '#f5e6c8'); // dagger / chain blade
+    } else if (role === 'warrior' || role === 'guard') {
+      px(ctx, 6, -24 + bob - pose.armSwing, 2, 20, '#9aa5b5');
+      px(ctx, 5, -27 + bob - pose.armSwing, 4, 4, trim);
+    } else if (role === 'merchant' && !pose.facingUp) {
+      px(ctx, -8, -18 + bob, 4, 7, '#a87c32');
+      px(ctx, -7, -16 + bob, 2, 3, '#ffe066');
+    }
   }
 
   ctx.restore();

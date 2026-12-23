@@ -58,20 +58,26 @@ export function pickPartnerName(index: number): string {
   return SPOUSE_PARTNER_NAMES[Math.abs(index) % SPOUSE_PARTNER_NAMES.length];
 }
 
+function isRoadLikeTile(tile: TileType): boolean {
+  return (
+    tile === TileType.DIRT ||
+    tile === TileType.BRIDGE ||
+    tile === TileType.STONE_FLOOR ||
+    tile === TileType.RUINS_FLOOR
+  );
+}
+
 function isTileSuitableForCemetery(world: WorldData, tx: number, ty: number): boolean {
-  if (tx < 6 || ty < 6 || tx >= world.width - 10 || ty >= world.height - 10) return false;
+  if (tx < 4 || ty < 4 || tx >= world.width - 6 || ty >= world.height - 6) return false;
   const tile = world.tiles[ty * world.width + tx];
-  // Avoid water, lava, mountains, bridges, roads/paths, stone floors, and tilled farm soil
   if (
     tile === TileType.WATER ||
     tile === TileType.DEEP_WATER ||
     tile === TileType.LAVA ||
     tile === TileType.MOUNTAIN ||
-    tile === TileType.BRIDGE ||
-    tile === TileType.STONE_FLOOR ||
-    tile === TileType.DIRT ||
     tile === TileType.TILLED_SOIL ||
-    tile === TileType.WATERED_SOIL
+    tile === TileType.WATERED_SOIL ||
+    isRoadLikeTile(tile)
   ) {
     return false;
   }
@@ -79,27 +85,60 @@ function isTileSuitableForCemetery(world: WorldData, tx: number, ty: number): bo
 }
 
 /**
- * Ensures the village has a dedicated Cemetery plot slightly outside the main settlement,
- * validated against world boundaries, water, roads, farm plots, and village buildings.
+ * Checks that the entire cemetery (fence, entrance, graves) is on valid terrain
+ * AND keeps a clean `roadBuffer`-tile margin away from EVERY road/path tile.
  */
-export function ensureVillageCemetery(village: VillageState, world: WorldData): CemeteryState {
-  if (
-    village.cemetery &&
-    typeof village.cemetery.centerTx === 'number' &&
-    typeof village.cemetery.centerTy === 'number' &&
-    Array.isArray(village.cemetery.graves)
-  ) {
-    // Ensure grave pixel coordinates remain synced with saved tile coordinates
-    for (const g of village.cemetery.graves) {
-      g.x = (g.tx + 0.5) * TILE_SIZE;
-      g.y = (g.ty + 0.5) * TILE_SIZE;
+function isCemeteryAreaClear(
+  world: WorldData,
+  village: VillageState,
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  roadBuffer: number
+): boolean {
+  const hw = Math.floor(width / 2);
+  const hh = Math.floor(height / 2);
+  // Check cemetery interior + 1-tile fence rim for terrain suitability
+  for (let dy = -hh - 1; dy <= hh + 1; dy++) {
+    for (let dx = -hw - 1; dx <= hw + 1; dx++) {
+      if (!isTileSuitableForCemetery(world, cx + dx, cy + dy)) {
+        return false;
+      }
     }
-    return village.cemetery;
   }
+  // Check extended safety buffer strictly against roads/paths
+  if (roadBuffer > 1) {
+    for (let dy = -hh - roadBuffer; dy <= hh + roadBuffer; dy++) {
+      for (let dx = -hw - roadBuffer; dx <= hw + roadBuffer; dx++) {
+        const tx = cx + dx;
+        const ty = cy + dy;
+        if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return false;
+        if (isRoadLikeTile(world.tiles[ty * world.width + tx])) return false;
+      }
+    }
+  }
+  // Keep distance from village buildings and farmer gardens
+  for (const b of village.buildings) {
+    if (Math.hypot(b.tx - cx, b.ty - cy) < 7) return false;
+  }
+  if (Array.isArray(village.farmerGardens)) {
+    for (const fg of village.farmerGardens) {
+      if (Math.hypot(fg.tx + fg.width * 0.5 - cx, fg.ty + fg.height * 0.5 - cy) < 6) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
-  const width = 7;
-  const height = 5;
-  const candidates = [
+function findClearCemeteryCenter(
+  village: VillageState,
+  world: WorldData,
+  width: number,
+  height: number
+): { tx: number; ty: number } {
+  const preferred = [
     { ox: 15, oy: 7 },
     { ox: -15, oy: 7 },
     { ox: 15, oy: -9 },
@@ -112,47 +151,101 @@ export function ensureVillageCemetery(village: VillageState, world: WorldData): 
     { ox: -12, oy: 12 },
   ];
 
-  let chosenTx = Math.max(8, Math.min(world.width - 10, village.centerTx + 15));
-  let chosenTy = Math.max(8, Math.min(world.height - 10, village.centerTy + 7));
-
-  for (const c of candidates) {
-    const cx = village.centerTx + c.ox;
-    const cy = village.centerTy + c.oy;
-    let ok = true;
-    for (let dy = -3; dy <= 3 && ok; dy++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        if (!isTileSuitableForCemetery(world, cx + dx, cy + dy)) {
-          ok = false;
-          break;
-        }
+  // Try strict 2-tile road buffer first, then relax to 1-tile rim only if map is crowded
+  for (const roadBuffer of [2, 1]) {
+    for (const c of preferred) {
+      const cx = village.centerTx + c.ox;
+      const cy = village.centerTy + c.oy;
+      if (isCemeteryAreaClear(world, village, cx, cy, width, height, roadBuffer)) {
+        return { tx: cx, ty: cy };
       }
     }
-    if (ok) {
-      for (const b of village.buildings) {
-        if (Math.hypot(b.tx - cx, b.ty - cy) < 7) {
-          ok = false;
-          break;
+    for (let r = 11; r <= 44; r += 3) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const cx = Math.round(village.centerTx + Math.cos(ang) * r);
+        const cy = Math.round(village.centerTy + Math.sin(ang) * r);
+        if (isCemeteryAreaClear(world, village, cx, cy, width, height, roadBuffer)) {
+          return { tx: cx, ty: cy };
         }
       }
-    }
-    if (ok && Array.isArray(village.farmerGardens)) {
-      for (const fg of village.farmerGardens) {
-        if (Math.hypot(fg.tx + fg.width * 0.5 - cx, fg.ty + fg.height * 0.5 - cy) < 6) {
-          ok = false;
-          break;
-        }
-      }
-    }
-    if (ok) {
-      chosenTx = cx;
-      chosenTy = cy;
-      break;
     }
   }
 
+  return {
+    tx: Math.max(8, Math.min(world.width - 10, village.centerTx + 15)),
+    ty: Math.max(8, Math.min(world.height - 10, village.centerTy + 7)),
+  };
+}
+
+/**
+ * Ensures the village has a dedicated Cemetery plot slightly outside the main settlement,
+ * strictly clear of all road/path tiles (min 1–2 tile buffer). Auto-relocates legacy saves
+ * whose cemetery overlaps a road while shifting all existing graves intact.
+ */
+export function ensureVillageCemetery(village: VillageState, world: WorldData): CemeteryState {
+  if (
+    village.cemetery &&
+    typeof village.cemetery.centerTx === 'number' &&
+    typeof village.cemetery.centerTy === 'number' &&
+    Array.isArray(village.cemetery.graves)
+  ) {
+    const cem = village.cemetery;
+    const width = cem.width || 7;
+    const height = cem.height || 5;
+    cem.width = width;
+    cem.height = height;
+
+    // Validate existing/saved cemetery against roads (with 2-tile safety margin)
+    const hw = Math.floor(width / 2);
+    const hh = Math.floor(height / 2);
+    let hitsRoadOrHazard = false;
+    for (let dy = -hh - 2; dy <= hh + 2 && !hitsRoadOrHazard; dy++) {
+      for (let dx = -hw - 2; dx <= hw + 2; dx++) {
+        const tx = cem.centerTx + dx;
+        const ty = cem.centerTy + dy;
+        if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) {
+          hitsRoadOrHazard = true;
+          break;
+        }
+        const tile = world.tiles[ty * world.width + tx];
+        const insideRim = Math.abs(dx) <= hw + 1 && Math.abs(dy) <= hh + 1;
+        if (isRoadLikeTile(tile) || (insideRim && !isTileSuitableForCemetery(world, tx, ty))) {
+          hitsRoadOrHazard = true;
+          break;
+        }
+      }
+    }
+
+    if (hitsRoadOrHazard) {
+      const next = findClearCemeteryCenter(village, world, width, height);
+      const dtx = next.tx - cem.centerTx;
+      const dty = next.ty - cem.centerTy;
+      if (dtx !== 0 || dty !== 0) {
+        cem.centerTx = next.tx;
+        cem.centerTy = next.ty;
+        for (const g of cem.graves) {
+          g.tx += dtx;
+          g.ty += dty;
+        }
+      }
+    }
+
+    // Ensure grave pixel coordinates remain synced with tile coordinates
+    for (const g of cem.graves) {
+      g.x = (g.tx + 0.5) * TILE_SIZE;
+      g.y = (g.ty + 0.5) * TILE_SIZE;
+    }
+    return cem;
+  }
+
+  const width = 7;
+  const height = 5;
+  const chosen = findClearCemeteryCenter(village, world, width, height);
+
   const cemetery: CemeteryState = {
-    centerTx: chosenTx,
-    centerTy: chosenTy,
+    centerTx: chosen.tx,
+    centerTy: chosen.ty,
     width,
     height,
     graves: [],

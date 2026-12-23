@@ -4264,7 +4264,7 @@ export function drawPlayerSprite(
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   const tx = roundPos ? Math.floor(cx) : cx;
-  const ty = (roundPos ? Math.floor(footY) : footY) + (sitting ? 4 : swimming ? 7 : 0);
+  const ty = (roundPos ? Math.floor(footY) : footY) + (sitting ? 2 : swimming ? 7 : 0);
   ctx.translate(tx, ty);
   ctx.scale(scale, scale);
 
@@ -4287,11 +4287,15 @@ export function drawPlayerSprite(
   const buckle = '#f2cc66';
   const cape = adjustHex(shirt, 0.62);
 
-  // Subtle grounded contact shadow anchored strictly at footY (never bounces or sways)
+  // Subtle grounded contact shadow anchored strictly at footY (or tight seat shadow while sitting)
   if (!swimming && !diving) {
-    px(ctx, -7, -2, 14, 3, 'rgba(20, 26, 20, 0.30)');
-    px(ctx, -5, -3, 10, 1, 'rgba(20, 26, 20, 0.18)');
-    px(ctx, -5, 1, 10, 1, 'rgba(20, 26, 20, 0.18)');
+    if (sitting) {
+      px(ctx, -6, -9, 12, 3, 'rgba(20, 14, 10, 0.28)');
+    } else {
+      px(ctx, -7, -2, 14, 3, 'rgba(20, 26, 20, 0.30)');
+      px(ctx, -5, -3, 10, 1, 'rgba(20, 26, 20, 0.18)');
+      px(ctx, -5, 1, 10, 1, 'rgba(20, 26, 20, 0.18)');
+    }
   }
 
   if (diving) {
@@ -4345,9 +4349,48 @@ export function drawPlayerSprite(
     ctx.restore();
   }
 
-  // ---- LEGS & BOOTS (crisp 1px dark outline + shaded leather boots) ----
+  // ---- LEGS & BOOTS (crisp 1px dark outline + shaded leather boots, bent seated pose when sitting!) ----
   if (!swimming && !diving) {
-    if (!isSide) {
+    if (sitting) {
+      if (dir === 'up') {
+        // Seated back-view: compact tucked thighs & heels behind hips (no hanging legs below backrest)
+        px(ctx, -6, -10, 5, 6, OL);
+        px(ctx, -5, -9, 3, 3, pants);
+        px(ctx, -5, -6, 3, 2, bootDk);
+        px(ctx, 1, -10, 5, 6, OL);
+        px(ctx, 2, -9, 3, 3, pantsShade);
+        px(ctx, 2, -6, 3, 2, bootDk);
+      } else if (!isSide) {
+        // Seated front-view: knees bent forward over seat edge, boots resting neatly at y=-2 (never poking below bench!)
+        // Left bent thigh + knee + boot
+        px(ctx, -6, -10, 5, 5, OL);
+        px(ctx, -5, -9, 3, 3, pants);
+        px(ctx, -5, -9, 1, 2, adjustHex(pants, 1.18));
+        px(ctx, -6, -6, 5, 4, OL);
+        px(ctx, -5, -5, 3, 2, boot);
+        px(ctx, -5, -5, 3, 1, bootHi);
+        // Right bent thigh + knee + boot
+        px(ctx, 1, -10, 5, 5, OL);
+        px(ctx, 2, -9, 3, 3, pantsShade);
+        px(ctx, 1, -6, 5, 4, OL);
+        px(ctx, 2, -5, 3, 2, bootDk);
+        px(ctx, 2, -5, 3, 1, boot);
+      } else {
+        // Seated side-view: horizontal thigh resting on seat + bent shin dropping to boot at y=-2
+        // Far leg
+        px(ctx, -1, -10, 7, 5, OL);
+        px(ctx, 0, -9, 5, 3, pantsShade);
+        px(ctx, 2, -6, 5, 4, OL);
+        px(ctx, 3, -5, 3, 2, bootDk);
+        // Near leg
+        px(ctx, -2, -10, 8, 5, OL);
+        px(ctx, -1, -9, 6, 3, pants);
+        px(ctx, -1, -9, 4, 1, adjustHex(pants, 1.16));
+        px(ctx, 3, -7, 5, 5, OL);
+        px(ctx, 4, -6, 3, 3, boot);
+        px(ctx, 4, -6, 3, 1, bootHi);
+      }
+    } else if (!isSide) {
       // Left leg
       const lly = -10 + leftLegY;
       px(ctx, -6, lly, 5, 10, OL);

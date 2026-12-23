@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Coins,
@@ -35,11 +35,25 @@ const KIND_LABELS: Record<string, string> = {
   goblin_territory: 'Wilayah Goblin',
 };
 
-export function BlackMarketPanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEngine | null }) {
+export function BlackMarketPanel({
+  hud,
+  engine,
+  initialSiteId,
+}: {
+  hud: HudSnapshot;
+  engine: ElariaEngine | null;
+  initialSiteId?: string | null;
+}) {
   const [tab, setTab] = useState<MarketSubTab>('trade');
   const bm = hud.ecosystem?.blackMarket;
   const discoveredSites = (bm?.sites ?? []).filter((s) => s.discovered);
-  const [selectedSiteId, setSelectedSiteId] = useState<string>(discoveredSites[0]?.id ?? 'bm_outskirts');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(
+    initialSiteId ?? discoveredSites[0]?.id ?? 'bm_outskirts'
+  );
+
+  useEffect(() => {
+    if (initialSiteId) setSelectedSiteId(initialSiteId);
+  }, [initialSiteId]);
 
   if (!bm) {
     return (

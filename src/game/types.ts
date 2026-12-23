@@ -1071,6 +1071,7 @@ export type VillagerActivity =
   | 'heading_home'
   | 'spouse_chore'
   | 'seeking_shelter'
+  | 'sheltered'
   | 'defending'
   | 'recovering'
   | 'surrendering'
@@ -1133,6 +1134,9 @@ export interface Villager {
   homeBuildingId: number | null;
   shopStock: VillagerShopEntry[];
   isIndoors?: boolean;
+  /** Runtime/optional storm sheltering flags (safe for legacy saves) */
+  sheltered?: boolean;
+  shelterExitDelay?: number;
   hp: number;
   maxHp: number;
   attackCooldown: number;
@@ -1227,6 +1231,23 @@ export interface VillageState {
   cemetery?: CemeteryState;
   criminalRecord?: CriminalRecord;
   localEconomy?: LocalEconomyState;
+  landmarks?: VillageLandmark[];
+}
+
+export type VillageLandmarkKind = 'teahouse' | 'bell_tower' | 'garden_gazebo' | 'guard_post';
+
+export interface VillageLandmark {
+  id: string;
+  kind: VillageLandmarkKind;
+  name: string;
+  tx: number;
+  ty: number;
+  benchesPlaced?: boolean;
+  lastUsedDay?: number;
+  contractItem?: ItemId;
+  contractQty?: number;
+  contractRewardGold?: number;
+  contractDoneDay?: number;
 }
 
 export interface LocalShortageEntry {
@@ -2689,6 +2710,12 @@ export interface RegionalCaravan {
   speedTilesPerSec: number;
   status: 'traveling' | 'trading';
   tradeTimer: number;
+  facing?: Direction;
+  wheelAngle?: number;
+  stridePhase?: number;
+  suspensionPhase?: number;
+  moving?: boolean;
+  speedPx?: number;
 }
 
 export interface RegionalEconomyState {
@@ -2761,6 +2788,8 @@ export interface ImperialPatrolUnit {
   isMoving?: boolean;
   lastAnimX?: number;
   lastAnimY?: number;
+  stuckTimer?: number;
+  sideBias?: 1 | -1;
 }
 
 export interface EmpireState {
@@ -2871,7 +2900,9 @@ export interface TargetInfo {
     | 'world_npc'
     | 'white_mythic'
     | 'loot_tool_rack'
-    | 'capital_shop';
+    | 'capital_shop'
+    | 'black_market'
+    | 'village_landmark';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
@@ -2880,6 +2911,8 @@ export interface TargetInfo {
   furnitureId?: string;
   buildingId?: number;
   shopPlotId?: string;
+  blackMarketSiteId?: string;
+  villageLandmarkId?: string;
   exitWorldX?: number;
   exitWorldY?: number;
 }
@@ -3028,6 +3061,7 @@ export interface HudSnapshot {
     active: boolean;
     spouseName: string;
   } | null;
+  dragonHatchling?: DragonHatchlingState | null;
   invisibleShield?: {
     active: boolean;
     remaining: number;
@@ -3057,6 +3091,7 @@ export interface HudSnapshot {
   npcDialogue: { name: string; text: string } | null;
   activeVillager: Villager | null;
   activeWorldNpc: ActiveWorldNpcSnapshot | null;
+  activeBlackMarketSiteId?: string | null;
   activeCapitalShop?: {
     plot: CapitalShopPlot;
     commodity: CommodityMarketEntry;
@@ -3665,6 +3700,8 @@ export interface BanditState {
   totalBanditsDefeated: number;
 }
 
+export type DragonHatchlingMode = 'follow' | 'guard';
+
 export interface DragonHatchlingState {
   active: boolean;
   name: string;
@@ -3674,6 +3711,13 @@ export interface DragonHatchlingState {
   x: number;
   y: number;
   facingLeft: boolean;
+  /** Optional behavior mode (defaults to 'follow' for old saves) */
+  mode?: DragonHatchlingMode;
+  /** Optional world anchor when mode is 'guard' */
+  guardX?: number;
+  guardY?: number;
+  /** Optional breath attack cooldown in seconds */
+  attackCooldown?: number;
 }
 
 // ============================================================

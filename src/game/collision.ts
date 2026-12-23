@@ -225,6 +225,16 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
       return 'Talk';
     case 'capital_shop':
       return fullLabel?.startsWith('Beli') ? 'Beli' : 'Toko';
+    case 'black_market':
+      return 'Trade';
+    case 'village_landmark':
+      return fullLabel?.includes('Teh')
+        ? 'Teh'
+        : fullLabel?.includes('Lonceng')
+          ? 'Jam'
+          : fullLabel?.includes('Mancur')
+            ? 'Minum'
+            : 'Papan';
     case 'white_mythic':
       return 'Terima';
     case 'toggle_lamp':
@@ -244,6 +254,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'villager':
     case 'world_npc':
     case 'capital_shop':
+    case 'black_market':
     case 'white_mythic':
       return 1;
     case 'chest':
@@ -254,6 +265,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'fuel':
     case 'rest':
     case 'sleep':
+    case 'village_landmark':
     case 'watchtower':
     case 'read':
     case 'repair':

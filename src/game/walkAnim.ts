@@ -245,16 +245,58 @@ export interface MoveSteerOptions {
   isRoadAt?: (wx: number, wy: number) => boolean;
   /** Lookahead distance for lightweight road-tile bias (default: 22px). */
   lookAhead?: number;
+  /** Alternating left/right steering bias (1 | -1) to prevent corner/lane deadlocks. */
+  sideBias?: 1 | -1;
 }
 
-const _STEER_ANGLES = [0, 0.48, -0.48, 0.96, -0.96];
+const _ROAD_STEER_ANGLES = [0, 0.48, -0.48, 0.96, -0.96];
+const _AVOID_WHISKER_ANGLES = [0.52, -0.52, 1.04, -1.04];
 
 /**
  * Unified smooth per-frame movement with:
  * - Clamped dt <= 0.05s (never jumps 1-2 tiles in one tick)
- * - Optional road/path tile priority steering (O(1) 5-ray probe, zero A* overhead)
+ * - Lightweight 3-way whisker obstacle avoidance (zero allocations) before colliding
+ * - Optional road/path tile priority steering (O(1) probe, zero A* overhead)
  * - Full obstacle collision check with axis sliding & perpendicular fallback
+ * - Optional sideBias (1 | -1) to avoid corner/lane deadlocks
  */
+const _AVOID_WHISKER_ANGLES_FLIP = [0.48, -0.48, 0.96, -0.96, 1.48, -1.48];
+const _DEPENETRATE_DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [0.7071, 0.7071],
+  [-0.7071, 0.7071],
+  [0.7071, -0.7071],
+  [-0.7071, -0.7071],
+];
+
+/**
+ * Hard depenetration: if an actor overlaps any solid building/wall/obstacle,
+ * snap it directly to the nearest clear position along expanding 8-way rings.
+ * Zero heap allocations; safe for low-end devices.
+ */
+export function depentrateFromSolid(
+  pos: { x: number; y: number },
+  isSolidAt: (wx: number, wy: number) => boolean,
+  maxRadius = 32
+): boolean {
+  if (!isSolidAt(pos.x, pos.y)) return false;
+  for (let r = 4; r <= maxRadius; r += 4) {
+    for (let i = 0; i < _DEPENETRATE_DIRS.length; i++) {
+      const d = _DEPENETRATE_DIRS[i];
+      const cx = pos.x + d[0] * r;
+      const cy = pos.y + d[1] * r;
+      if (!isSolidAt(cx, cy)) {
+        pos.x = cx;
+        pos.y = cy;
+        return true;
+      }
+    }
+  }
+  return false;
+}
 export function moveSmoothWithSteering(
   pos: { x: number; y: number },
   goalX: number,
@@ -272,60 +314,93 @@ export function moveSmoothWithSteering(
   if (distSq <= 0.04) return false;
 
   const dist = Math.sqrt(distSq);
-  let dirX = dx / dist;
-  let dirY = dy / dist;
+  const rawDirX = dx / dist;
+  const rawDirY = dy / dist;
+  let dirX = rawDirX;
+  let dirY = rawDirY;
   const step = Math.min(dist, speed * safeDt);
   const startBlocked = opts.isSolidAt(pos.x, pos.y);
+  if (startBlocked) {
+    // Hard depenetrate out of walls/buildings immediately — never walk deeper inside!
+    const freed = depentrateFromSolid(pos, opts.isSolidAt, 32);
+    if (!freed) return false;
+  }
+  const probe = opts.lookAhead ?? 20;
+  const sideFlip = opts.sideBias === -1;
 
-  // Lightweight road/path preference (keeps characters walking along roads when clear)
-  if (opts.isRoadAt && dist > 18 && !startBlocked) {
-    const baseAngle = Math.atan2(dirY, dirX);
-    const probe = opts.lookAhead ?? 22;
-    let bestScore = -999;
-    let bestX = dirX;
-    let bestY = dirY;
-    for (let i = 0; i < _STEER_ANGLES.length; i++) {
-      const a = _STEER_ANGLES[i];
-      const ang = baseAngle + a;
-      const cx = Math.cos(ang);
-      const cy = Math.sin(ang);
-      const px = pos.x + cx * probe;
-      const py = pos.y + cy * probe;
-      if (opts.isSolidAt(px, py)) continue;
-      const onRoad = opts.isRoadAt(px, py) ? 1.0 : 0.0;
-      const align = cx * dirX + cy * dirY; // 1.0 straight, ~0.57 at 55 deg
-      const score = align + onRoad * 0.55;
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = cx;
-        bestY = cy;
+  if (dist > 10) {
+    if (opts.isRoadAt && dist > 18) {
+      // Combined road-priority + obstacle-avoidance 5-ray probe
+      const baseAngle = Math.atan2(rawDirY, rawDirX);
+      let bestScore = -999;
+      let bestX = rawDirX;
+      let bestY = rawDirY;
+      for (let i = 0; i < _ROAD_STEER_ANGLES.length; i++) {
+        const ang = baseAngle + _ROAD_STEER_ANGLES[i];
+        const cx = Math.cos(ang);
+        const cy = Math.sin(ang);
+        const midX = pos.x + cx * (probe * 0.55);
+        const midY = pos.y + cy * (probe * 0.55);
+        const px = pos.x + cx * probe;
+        const py = pos.y + cy * probe;
+        if (opts.isSolidAt(midX, midY) || opts.isSolidAt(px, py)) continue;
+        const onRoad = opts.isRoadAt(px, py) ? 1.0 : 0.0;
+        const align = cx * rawDirX + cy * rawDirY;
+        const score = align + onRoad * 0.55;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestY = cy;
+        }
       }
-    }
-    if (bestScore > -900) {
-      dirX = bestX;
-      dirY = bestY;
+      if (bestScore > -900) {
+        dirX = bestX;
+        dirY = bestY;
+      }
+    } else {
+      // Lightweight 3-way whisker obstacle avoidance (center + left/right, wider side only if blocked)
+      const fwdBlocked =
+        opts.isSolidAt(pos.x + rawDirX * (probe * 0.55), pos.y + rawDirY * (probe * 0.55)) ||
+        opts.isSolidAt(pos.x + rawDirX * probe, pos.y + rawDirY * probe);
+      if (fwdBlocked) {
+        const baseAngle = Math.atan2(rawDirY, rawDirX);
+        const whiskers = sideFlip ? _AVOID_WHISKER_ANGLES_FLIP : _AVOID_WHISKER_ANGLES;
+        for (let i = 0; i < whiskers.length; i++) {
+          const ang = baseAngle + whiskers[i];
+          const cx = Math.cos(ang);
+          const cy = Math.sin(ang);
+          if (
+            !opts.isSolidAt(pos.x + cx * (probe * 0.55), pos.y + cy * (probe * 0.55)) &&
+            !opts.isSolidAt(pos.x + cx * probe, pos.y + cy * probe)
+          ) {
+            dirX = cx;
+            dirY = cy;
+            break;
+          }
+        }
+      }
     }
   }
 
   const candX = pos.x + dirX * step;
   const candY = pos.y + dirY * step;
 
-  // 1) Direct diagonal/straight step
-  if (startBlocked || !opts.isSolidAt(candX, candY)) {
+  // 1) Direct steered step (strictly never enters solid obstacle)
+  if (!opts.isSolidAt(candX, candY)) {
     pos.x = candX;
     pos.y = candY;
     return true;
   }
 
   // 2) Smooth X-axis slide
-  const tryX = pos.x + (dx / dist) * step;
+  const tryX = pos.x + rawDirX * step;
   if (!opts.isSolidAt(tryX, pos.y)) {
     pos.x = tryX;
     return true;
   }
 
   // 3) Smooth Y-axis slide
-  const tryY = pos.y + (dy / dist) * step;
+  const tryY = pos.y + rawDirY * step;
   if (!opts.isSolidAt(pos.x, tryY)) {
     pos.y = tryY;
     return true;
@@ -333,15 +408,15 @@ export function moveSmoothWithSteering(
 
   // 4) Gentle perpendicular slide so entity never stalls dead against corners
   const perpStep = step * 0.72;
-  const p1x = pos.x - (dy / dist) * perpStep;
-  const p1y = pos.y + (dx / dist) * perpStep;
+  const p1x = pos.x - rawDirY * perpStep;
+  const p1y = pos.y + rawDirX * perpStep;
   if (!opts.isSolidAt(p1x, p1y)) {
     pos.x = p1x;
     pos.y = p1y;
     return true;
   }
-  const p2x = pos.x + (dy / dist) * perpStep;
-  const p2y = pos.y - (dx / dist) * perpStep;
+  const p2x = pos.x + rawDirY * perpStep;
+  const p2y = pos.y - rawDirX * perpStep;
   if (!opts.isSolidAt(p2x, p2y)) {
     pos.x = p2x;
     pos.y = p2y;

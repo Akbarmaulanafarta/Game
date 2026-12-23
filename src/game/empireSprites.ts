@@ -1409,29 +1409,180 @@ export function drawImperialPatrolSprite(
   drawUnifiedVillagerSprite(ctx, s, x, footY, animTime, false, showLabel, 0, 0);
 }
 
+function drawCaravanWheel(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  angle: number,
+  r = 4
+): void {
+  const ix = Math.floor(cx);
+  const iy = Math.floor(cy);
+  // Dark outer tire ring
+  ctx.fillStyle = '#241612';
+  ctx.fillRect(ix - r, iy - r + 1, r * 2 + 1, r * 2 - 1);
+  ctx.fillRect(ix - r + 1, iy - r, r * 2 - 1, r * 2 + 1);
+  // Wooden rim
+  ctx.fillStyle = '#6e4522';
+  ctx.fillRect(ix - r + 1, iy - r + 2, r * 2 - 1, r * 2 - 3);
+  ctx.fillRect(ix - r + 2, iy - r + 1, r * 2 - 3, r * 2 - 1);
+  // Rotating spokes synced strictly to distance rolled (wheelAngle)
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  ctx.fillStyle = '#c4975a';
+  const s1x = Math.round(cos * (r - 1));
+  const s1y = Math.round(sin * (r - 1));
+  ctx.fillRect(ix + s1x, iy + s1y, 1, 1);
+  ctx.fillRect(ix - s1x, iy - s1y, 1, 1);
+  const s2x = Math.round(-sin * (r - 1));
+  const s2y = Math.round(cos * (r - 1));
+  ctx.fillRect(ix + s2x, iy + s2y, 1, 1);
+  ctx.fillRect(ix - s2x, iy - s2y, 1, 1);
+  // Iron axle hub
+  ctx.fillStyle = '#3a3430';
+  ctx.fillRect(ix, iy, 2, 2);
+}
+
 export function drawCaravanSprite(
   ctx: CanvasRenderingContext2D,
   caravan: RegionalCaravan,
   animTime: number
 ): void {
-  const x = Math.round((caravan.tx + 0.5) * TILE_SIZE);
-  const y = Math.round((caravan.ty + 0.5) * TILE_SIZE);
-  const bump = caravan.status === 'traveling' ? Math.sin(animTime * 9 + caravan.tx) * 1 : 0;
+  const x = Math.floor((caravan.tx + 0.5) * TILE_SIZE);
+  const y = Math.floor((caravan.ty + 0.5) * TILE_SIZE);
+  const moving = Boolean(caravan.moving && caravan.status === 'traveling');
+  const facing = caravan.facing ?? 'right';
+  const wheelAng = caravan.wheelAngle ?? 0;
+  const stride = caravan.stridePhase ?? animTime * 6;
+  const suspPhase = caravan.suspensionPhase ?? 0;
+  const bump = moving ? Math.round(Math.sin(suspPhase) * 1.1) : 0;
+  const canopySway = moving ? Math.round(Math.sin(suspPhase - 0.8) * 0.9) : 0;
+  const stepSign = moving ? (Math.sin(stride) > 0.25 ? 1 : Math.sin(stride) < -0.25 ? -1 : 0) : 0;
+  const horseBob = moving && Math.abs(Math.sin(stride)) > 0.5 ? -1 : 0;
 
-  // Wagon shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fillRect(x - 16, y + 6, 32, 6);
-  // Wooden wagon + canvas canopy
-  ctx.fillStyle = '#734a26';
-  ctx.fillRect(x - 14, y - 2 + bump, 28, 10);
-  ctx.fillStyle = '#ede0c2';
-  ctx.fillRect(x - 12, y - 14 + bump, 24, 13);
-  ctx.fillStyle = '#d4b483';
-  ctx.fillRect(x - 12, y - 14 + bump, 24, 3);
-  // Wheels
-  ctx.fillStyle = '#2b1a0d';
-  ctx.fillRect(x - 11, y + 5, 6, 6);
-  ctx.fillRect(x + 5, y + 5, 6, 6);
+  if (facing === 'left' || facing === 'right') {
+    const dir = facing === 'right' ? 1 : -1;
+    // Soft ground shadows
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.fillRect(x - 16, y + 6, 30, 5);
+    ctx.fillRect(x + dir * 18 - 7, y + 5, 14, 4);
+
+    // Harness wooden shaft connecting wagon & horse
+    ctx.fillStyle = '#5c3c22';
+    ctx.fillRect(dir > 0 ? x + 10 : x - 20, y + 1 + bump, 10, 2);
+
+    // Draft horse / pack ox in front
+    const hx = x + dir * 21;
+    const hy = y + horseBob;
+    const legA = stepSign * 2;
+    const legB = -stepSign * 2;
+    // Back/front animated stepping legs
+    ctx.fillStyle = '#3b2416';
+    ctx.fillRect(hx - 4 + legA, hy + 2, 2, 6);
+    ctx.fillRect(hx + 2 + legB, hy + 2, 2, 6);
+    ctx.fillStyle = '#5a3922';
+    ctx.fillRect(hx - 3 + legB, hy + 2, 2, 6);
+    ctx.fillRect(hx + 3 + legA, hy + 2, 2, 6);
+    // Body outline + coat
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(hx - 6, hy - 5, 12, 8);
+    ctx.fillStyle = '#8b5e3c';
+    ctx.fillRect(hx - 5, hy - 4, 10, 6);
+    // Harness leather strap
+    ctx.fillStyle = '#3a2417';
+    ctx.fillRect(hx - dir * 2, hy - 4, 2, 6);
+    // Tail sway (strictly still when stopped)
+    ctx.fillStyle = '#2e1d13';
+    ctx.fillRect(hx - dir * 7, hy - 3 + (moving ? Math.abs(stepSign) : 0), 2, 5);
+    // Neck, head, ears & mane
+    const headX = hx + dir * 6;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(headX - 3, hy - 10, 6, 8);
+    ctx.fillStyle = '#8b5e3c';
+    ctx.fillRect(headX - 2, hy - 9, 4, 6);
+    // Snout
+    ctx.fillStyle = '#a87c56';
+    ctx.fillRect(headX + (dir > 0 ? 1 : -3), hy - 5, 3, 3);
+    // Ear & mane
+    ctx.fillStyle = '#2e1d13';
+    ctx.fillRect(headX - dir * 1, hy - 11, 2, 2);
+    ctx.fillRect(hx + dir * 3, hy - 8, 2, 5);
+
+    // Wagon cargo boxes peeking behind
+    ctx.fillStyle = '#5c3b20';
+    ctx.fillRect(x - 13, y - 4 + bump, 26, 9);
+    ctx.fillStyle = '#7c512c';
+    ctx.fillRect(x - 12, y - 3 + bump, 24, 6);
+    ctx.fillStyle = '#3c2414';
+    ctx.fillRect(x - 13, y + 3 + bump, 26, 2);
+    // Side iron ribs
+    ctx.fillStyle = '#403833';
+    ctx.fillRect(x - 5, y - 3 + bump, 2, 6);
+    ctx.fillRect(x + 4, y - 3 + bump, 2, 6);
+
+    // Canvas canopy with subtle suspension sway
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 14 + canopySway, y - 16 + bump, 28, 13);
+    ctx.fillStyle = '#eee3c7';
+    ctx.fillRect(x - 13 + canopySway, y - 15 + bump, 26, 11);
+    ctx.fillStyle = '#d6b98b';
+    ctx.fillRect(x - 13 + canopySway, y - 15 + bump, 26, 3);
+    ctx.fillStyle = '#c4a16f';
+    ctx.fillRect(x - 13 + canopySway, y - 6 + bump, 26, 2);
+    // Canvas hoop creases
+    ctx.fillStyle = 'rgba(84, 60, 36, 0.28)';
+    ctx.fillRect(x - 6 + canopySway, y - 14 + bump, 1, 10);
+    ctx.fillRect(x + 5 + canopySway, y - 14 + bump, 1, 10);
+
+    // Rotating spoked wheels (stationary axle, wheel rotation strictly synced to movedPx!)
+    drawCaravanWheel(ctx, x - 9, y + 6, wheelAng, 4);
+    drawCaravanWheel(ctx, x + 9, y + 6, wheelAng, 4);
+  } else {
+    const dir = facing === 'down' ? 1 : -1;
+    // Vertical shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.fillRect(x - 12, y + 4, 24, 12);
+
+    const drawHorse = () => {
+      const hy = y + dir * 16 + horseBob;
+      ctx.fillStyle = '#3b2416';
+      ctx.fillRect(x - 4, hy + 2 + stepSign, 2, 5);
+      ctx.fillRect(x + 2, hy + 2 - stepSign, 2, 5);
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(x - 5, hy - 5, 10, 9);
+      ctx.fillStyle = '#8b5e3c';
+      ctx.fillRect(x - 4, hy - 4, 8, 7);
+      ctx.fillStyle = '#2e1d13';
+      ctx.fillRect(x - 1, hy - (dir > 0 ? 4 : 6), 2, 4);
+      ctx.fillRect(x - 3, hy - 6, 2, 2);
+      ctx.fillRect(x + 1, hy - 6, 2, 2);
+    };
+
+    if (dir < 0) drawHorse();
+
+    // Side wheels (vertical orientation)
+    const wheelSpokeY = Math.round(Math.sin(wheelAng) * 2);
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 13, y - 1 + bump, 4, 9);
+    ctx.fillRect(x + 9, y - 1 + bump, 4, 9);
+    ctx.fillStyle = '#a87d4b';
+    ctx.fillRect(x - 12, y + 2 + bump + wheelSpokeY, 2, 2);
+    ctx.fillRect(x + 10, y + 2 + bump - wheelSpokeY, 2, 2);
+
+    // Wooden bed & arched canvas roof
+    ctx.fillStyle = '#5c3b20';
+    ctx.fillRect(x - 10, y - 2 + bump, 20, 10);
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 11 + canopySway, y - 15 + bump, 22, 15);
+    ctx.fillStyle = '#eee3c7';
+    ctx.fillRect(x - 10 + canopySway, y - 14 + bump, 20, 13);
+    ctx.fillStyle = '#d6b98b';
+    ctx.fillRect(x - 10 + canopySway, y - 14 + bump, 20, 4);
+    ctx.fillStyle = '#402819';
+    ctx.fillRect(x - 6 + canopySway, y - 6 + bump, 12, 5);
+
+    if (dir > 0) drawHorse();
+  }
 }
 
 /**

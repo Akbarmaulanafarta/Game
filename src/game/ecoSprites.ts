@@ -1,10 +1,13 @@
 import { TILE_SIZE } from './constants';
 import { getCachedGoblinLayout, type GoblinStructure } from './goblinVillage';
-import type { DragonEntity, GoblinDisposition, GoblinTribe } from './types';
+import type { Direction, DragonEntity, GoblinDisposition, GoblinTribe } from './types';
+import { computeWalkPose, createWalkPose } from './walkAnim';
+
+const _goblinPose = createWalkPose();
 
 function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
   ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
 }
 
 export type GoblinRole = 'warrior' | 'scout' | 'chief' | 'trader' | 'hunter' | 'builder' | 'guard';
@@ -18,13 +21,18 @@ export function drawGoblinSprite(
   hurt: boolean,
   facingLeft: boolean,
   disposition: GoblinDisposition,
-  roundPos = false
+  _roundPos = true,
+  facing?: Direction,
+  moving = false
 ): void {
-  ctx.save();
-  ctx.translate(roundPos ? Math.round(cx) : cx, roundPos ? Math.round(footY) : footY);
-  if (facingLeft) ctx.scale(-1, 1);
+  const dir: Direction = facing ?? (facingLeft ? 'left' : 'right');
+  const pose = computeWalkPose(dir, phase, moving, { strideAmp: 2, legLift: 1, bobAmp: 1, armAmp: 1 }, _goblinPose);
 
-  const bob = Math.abs(Math.sin(phase * 6)) * -1.4;
+  ctx.save();
+  ctx.translate(Math.floor(cx), Math.floor(footY));
+  if (pose.facingLeft) ctx.scale(-1, 1);
+
+  const bob = pose.bob;
   const skin = hurt
     ? '#ffffff'
     : role === 'chief'
@@ -47,46 +55,108 @@ export function drawGoblinSprite(
             : role === 'scout' || role === 'hunter'
               ? '#324d3f'
               : '#6b4f35';
-
-  // Ground shadow
-  px(ctx, -7, -3, 14, 5, 'rgba(12, 22, 12, 0.35)');
-  // Legs
-  px(ctx, -4, -8, 3, 7, skinDk);
-  px(ctx, 1, -8, 3, 7, skinDk);
-  // Torso
-  px(ctx, -5, -17 + bob, 10, 10, '#241712');
-  px(ctx, -4, -16 + bob, 8, 8, cloth);
-  // Head + pointed ears
-  px(ctx, -6, -27 + bob, 12, 10, '#241712');
-  px(ctx, -5, -26 + bob, 10, 8, skin);
-  px(ctx, -9, -24 + bob, 4, 3, skin);
-  px(ctx, 5, -24 + bob, 4, 3, skin);
-  // Glowing eyes
   const eyeCol = disposition === 'aggressive' ? '#ff574a' : disposition === 'friendly' ? '#b8ff9c' : '#ffe66d';
-  px(ctx, -3, -23 + bob, 2, 2, eyeCol);
-  px(ctx, 2, -23 + bob, 2, 2, eyeCol);
 
-  if (role === 'chief') {
-    px(ctx, -6, -30 + bob, 12, 3, '#e0a938');
-    px(ctx, -7, -32 + bob, 2, 4, '#f2e8cf');
-    px(ctx, 5, -32 + bob, 2, 4, '#f2e8cf');
-    px(ctx, 6, -24 + bob, 2, 22, '#694326');
-    px(ctx, 5, -27 + bob, 4, 4, '#e0a938');
-  } else if (role === 'warrior' || role === 'guard') {
-    px(ctx, -5, -29 + bob, 10, 3, role === 'guard' ? '#8c969e' : '#6e767d');
-    px(ctx, 6, -22 + bob, 2, 18, '#5c3b22');
-    px(ctx, 5, -25 + bob, 4, 4, '#9aa5ad');
-  } else if (role === 'builder') {
-    // Worker hammer
-    px(ctx, 6, -18 + bob, 2, 10, '#613f24');
-    px(ctx, 4, -20 + bob, 6, 4, '#8c969e');
-  } else if (role === 'hunter') {
-    // Short bow
-    px(ctx, 6, -22 + bob, 2, 14, '#7a512b');
-    px(ctx, 8, -20 + bob, 1, 10, '#e6dcc8');
-  } else if (role === 'trader') {
-    px(ctx, -7, -19 + bob, 4, 8, '#a66b38');
-    px(ctx, -6, -17 + bob, 2, 4, '#e8c458');
+  // Subtle hunched Goblin posture (1px forward lean on upper body vs hips) + integer step sway
+  const lean = pose.facingSide ? 1 : 0;
+  const earTwitch = pose.moving && pose.bob !== 0 ? 1 : 0;
+  const shoulderDrop = pose.moving && pose.armSwing > 0 ? 1 : 0;
+  const shoulderLift = pose.moving && pose.armSwing < 0 ? 1 : 0;
+
+  // Ground shadow (integer aligned)
+  px(ctx, -7, -3, 14, 5, 'rgba(12, 22, 12, 0.35)');
+  // Tiny step dust pixel behind moving Goblin boot (strictly off when idle)
+  if (pose.moving && pose.stride !== 0) {
+    px(ctx, pose.facingSide ? -7 : pose.stride > 0 ? -6 : 4, -2, 2, 1, 'rgba(166, 148, 112, 0.55)');
+  }
+  // Legs with 4-way walk stride / strictly still idle
+  px(ctx, -4 + pose.leftLegX, -8 + pose.leftLegY, 3, 7, skinDk);
+  px(ctx, 1 + pose.rightLegX, -8 + pose.rightLegY, 3, 7, skinDk);
+
+  if (pose.facingSide) {
+    // Side-view silhouette (facing +X; flipped cleanly for 'left') with slight hunch
+    px(ctx, -4, -16 + bob, 9, 9, '#241712');
+    px(ctx, -3, -15 + bob, 7, 7, cloth);
+    if (role === 'trader') {
+      px(ctx, -7, -17 + bob, 4, 8, '#a66b38');
+      px(ctx, -6, -15 + bob, 2, 4, '#e8c458');
+    }
+    // Side arm swing synced to step
+    px(ctx, -1 + lean + pose.armSwing, -14 + bob + shoulderDrop, 3, 6, skin);
+    // Slightly hunched forward head + rear pointed ear with step-synced tilt
+    px(ctx, -5 + lean, -26 + bob, 11, 10, '#241712');
+    px(ctx, -4 + lean, -25 + bob, 9, 8, skin);
+    px(ctx, -8 + lean, -23 + bob + earTwitch, 4, 3, skin);
+    // Forward eye
+    px(ctx, 2 + lean, -22 + bob, 2, 2, eyeCol);
+    // Role accessories (side view, smooth step sway)
+    if (role === 'chief') {
+      px(ctx, -5 + lean, -29 + bob, 11, 3, '#e0a938');
+      px(ctx, -6 + lean, -31 + bob, 2, 4, '#f2e8cf');
+      px(ctx, 4 + lean, -23 + bob + pose.armSwing, 2, 21, '#694326');
+      px(ctx, 3 + lean, -26 + bob + pose.armSwing, 4, 4, '#e0a938');
+    } else if (role === 'warrior' || role === 'guard') {
+      px(ctx, -4 + lean, -28 + bob, 9, 3, role === 'guard' ? '#8c969e' : '#6e767d');
+      px(ctx, 4 + lean, -21 + bob + pose.armSwing, 2, 17, '#5c3b22');
+      px(ctx, 3 + lean, -24 + bob + pose.armSwing, 4, 4, '#9aa5ad');
+    } else if (role === 'builder') {
+      px(ctx, 4 + lean, -17 + bob + pose.armSwing, 2, 10, '#613f24');
+      px(ctx, 2 + lean, -19 + bob + pose.armSwing, 6, 4, '#8c969e');
+    } else if (role === 'hunter') {
+      px(ctx, 5 + lean, -21 + bob + pose.armSwing, 2, 14, '#7a512b');
+      px(ctx, 7 + lean, -19 + bob + pose.armSwing, 1, 10, '#e6dcc8');
+    }
+  } else {
+    // Front ('down') or Back ('up') view — compact hunched Goblin silhouette
+    px(ctx, -5, -16 + bob, 10, 9, '#241712');
+    px(ctx, -4, -15 + bob, 8, 7, cloth);
+    // Subtle shoulder/arm swing along sides
+    px(ctx, -6, -14 + bob + shoulderDrop, 2, 6, skin);
+    px(ctx, 4, -14 + bob + shoulderLift, 2, 6, skin);
+    // Head + pointed ears (synced 1px dip on stride, zero idle jitter)
+    px(ctx, -6, -26 + bob, 12, 10, '#241712');
+    px(ctx, -5, -25 + bob, 10, 8, pose.facingUp ? skinDk : skin);
+    px(ctx, -9, -23 + bob + earTwitch, 4, 3, skin);
+    px(ctx, 5, -23 + bob + (pose.moving && pose.armSwing !== 0 ? 1 - earTwitch : 0), 4, 3, skin);
+
+    if (pose.facingUp) {
+      // Back strap / trader pack on back
+      if (role === 'trader') {
+        px(ctx, -4, -17 + bob, 8, 9, '#a66b38');
+        px(ctx, -2, -15 + bob, 4, 4, '#e8c458');
+      } else {
+        px(ctx, -3, -14 + bob, 6, 6, '#3a2417');
+      }
+      if (role === 'hunter') {
+        px(ctx, -1, -20 + bob, 2, 11, '#7a512b');
+        px(ctx, 1, -21 + bob, 2, 4, '#e6dcc8');
+      }
+    } else {
+      // Glowing eyes (front only)
+      px(ctx, -3, -22 + bob, 2, 2, eyeCol);
+      px(ctx, 2, -22 + bob, 2, 2, eyeCol);
+    }
+
+    if (role === 'chief') {
+      px(ctx, -6, -29 + bob, 12, 3, '#e0a938');
+      px(ctx, -7, -31 + bob, 2, 4, '#f2e8cf');
+      px(ctx, 5, -31 + bob, 2, 4, '#f2e8cf');
+      px(ctx, 6, -23 + bob - pose.armSwing, 2, 21, '#694326');
+      px(ctx, 5, -26 + bob - pose.armSwing, 4, 4, '#e0a938');
+    } else if (role === 'warrior' || role === 'guard') {
+      px(ctx, -5, -28 + bob, 10, 3, role === 'guard' ? '#8c969e' : '#6e767d');
+      px(ctx, 6, -21 + bob - pose.armSwing, 2, 17, '#5c3b22');
+      px(ctx, 5, -24 + bob - pose.armSwing, 4, 4, '#9aa5ad');
+    } else if (role === 'builder') {
+      px(ctx, 6, -17 + bob - pose.armSwing, 2, 10, '#613f24');
+      px(ctx, 4, -19 + bob - pose.armSwing, 6, 4, '#8c969e');
+    } else if (role === 'hunter') {
+      px(ctx, 6, -21 + bob - pose.armSwing, 2, 14, '#7a512b');
+      px(ctx, 8, -19 + bob - pose.armSwing, 1, 10, '#e6dcc8');
+    } else if (role === 'trader' && !pose.facingUp) {
+      px(ctx, -7, -18 + bob, 4, 8, '#a66b38');
+      px(ctx, -6, -16 + bob, 2, 4, '#e8c458');
+    }
   }
 
   ctx.restore();

@@ -106,6 +106,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
   const [pinColor, setPinColor] = useState(PIN_COLORS[0]);
   const [questSubTab, setQuestSubTab] = useState<'quests' | 'achievements'>('quests');
   const [kingdomNameDraft, setKingdomNameDraft] = useState('New Elaria');
+  const [confirmReleaseDragon, setConfirmReleaseDragon] = useState(false);
   const fullMapRef = useRef<HTMLCanvasElement | null>(null);
   const prevTabRef = useRef<string | null>(null);
 
@@ -577,6 +578,87 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   <div className="font-pixel text-sm text-[#3a2415] tabular-nums">{hud.journal.nightsSurvived}</div>
                 </div>
               </div>
+
+              {hud.dragonHatchling?.active && (() => {
+                const dh = hud.dragonHatchling;
+                const dMode = dh.mode === 'guard' ? 'guard' : 'follow';
+                const isCold = hud.weather === 'blizzard' || (hud.season === 'Winter' && hud.weather === 'snow');
+                return (
+                  <div className="rounded-lg border border-[#8f5e24]/45 bg-[#fdf3da] p-2.5 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-[#342115]">
+                          {dh.name}{' '}
+                          <span className="rounded bg-[#e6d2aa] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#5e4129]">
+                            {dh.kind}
+                          </span>
+                          {isCold && (
+                            <span className="ml-1 rounded bg-[#fff0c2] px-1.5 py-0.5 text-[9px] font-bold text-[#9a3412]">
+                              Hangat Winter
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-[#6e4c30]">
+                          +{dh.bonusSlots} slot · Mode: {dMode === 'guard' ? 'Jaga Area' : 'Ikut'} · Serangan Bandit/Raid aktif
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => engine?.setDragonHatchlingMode('follow')}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                            dMode === 'follow'
+                              ? 'border-[#3b6e35] bg-[#4f8c46] text-white'
+                              : 'border-[#4a311f]/25 bg-white text-[#3a2415]'
+                          }`}
+                        >
+                          Ikut
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engine?.setDragonHatchlingMode('guard')}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                            dMode === 'guard'
+                              ? 'border-[#b57a1c] bg-[#d9892b] text-white'
+                              : 'border-[#4a311f]/25 bg-white text-[#3a2415]'
+                          }`}
+                        >
+                          Jaga Area
+                        </button>
+                        {!confirmReleaseDragon ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmReleaseDragon(true)}
+                            className="rounded border border-[#9f1239]/45 bg-[#ffe4e6] px-2 py-0.5 text-[10px] font-bold text-[#881337]"
+                          >
+                            Lepas / Liarkan
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmReleaseDragon(false);
+                                engine?.releaseDragonHatchling();
+                              }}
+                              className="rounded border border-[#991b1b] bg-[#dc2626] px-2 py-0.5 text-[10px] font-bold text-white"
+                            >
+                              Yakin Lepas?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmReleaseDragon(false)}
+                              className="rounded border border-[#4a311f]/25 bg-white px-2 py-0.5 text-[10px] font-bold text-[#3a2415]"
+                            >
+                              Batal
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <h3 className="mb-2 text-xs font-bold text-[#4a311f]">Equipped Gear (tap to unequip)</h3>
@@ -2203,7 +2285,18 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                  onClick={(e) => {
+                    const target = (e.target as HTMLElement | null)?.closest?.('[data-marry-villager-id]') as HTMLElement | null;
+                    if (!target) return;
+                    const marryId = target.getAttribute('data-marry-villager-id');
+                    if (!marryId || !engine) return;
+                    e.stopPropagation();
+                    const ok = engine.proposeToVillager(marryId);
+                    if (ok) onClose();
+                  }}
+                >
                   {hud.villagersList.map((v) => {
                     const favItem = v.likes.find((it) => countOf(it) > 0) ?? hud.inventory.find((s) => s !== null)?.item;
                     const minTrustForMarriage = v.enslavedByPlayer ? 20 : 55;
@@ -2277,7 +2370,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                           {isMarriageCandidate && (
                             <button
                               type="button"
-                              onClick={() => engine?.proposeToVillager(v.id)}
+                              data-marry-villager-id={v.id}
                               title={
                                 canPropose
                                   ? partnerName
@@ -2285,7 +2378,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                                     : 'Lamar sekarang'
                                   : `Syarat: Trust ${minTrustForMarriage}+, Cincin Nikah (${ringCount}), Rumah+Bed`
                               }
-                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                              className={`relative z-10 cursor-pointer rounded border px-2 py-0.5 text-[10px] font-bold pointer-events-auto active:scale-95 ${
                                 canPropose
                                   ? 'border-[#a84a68] bg-[#d95b7a] text-white'
                                   : 'border-[#a84a68]/45 bg-[#f9dde6] text-[#83304d]'

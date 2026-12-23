@@ -23,6 +23,7 @@ import {
 import { createRng } from './noise';
 import { isWaterTile } from './worldGen';
 import { getLocalScarcityMult } from './worldRealism';
+import { moveSmoothWithSteering } from './walkAnim';
 import { ensureFixedEntityId, ensureFixedEntityName } from './npcIdentity';
 
 export const MAX_VILLAGE_POPULATION = 22;
@@ -1275,7 +1276,8 @@ export function updateVillageSimulation(
   earlyEvacuation = false,
   isPlayerKing = false,
   onGuardAngryKing?: (guard: Villager) => void,
-  isSolidAt?: (x: number, y: number) => boolean
+  isSolidAt?: (x: number, y: number) => boolean,
+  isStormWeather = false
 ): void {
   // Plan a new building when stockpile is healthy
   const activeBuild = village.buildings.find((b) => b.stage < 4);
@@ -1641,6 +1643,48 @@ export function updateVillageSimulation(
       }
     }
 
+    // Raid/PANIC/living threat ALWAYS overrides storm sheltering so villagers never stay stuck indoors
+    if ((threat || panicMode || village.raidActive) && (v.sheltered || v.activity === 'sheltered')) {
+      v.sheltered = false;
+      v.shelterExitDelay = undefined;
+      if (v.isIndoors && v.activity === 'sheltered') v.isIndoors = false;
+      if (v.activity === 'sheltered') v.activity = v.profession === 'guard' ? 'patrolling' : 'fleeing';
+    }
+
+    // Storm/Blizzard sheltering exit stagger (outside Raid/PANIC)
+    if (!isStormWeather && !panicMode && !village.raidActive && v.sheltered) {
+      if (v.shelterExitDelay === undefined || v.shelterExitDelay < 0) {
+        v.shelterExitDelay = 0.6 + (vi % 7) * 0.55 + Math.random() * 1.6;
+      }
+      v.shelterExitDelay -= dt;
+      if (v.shelterExitDelay > 0) {
+        v.isIndoors = true;
+        v.activity = 'sheltered';
+        const motHold = getVillagerMotion(v);
+        motHold.moving = false;
+        motHold.wantsMove = false;
+        continue;
+      }
+      v.sheltered = false;
+      v.shelterExitDelay = undefined;
+      v.isIndoors = false;
+      // Golden-angle spread offset so exiting villagers never stack on a single doorway pixel
+      const exitAng = (vi * 2.39996) % (Math.PI * 2);
+      const exitX = v.x + Math.cos(exitAng) * 18;
+      const exitY = v.y + Math.sin(exitAng) * 14 + 10;
+      if (!isSolidAt || !isSolidAt(exitX, exitY)) {
+        v.x = exitX;
+        v.y = exitY;
+      }
+      const motExit = getVillagerMotion(v);
+      motExit.nightWalkTimer = 0;
+      motExit.stuckTimer = 0;
+      v.activity = v.profession === 'guard' ? 'patrolling' : 'working';
+      v.targetX = v.workX;
+      v.targetY = v.workY;
+      v.aiTimer = 0.5;
+    }
+
     // Guard surrender / cowering recovery: defeated guards NEVER die permanently!
     if (v.surrendered || (v.surrenderTimer && v.surrenderTimer > 0)) {
       v.surrendered = true;
@@ -1806,6 +1850,59 @@ export function updateVillageSimulation(
       v.panicTimer = Math.max(v.panicTimer ?? 0, 1.5);
       v.targetX = v.homeX;
       v.targetY = v.homeY;
+    } else if (isStormWeather && v.profession !== 'guard' && v.profession !== 'merchant') {
+      // Storm/Blizzard sheltering: ordinary villagers head to own home (or Teahouse/Hall/center) and pause outdoor updates
+      const motStorm = getVillagerMotion(v);
+      let sx = v.homeX;
+      let sy = v.homeY;
+      if (v.homeBuildingId === null) {
+        const teahouse = village.landmarks?.find((l) => l.kind === 'teahouse');
+        const hall = village.buildings.find((b) => b.stage >= 4 && (b.type === 'community_hall' || b.type === 'small_house' || b.type === 'stone_house'));
+        if (teahouse) {
+          sx = (teahouse.tx + 0.5) * TILE_SIZE;
+          sy = (teahouse.ty + 0.9) * TILE_SIZE;
+        } else if (hall) {
+          sx = (hall.tx + 0.5) * TILE_SIZE;
+          sy = (hall.ty + 0.9) * TILE_SIZE;
+        } else {
+          sx = (village.centerTx + 0.5) * TILE_SIZE;
+          sy = (village.centerTy + 0.5) * TILE_SIZE;
+        }
+      }
+      const dxs = sx - v.x;
+      const dys = sy - v.y;
+      if (v.sheltered || dxs * dxs + dys * dys <= 32 * 32) {
+        v.sheltered = true;
+        v.shelterExitDelay = undefined;
+        v.isIndoors = true;
+        v.activity = 'sheltered';
+        v.x = sx;
+        v.y = sy;
+        v.targetX = sx;
+        v.targetY = sy;
+        motStorm.nightWalkTimer = 0;
+        motStorm.stuckTimer = 0;
+        motStorm.moving = false;
+        motStorm.wantsMove = false;
+        continue;
+      }
+      v.activity = 'seeking_shelter';
+      v.targetX = sx;
+      v.targetY = sy;
+      motStorm.nightWalkTimer += dt;
+      if (motStorm.nightWalkTimer >= 8 || motStorm.stuckTimer >= 1.8) {
+        v.sheltered = true;
+        v.shelterExitDelay = undefined;
+        v.isIndoors = true;
+        v.activity = 'sheltered';
+        v.x = sx;
+        v.y = sy;
+        motStorm.nightWalkTimer = 0;
+        motStorm.stuckTimer = 0;
+        motStorm.moving = false;
+        motStorm.wantsMove = false;
+        continue;
+      }
     } else if (isNight || (earlyEvacuation && v.profession !== 'guard' && v.lifeStage !== 'adult')) {
       if (v.profession === 'guard') {
         v.isIndoors = false;
@@ -1994,40 +2091,46 @@ export function updateVillageSimulation(
                 ? 68
                 : 32;
       const sp = baseSp * ageMod;
-      const inv = (sp * dt) / dist;
-      const stepX = dx * inv;
-      const stepY = dy * inv;
       if (isSolidAt) {
-        const startBlocked = isSolidAt(v.x, v.y);
-        const candX = v.x + stepX;
-        if (startBlocked || !isSolidAt(candX, v.y)) {
-          v.x = candX;
-        }
-        const candY = v.y + stepY;
-        if (startBlocked || !isSolidAt(v.x, candY)) {
-          v.y = candY;
-        }
+        moveSmoothWithSteering(v, v.targetX, v.targetY, sp, dt, {
+          isSolidAt,
+          lookAhead: 18,
+        });
       } else {
-        v.x += stepX;
-        v.y += stepY;
+        const inv = (Math.min(0.05, Math.max(0, dt)) * sp) / dist;
+        v.x += dx * inv;
+        v.y += dy * inv;
       }
       if (nearCamera) {
-        v.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+        const movedDx = v.x - mot.prevX;
+        const movedDy = v.y - mot.prevY;
+        const adx = movedDx < 0 ? -movedDx : movedDx;
+        const ady = movedDy < 0 ? -movedDy : movedDy;
+        if (adx > 0.04 || ady > 0.04) {
+          const isHoriz = v.dir === 'left' || v.dir === 'right';
+          if (isHoriz ? ady > adx * 1.25 : adx > ady * 1.25) {
+            v.dir = isHoriz ? (movedDy < 0 ? 'up' : 'down') : (movedDx < 0 ? 'left' : 'right');
+          } else if (isHoriz) {
+            v.dir = movedDx < 0 ? 'left' : 'right';
+          } else {
+            v.dir = movedDy < 0 ? 'up' : 'down';
+          }
+        }
       }
     }
   }
 
   // Distance-culled separation steering pass: prevent villagers & guards from stacking on each other or crowding into the player
-  const MIN_SEP = 21;
+  const MIN_SEP = 22;
   const MIN_SEP_SQ = MIN_SEP * MIN_SEP;
-  const MIN_PLAYER_SEP = 22;
+  const MIN_PLAYER_SEP = 24;
   const MIN_PLAYER_SEP_SQ = MIN_PLAYER_SEP * MIN_PLAYER_SEP;
-  const SEP_SQ = 680 * 680;
-  const MAX_PUSH = Math.max(1.0, 38 * dt);
+  const SEP_SQ = 760 * 760;
+  const MAX_PUSH = Math.max(1.2, 52 * dt);
   const vCount = village.villagers.length;
   for (let i = 0; i < vCount; i++) {
     const a = village.villagers[i];
-    if (a.isIndoors || (a.knockbackTimer && a.knockbackTimer > 0)) continue;
+    if (a.isIndoors || a.sheltered || (a.knockbackTimer && a.knockbackTimer > 0)) continue;
     if (a.marriedToPlayer && a.livesAtPlayerHome !== false) continue;
     const dxp = a.x - playerX;
     const dyp = a.y - playerY;
@@ -2058,14 +2161,16 @@ export function updateVillageSimulation(
         a.y = ny;
       }
     }
-    for (let j = i + 1; j < vCount; j++) {
+    let sepHits = 0;
+    for (let j = i + 1; j < vCount && sepHits < 10; j++) {
       const b = village.villagers[j];
-      if (b.isIndoors || (b.knockbackTimer && b.knockbackTimer > 0)) continue;
+      if (b.isIndoors || b.sheltered || (b.knockbackTimer && b.knockbackTimer > 0)) continue;
       if (b.marriedToPlayer && b.livesAtPlayerHome !== false) continue;
       let sx = a.x - b.x;
       let sy = a.y - b.y;
       let dSq = sx * sx + sy * sy;
       if (dSq >= MIN_SEP_SQ) continue;
+      sepHits++;
       if (dSq < 0.01) {
         const ang = i * 2.39996 + j * 1.1;
         sx = Math.cos(ang);
@@ -2073,17 +2178,30 @@ export function updateVillageSimulation(
         dSq = 1;
       }
       const mb = getVillagerMotion(b);
-      const yieldScale = ma.yieldTimer > 0 || mb.yieldTimer > 0 ? 0.35 : 0.7;
+      const yieldScale = ma.yieldTimer > 0 || mb.yieldTimer > 0 ? 0.35 : 0.72;
       const d = Math.sqrt(dSq);
-      const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.42) * yieldScale;
-      const nx = (sx / d) * push;
-      const ny = (sy / d) * push;
+      const invD = 1 / d;
+      const rx = sx * invD;
+      const ry = sy * invD;
+      // Gentle sideways bias avoids head-on lane deadlocks in narrow alleys
+      const sideSign = ((i + j) & 1) === 0 ? 0.24 : -0.24;
+      const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.45) * yieldScale;
+      const nx = (rx - ry * sideSign) * push;
+      const ny = (ry + rx * sideSign) * push;
       if (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny)) {
         a.x += nx;
+        a.y += ny;
+      } else if (!isSolidAt(a.x + nx, a.y)) {
+        a.x += nx;
+      } else if (!isSolidAt(a.x, a.y + ny)) {
         a.y += ny;
       }
       if (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny)) {
         b.x -= nx;
+        b.y -= ny;
+      } else if (!isSolidAt(b.x - nx, b.y)) {
+        b.x -= nx;
+      } else if (!isSolidAt(b.x, b.y - ny)) {
         b.y -= ny;
       }
     }

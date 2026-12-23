@@ -177,10 +177,11 @@ export function OgrePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEng
               {!selected.coalitionActive && !selected.playerIsKing && (
                 <button
                   type="button"
-                  onClick={() => engine?.joinOgreCoalition(selected.id)}
-                  className="rounded border border-[#2f1c10] bg-[#4f8c46] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#43783b]"
+                  disabled
+                  title="Suku Ogre tidak menerima aliansi. Kunjungi markas mereka dan kalahkan Raja Ogre!"
+                  className="cursor-not-allowed rounded border border-[#2f1c10]/40 bg-[#6b7280]/60 px-2.5 py-1 text-[10px] font-bold text-white/90"
                 >
-                  Koalisi (150g)
+                  Kalahkan Raja Dulu
                 </button>
               )}
               {selected.kingAlive && !selected.playerIsKing && (

@@ -62,6 +62,7 @@ import { SpiritRealmModal } from './components/SpiritRealmModal';
 import { TradeConfirmModal } from './components/TradeConfirmModal';
 import { WorldNpcModal } from './components/WorldNpcModal';
 import { CapitalShopModal } from './components/CapitalShopModal';
+import { BlackMarketPanel } from './components/BlackMarketPanel';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -453,6 +454,7 @@ export default function App() {
     Boolean(hud.spiritRealm && hud.spiritRealm.modalMode !== 'none') ||
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.activeCapitalShop) ||
+    Boolean(hud.activeBlackMarketSiteId) ||
     Boolean(hud.pendingTrade);
 
   useEffect(() => {
@@ -1084,7 +1086,7 @@ export default function App() {
             ) && (
             <div
               key={hud.banner.id}
-              className={`pointer-events-none fixed top-16 left-1/2 z-30 flex max-w-[78vw] -translate-x-1/2 flex-col items-center rounded-lg border px-4 py-1.5 text-center shadow-xl ${
+              className={`pointer-events-none fixed top-16 left-1/2 z-[65] flex max-w-[78vw] -translate-x-1/2 flex-col items-center rounded-lg border px-4 py-1.5 text-center shadow-xl ${
                 hud.banner.kind === 'stalker' || hud.banner.kind === 'raid'
                   ? 'border-[#ff4a6b] bg-[#210b15]/92 text-[#ffd8df]'
                   : hud.banner.kind === 'boss'
@@ -1104,7 +1106,7 @@ export default function App() {
           {hud.toast && !hud.banner && (
             <div
               key={hud.toast.id}
-              className="wood-panel pointer-events-none fixed top-16 left-1/2 z-20 max-w-[78vw] -translate-x-1/2 truncate rounded-md px-3 py-1 text-center text-[11px] font-medium text-[#fff4d6]"
+              className="wood-panel pointer-events-none fixed top-16 left-1/2 z-[70] max-w-[78vw] -translate-x-1/2 truncate rounded-md px-3 py-1 text-center text-[11px] font-medium text-[#fff4d6]"
             >
               {hud.toast.text}
             </div>
@@ -1115,7 +1117,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => engineRef.current?.skipWeddingCutscene()}
-              className="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#fde68a]/80 bg-[#3a1622]/90 px-4 py-1.5 text-[11px] font-bold text-[#fff4d6] shadow-lg active:scale-95"
+              className="fixed bottom-20 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-[#fde68a]/80 bg-[#3a1622]/90 px-4 py-1.5 text-[11px] font-bold text-[#fff4d6] shadow-lg active:scale-95"
             >
               Skip Cutscene
             </button>
@@ -2506,6 +2508,41 @@ export default function App() {
           engine={engineRef.current}
           onClose={() => engineRef.current?.closeCapitalShop()}
         />
+      )}
+
+      {/* Physical Black Market Modal (opened via USE at stall or Bandit trader) */}
+      {hud.activeBlackMarketSiteId && hud.mode !== 'TITLE' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0f0a17]/65 p-3 backdrop-blur-[1px]"
+          onClick={() => engineRef.current?.closeBlackMarketSite()}
+        >
+          <div
+            className="parchment-panel flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#4a311f]/25 bg-[#2a1d36] px-4 py-2.5 text-[#f0e6ff]">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-[#d8b4fe]" />
+                <span className="font-pixel text-xs tracking-wide">PASAR GELAP</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup Pasar Gelap"
+                onClick={() => engineRef.current?.closeBlackMarketSite()}
+                className="rounded-md bg-white/10 p-1 text-[#f0e6ff] hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-3">
+              <BlackMarketPanel
+                hud={hud}
+                engine={engineRef.current}
+                initialSiteId={hud.activeBlackMarketSiteId}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Atomic Buy / Sell Confirmation Modal (Always on top!) */}

@@ -1,5 +1,5 @@
 import { TILE_SIZE } from './constants';
-import { NPC_WALK_MOVE_THRESHOLD, moveSmoothWithSteering, updateWalkAnim } from './walkAnim';
+import { NPC_WALK_MOVE_THRESHOLD, depentrateFromSolid, moveSmoothWithSteering, updateWalkAnim } from './walkAnim';
 import {
   advanceRegionalEconomyDay,
   createInitialRegionalEconomy,
@@ -602,10 +602,26 @@ export function stepEmpirePatrols(
 
   for (let i = 0; i < empire.patrols.length; i++) {
     const p = empire.patrols[i];
+    if (!p.sideBias) p.sideBias = (i & 1) === 0 ? 1 : -1;
+
+    pos.x = (p.tx + 0.5) * TILE_SIZE;
+    pos.y = (p.ty + 0.5) * TILE_SIZE;
+    const prevX = pos.x;
+    const prevY = pos.y;
+
+    // Hard depenetration: immediately push Guard out if overlapping any building/wall margin
+    if (solidFn(pos.x, pos.y)) {
+      if (depentrateFromSolid(pos, solidFn, 36)) {
+        p.tx = pos.x / TILE_SIZE - 0.5;
+        p.ty = pos.y / TILE_SIZE - 0.5;
+      }
+    }
+
     const dx = p.targetTx - p.tx;
     const dy = p.targetTy - p.ty;
     const dist = Math.hypot(dx, dy);
     if (dist <= 1.2) {
+      p.stuckTimer = 0;
       // Alternate naturally between visiting the village and patrolling back toward capital/road
       if (Math.hypot(p.targetTx - villageTx, p.targetTy - villageTy) < 12) {
         const wp = pickRoadBiasedWaypoint(p.homeTx, p.homeTy, 10);
@@ -619,23 +635,50 @@ export function stepEmpirePatrols(
         p.mission = Math.random() < 0.5 ? 'visit_village' : 'patrol';
       }
     } else {
-      pos.x = (p.tx + 0.5) * TILE_SIZE;
-      pos.y = (p.ty + 0.5) * TILE_SIZE;
       const goalX = (p.targetTx + 0.5) * TILE_SIZE;
       const goalY = (p.targetTy + 0.5) * TILE_SIZE;
       const moved = moveSmoothWithSteering(pos, goalX, goalY, 38, safeDt, {
         isSolidAt: solidFn,
         isRoadAt,
-        lookAhead: 24,
+        lookAhead: 26,
+        sideBias: p.sideBias,
       });
       if (moved) {
         p.tx = pos.x / TILE_SIZE - 0.5;
         p.ty = pos.y / TILE_SIZE - 0.5;
-      } else if (Math.random() < 0.08) {
-        // Safely repick a nearby road-biased waypoint if boxed in
-        const wp = pickRoadBiasedWaypoint(p.tx, p.ty, 8);
-        p.targetTx = wp.tx;
-        p.targetTy = wp.ty;
+      }
+
+      const disp = Math.hypot(pos.x - prevX, pos.y - prevY);
+      if (disp < 4.5 * safeDt) {
+        p.stuckTimer = (p.stuckTimer ?? 0) + safeDt;
+      } else {
+        p.stuckTimer = Math.max(0, (p.stuckTimer ?? 0) - safeDt * 2);
+      }
+
+      // Anti-stuck > 0.6s: flip steering lane bias & force a clear alternate road-biased waypoint
+      if ((p.stuckTimer ?? 0) >= 0.6) {
+        p.stuckTimer = 0;
+        p.sideBias = p.sideBias === -1 ? 1 : -1;
+        let repicked = false;
+        for (let tries = 0; tries < 10; tries++) {
+          const ang = (Math.PI * 2 * tries) / 10 + (p.sideBias > 0 ? 0.35 : -0.35);
+          const distTiles = 4 + (tries % 3) * 2;
+          const candTx = p.tx + Math.cos(ang) * distTiles;
+          const candTy = p.ty + Math.sin(ang) * distTiles;
+          const cwx = (candTx + 0.5) * TILE_SIZE;
+          const cwy = (candTy + 0.5) * TILE_SIZE;
+          if (!solidFn(cwx, cwy)) {
+            p.targetTx = candTx;
+            p.targetTy = candTy;
+            repicked = true;
+            if (isRoadAt && isRoadAt(cwx, cwy)) break;
+          }
+        }
+        if (!repicked) {
+          const wp = pickRoadBiasedWaypoint(p.tx, p.ty, 9);
+          p.targetTx = wp.tx;
+          p.targetTy = wp.ty;
+        }
       }
     }
     const worldX = (p.tx + 0.5) * TILE_SIZE;
