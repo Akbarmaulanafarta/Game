@@ -1515,6 +1515,56 @@ export function updateVillageSimulation(
 
     if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
     if (v.angryTimer && v.angryTimer > 0) v.angryTimer = Math.max(0, v.angryTimer - dt);
+    if (motPre.pushedRecentlyTimer > 0) {
+      motPre.pushedRecentlyTimer = Math.max(0, motPre.pushedRecentlyTimer - dt);
+    }
+    const emergencyNow = Boolean(
+      panicMode ||
+        village.raidActive ||
+        (v.panicTimer && v.panicTimer > 0) ||
+        v.isEvacuating ||
+        v.surrendered ||
+        (v.knockbackTimer && v.knockbackTimer > 0)
+    );
+    if (emergencyNow && motPre.emoteTimer > 0) {
+      motPre.emoteTimer = 0;
+    } else if (motPre.emoteTimer > 0) {
+      // Hold completely still during calm emote/animation (no steering, no waypoint advance, frozen walk-cycle)
+      motPre.emoteTimer = Math.max(0, motPre.emoteTimer - dt);
+      if (motPre.emoteTimer > 0) {
+        v.targetX = v.x;
+        v.targetY = v.y;
+        motPre.prevX = v.x;
+        motPre.prevY = v.y;
+        motPre.wantsMove = false;
+        motPre.moving = false;
+        motPre.stuckTimer = 0;
+        // Still let a nearby threat break out immediately in the next block? Check threat cheaply only if monsters exist:
+        if (monsters.length > 0 && (nearCamera || village.raidActive || panicMode)) {
+          let threatBreak = false;
+          const rSq = 135 * 135;
+          for (let mi = 0; mi < monsters.length; mi++) {
+            const m = monsters[mi];
+            if (m.hp <= 0) continue;
+            const dxm = m.x - v.x;
+            const dym = m.y - v.y;
+            if (dxm * dxm + dym * dym < rSq) {
+              threatBreak = true;
+              break;
+            }
+          }
+          if (threatBreak) {
+            motPre.emoteTimer = 0;
+          } else {
+            v.workAccum += dt;
+            continue;
+          }
+        } else {
+          v.workAccum += dt;
+          continue;
+        }
+      }
+    }
     v.workAccum += dt;
 
     // Economy production tick (every ~14s daytime) — runs regardless of distance so village thrives!
@@ -2137,8 +2187,9 @@ export function updateVillageSimulation(
     const pDistSq = dxp * dxp + dyp * dyp;
     if (!village.raidActive && pDistSq > SEP_SQ) continue;
     const ma = getVillagerMotion(a);
+    const aEmoteLocked = ma.emoteTimer > 0 && !(village.raidActive || panicMode || (a.panicTimer && a.panicTimer > 0) || a.isEvacuating);
     // Soft separation from the player so villagers never overlap or cling tightly to the player sprite
-    if (pDistSq < MIN_PLAYER_SEP_SQ) {
+    if (!aEmoteLocked && pDistSq < MIN_PLAYER_SEP_SQ) {
       let psx = dxp;
       let psy = dyp;
       let pdSq = pDistSq;
@@ -2155,10 +2206,13 @@ export function updateVillageSimulation(
       if (!isSolidAt || !isSolidAt(nx, ny)) {
         a.x = nx;
         a.y = ny;
+        if (pPush >= 0.35) ma.pushedRecentlyTimer = 0.38;
       } else if (!isSolidAt(nx, a.y)) {
         a.x = nx;
+        if (pPush >= 0.35) ma.pushedRecentlyTimer = 0.38;
       } else if (!isSolidAt(a.x, ny)) {
         a.y = ny;
+        if (pPush >= 0.35) ma.pushedRecentlyTimer = 0.38;
       }
     }
     let sepHits = 0;
@@ -2171,13 +2225,15 @@ export function updateVillageSimulation(
       let dSq = sx * sx + sy * sy;
       if (dSq >= MIN_SEP_SQ) continue;
       sepHits++;
+      const mb = getVillagerMotion(b);
+      const bEmoteLocked = mb.emoteTimer > 0 && !(village.raidActive || panicMode || (b.panicTimer && b.panicTimer > 0) || b.isEvacuating);
+      if (aEmoteLocked && bEmoteLocked) continue;
       if (dSq < 0.01) {
         const ang = i * 2.39996 + j * 1.1;
         sx = Math.cos(ang);
         sy = Math.sin(ang);
         dSq = 1;
       }
-      const mb = getVillagerMotion(b);
       const yieldScale = ma.yieldTimer > 0 || mb.yieldTimer > 0 ? 0.35 : 0.72;
       const d = Math.sqrt(dSq);
       const invD = 1 / d;
@@ -2188,21 +2244,31 @@ export function updateVillageSimulation(
       const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.45) * yieldScale;
       const nx = (rx - ry * sideSign) * push;
       const ny = (ry + rx * sideSign) * push;
-      if (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny)) {
-        a.x += nx;
-        a.y += ny;
-      } else if (!isSolidAt(a.x + nx, a.y)) {
-        a.x += nx;
-      } else if (!isSolidAt(a.x, a.y + ny)) {
-        a.y += ny;
+      if (!aEmoteLocked) {
+        if (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny)) {
+          a.x += nx;
+          a.y += ny;
+          if (push >= 0.35) ma.pushedRecentlyTimer = 0.38;
+        } else if (!isSolidAt(a.x + nx, a.y)) {
+          a.x += nx;
+          if (push >= 0.35) ma.pushedRecentlyTimer = 0.38;
+        } else if (!isSolidAt(a.x, a.y + ny)) {
+          a.y += ny;
+          if (push >= 0.35) ma.pushedRecentlyTimer = 0.38;
+        }
       }
-      if (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny)) {
-        b.x -= nx;
-        b.y -= ny;
-      } else if (!isSolidAt(b.x - nx, b.y)) {
-        b.x -= nx;
-      } else if (!isSolidAt(b.x, b.y - ny)) {
-        b.y -= ny;
+      if (!bEmoteLocked) {
+        if (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny)) {
+          b.x -= nx;
+          b.y -= ny;
+          if (push >= 0.35) mb.pushedRecentlyTimer = 0.38;
+        } else if (!isSolidAt(b.x - nx, b.y)) {
+          b.x -= nx;
+          if (push >= 0.35) mb.pushedRecentlyTimer = 0.38;
+        } else if (!isSolidAt(b.x, b.y - ny)) {
+          b.y -= ny;
+          if (push >= 0.35) mb.pushedRecentlyTimer = 0.38;
+        }
       }
     }
   }
@@ -2216,6 +2282,12 @@ export function updateVillageSimulation(
     if (v.isIndoors || (v.knockbackTimer && v.knockbackTimer > 0)) continue;
     if (v.marriedToPlayer && v.livesAtPlayerHome !== false) continue;
     const mot = getVillagerMotion(v);
+    if (mot.emoteTimer > 0) {
+      mot.moving = false;
+      mot.wantsMove = false;
+      mot.stuckTimer = 0;
+      continue;
+    }
     if (mot.lodTier === 3 && !village.raidActive && !panicMode) continue;
     const dxM = v.x - mot.prevX;
     const dyM = v.y - mot.prevY;
@@ -2268,6 +2340,8 @@ interface VillagerMotionState {
   moving: boolean;
   lodTier: 1 | 2 | 3;
   lodCooldown: number;
+  emoteTimer: number;
+  pushedRecentlyTimer: number;
 }
 
 let _villPerfReplans = 0;
@@ -2280,15 +2354,60 @@ const _villagerMotionMap = new WeakMap<Villager, VillagerMotionState>();
 function getVillagerMotion(v: Villager): VillagerMotionState {
   let m = _villagerMotionMap.get(v);
   if (!m) {
-    m = { prevX: v.x, prevY: v.y, stuckTimer: 0, nightWalkTimer: 0, yieldTimer: 0, wantsMove: false, moving: false, lodTier: 3, lodCooldown: 0 };
+    m = {
+      prevX: v.x,
+      prevY: v.y,
+      stuckTimer: 0,
+      nightWalkTimer: 0,
+      yieldTimer: 0,
+      wantsMove: false,
+      moving: false,
+      lodTier: 3,
+      lodCooldown: 0,
+      emoteTimer: 0,
+      pushedRecentlyTimer: 0,
+    };
     _villagerMotionMap.set(v, m);
   }
   return m;
 }
 
+export function setVillagerEmoteLock(v: Villager, durationSec: number): void {
+  const m = getVillagerMotion(v);
+  const clamped = durationSec > 0 ? durationSec : 0;
+  m.emoteTimer = clamped;
+  if (clamped > 0) {
+    m.wantsMove = false;
+    m.moving = false;
+    m.stuckTimer = 0;
+    v.targetX = v.x;
+    v.targetY = v.y;
+  }
+}
+
+export function clearVillagerEmoteLock(v: Villager): void {
+  const m = _villagerMotionMap.get(v);
+  if (m) m.emoteTimer = 0;
+}
+
+export function isVillagerEmoteLocked(v: Villager): boolean {
+  const m = _villagerMotionMap.get(v);
+  return m ? m.emoteTimer > 0 : false;
+}
+
+export function markVillagerPushed(v: Villager, durationSec = 0.35): void {
+  const m = getVillagerMotion(v);
+  if (durationSec > m.pushedRecentlyTimer) m.pushedRecentlyTimer = durationSec;
+}
+
+export function isVillagerBeingPushed(v: Villager): boolean {
+  const m = _villagerMotionMap.get(v);
+  return m ? m.pushedRecentlyTimer > 0 : false;
+}
+
 export function isVillagerActuallyMoving(v: Villager): boolean {
   const m = _villagerMotionMap.get(v);
-  return m ? m.moving : false;
+  return m ? m.moving && m.emoteTimer <= 0 : false;
 }
 
 export function donateToVillage(village: VillageState, item: ItemId, count: number): boolean {

@@ -43,13 +43,22 @@ export const FURNITURE_ITEM_TO_KIND: Partial<Record<ItemId, FurnitureKind>> = {
   bed_luxury_kit: 'bed_luxury',
   table_kit: 'table',
   chair_kit: 'chair',
+  bench_kit: 'chair',
   bookshelf_kit: 'bookshelf',
   rug_kit: 'rug',
   decoration_kit: 'decoration',
   chest_kit: 'chest',
   workbench_kit: 'workbench',
   cooking_kit: 'cooking_station',
+  furnace_kit: 'fireplace',
+  lamp_kit: 'lamp',
+  torch_kit: 'lamp',
 };
+
+export function isPlayerHouseInterior(interior: HouseInterior | null | undefined): boolean {
+  if (!interior || interior.isLivestockBarn || interior.isPrisonCell || interior.isAbandoned) return false;
+  return interior.ownerType === 'player' || interior.ownerId === 'player' || interior.id.startsWith('player_h_');
+}
 
 export function isBedKind(kind: FurnitureKind): boolean {
   return kind === 'bed_simple' || kind === 'bed_comfortable' || kind === 'bed_luxury';
@@ -558,14 +567,91 @@ export function createImperialPrisonInterior(
   };
 }
 
+export function applyPlayerHouseUpgradeDecorations(interior: HouseInterior): void {
+  if (!isPlayerHouseInterior(interior) || interior.level < 2) return;
+  const cx = Math.floor(interior.roomW / 2);
+  const cy = Math.floor(interior.roomH / 2);
+  const hasId = (id: string) => interior.furniture.some((f) => f.id === id);
+  const isOccupied = (tx: number, ty: number) =>
+    interior.furniture.some((f) => f.kind !== 'rug' && f.tx === tx && f.ty === ty);
+  const tryAdd = (item: InteriorFurniture, fallbacks?: [number, number][]) => {
+    if (hasId(item.id)) return;
+    const spots: [number, number][] = [[item.tx, item.ty], ...(fallbacks ?? [])];
+    for (const [sx, sy] of spots) {
+      if (sx < 1 || sx >= interior.roomW - 1 || sy < 1 || sy >= interior.roomH - 1) continue;
+      if (sy === interior.roomH - 1 && sx === cx) continue; // Keep door clear
+      if (!isOccupied(sx, sy)) {
+        interior.furniture.push({ ...item, tx: sx, ty: sy });
+        return;
+      }
+    }
+  };
+
+  // Level 2: cozy upgraded furnishings (second chair, bookshelf, warm lamp, potted plant, wall banner)
+  tryAdd(
+    { id: `${interior.id}_upg_ch2`, kind: 'chair', tx: cx + 1, ty: cy, ownedByVillage: false },
+    [[cx - 1, cy + 1], [cx + 1, cy - 1]]
+  );
+  tryAdd(
+    { id: `${interior.id}_upg_bs1`, kind: 'bookshelf', tx: 1, ty: 1, ownedByVillage: false },
+    [[1, 2], [2, 1]]
+  );
+  tryAdd(
+    { id: `${interior.id}_upg_lamp1`, kind: 'lamp', tx: 3, ty: 1, ownedByVillage: false, lit: true },
+    [[4, 1], [1, 3]]
+  );
+  tryAdd(
+    { id: `${interior.id}_upg_plant1`, kind: 'decoration', tx: 1, ty: interior.roomH - 3, ownedByVillage: false },
+    [[2, interior.roomH - 2], [1, interior.roomH - 2]]
+  );
+  tryAdd(
+    { id: `${interior.id}_upg_ban1`, kind: 'banner', tx: interior.roomW - 3, ty: 1, ownedByVillage: false },
+    [[interior.roomW - 4, 1]]
+  );
+
+  // Level 3: grand residence additions (extra bookshelf, warm corner lamp, second potted plant, twin banner)
+  if (interior.level >= 3) {
+    tryAdd(
+      { id: `${interior.id}_upg_bs2`, kind: 'bookshelf', tx: interior.roomW - 2, ty: 1, ownedByVillage: false },
+      [[interior.roomW - 2, 3], [interior.roomW - 3, 2]]
+    );
+    tryAdd(
+      { id: `${interior.id}_upg_lamp2`, kind: 'lamp', tx: interior.roomW - 2, ty: interior.roomH - 3, ownedByVillage: false, lit: true },
+      [[interior.roomW - 2, interior.roomH - 2], [interior.roomW - 3, interior.roomH - 2]]
+    );
+    tryAdd(
+      { id: `${interior.id}_upg_plant2`, kind: 'decoration', tx: interior.roomW - 3, ty: interior.roomH - 3, ownedByVillage: false },
+      [[interior.roomW - 4, interior.roomH - 2], [2, interior.roomH - 3]]
+    );
+    tryAdd(
+      { id: `${interior.id}_upg_ban2`, kind: 'banner', tx: 2, ty: 1, ownedByVillage: false },
+      [[4, 1]]
+    );
+    if (!interior.furniture.some((f) => f.kind === 'rug')) {
+      interior.furniture.push({ id: `${interior.id}_rug`, kind: 'rug', tx: cx, ty: cy, ownedByVillage: false });
+    }
+  }
+  if (interior.lampLit === undefined) interior.lampLit = true;
+}
+
 export function expandPlayerInterior(interior: HouseInterior): boolean {
-  if (interior.ownerType !== 'player' || interior.level >= 3) return false;
+  if (interior.ownerType !== 'player' && !isPlayerHouseInterior(interior)) return false;
+  if (interior.level >= 3) return false;
   interior.level += 1;
   interior.roomW = Math.min(15, interior.roomW + 2);
   interior.roomH = Math.min(11, interior.roomH + 1);
-  // Shift fireplace to stay centered on north wall
+  // Shift fireplace & starter center rug to stay centered cleanly in expanded room
+  const cx = Math.floor(interior.roomW / 2);
+  const cy = Math.floor(interior.roomH / 2);
   const fp = interior.furniture.find((f) => f.kind === 'fireplace');
-  if (fp) fp.tx = Math.floor(interior.roomW / 2);
+  if (fp) fp.tx = cx;
+  const starterRug = interior.furniture.find((f) => f.id === `${interior.id}_rug` && f.kind === 'rug');
+  if (starterRug) {
+    starterRug.tx = cx;
+    starterRug.ty = cy;
+  }
+  // Automatically add progressive interior decorations for player houses (idempotent, never overrides player items)
+  applyPlayerHouseUpgradeDecorations(interior);
   return true;
 }
 
@@ -1055,6 +1141,167 @@ function getAbandonedRoomStaticCanvas(roomW: number, roomH: number, isNight: boo
 }
 
 const specialRoomCache = new Map<string, HTMLCanvasElement>();
+const normalRoomCache = new Map<string, HTMLCanvasElement>();
+
+function drawWallPainting(
+  g: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  variant: 'forest' | 'sunset',
+  frameColor: string
+): void {
+  const rx = Math.floor(x);
+  const ry = Math.floor(y);
+  g.fillStyle = frameColor;
+  g.fillRect(rx, ry, w, h);
+  g.fillStyle = variant === 'sunset' ? '#f2a154' : '#7ac0e8';
+  g.fillRect(rx + 2, ry + 2, w - 4, h - 4);
+  if (variant === 'sunset') {
+    g.fillStyle = '#ffe58f';
+    g.fillRect(rx + Math.floor(w / 2) - 2, ry + 4, 4, 4);
+    g.fillStyle = '#734a3a';
+    g.fillRect(rx + 2, ry + h - 6, w - 4, 4);
+    g.fillStyle = '#c45b47';
+    g.fillRect(rx + 2, ry + h - 9, w - 4, 3);
+  } else {
+    g.fillStyle = '#3f8a48';
+    g.fillRect(rx + 2, ry + h - 7, w - 4, 5);
+    g.fillStyle = '#265c32';
+    g.fillRect(rx + 4, ry + 5, 4, 7);
+    g.fillRect(rx + w - 9, ry + 6, 4, 6);
+  }
+}
+
+function getNormalRoomStaticCanvas(
+  roomW: number,
+  roomH: number,
+  floorTint: string,
+  wallTint: string,
+  culture: InteriorCulture,
+  level: number,
+  isNight: boolean,
+  isPlayerHome: boolean
+): HTMLCanvasElement {
+  const pal = CULTURE_PALETTES[culture];
+  const lvTier = isPlayerHome ? Math.max(1, Math.min(3, level)) : 1;
+  const key = `${roomW}x${roomH}:${floorTint}:${wallTint}:${culture}:${lvTier}:${isNight ? 'n' : 'd'}:${isPlayerHome ? 'p' : 'o'}`;
+  const cached = normalRoomCache.get(key);
+  if (cached) return cached;
+
+  if (normalRoomCache.size > 24) {
+    const firstKey = normalRoomCache.keys().next().value;
+    if (firstKey !== undefined) normalRoomCache.delete(firstKey);
+  }
+
+  const wPx = roomW * TILE_SIZE;
+  const hPx = roomH * TILE_SIZE;
+  const c = document.createElement('canvas');
+  c.width = wPx;
+  c.height = hPx;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const midDoor = Math.floor(roomW / 2);
+
+  // Floor tiles
+  for (let ty = 1; ty < roomH; ty++) {
+    for (let tx = 0; tx < roomW; tx++) {
+      const px = tx * TILE_SIZE;
+      const py = ty * TILE_SIZE;
+      const isEdge = tx === 0 || tx === roomW - 1 || ty === roomH - 1;
+      if (isEdge && !(ty === roomH - 1 && tx === midDoor)) {
+        g.fillStyle = wallTint;
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        g.fillRect(px, py + TILE_SIZE - 4, TILE_SIZE, 4);
+      } else {
+        const alt = (tx + ty) % 2 === 0;
+        g.fillStyle = floorTint;
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = alt ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
+        g.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        g.fillStyle = 'rgba(0,0,0,0.12)';
+        g.fillRect(px, py + 15, TILE_SIZE, 1);
+        g.fillRect(px, py + 31, TILE_SIZE, 1);
+      }
+    }
+  }
+
+  // Upgrade floor trim, cozy runner carpet & hearth apron (pre-baked into cache!)
+  if (isPlayerHome && lvTier >= 2) {
+    const padX = TILE_SIZE + 4;
+    const padY = TILE_SIZE + 6;
+    const innerW = wPx - TILE_SIZE * 2 - 8;
+    const innerH = hPx - TILE_SIZE * 2 - 10;
+    g.strokeStyle = lvTier >= 3 ? 'rgba(242, 204, 107, 0.35)' : 'rgba(84, 52, 28, 0.32)';
+    g.lineWidth = 2;
+    g.strokeRect(padX, padY, innerW, innerH);
+    // Warm woven carpet runner from entry door up toward center
+    const rx = midDoor * TILE_SIZE + 4;
+    const runnerTop = Math.floor(roomH / 2) * TILE_SIZE + 12;
+    const runnerH = (roomH - 1) * TILE_SIZE - runnerTop;
+    if (runnerH > 6) {
+      g.fillStyle = lvTier >= 3 ? '#8c2832' : '#436e82';
+      g.fillRect(rx, runnerTop, TILE_SIZE - 8, runnerH);
+      g.fillStyle = lvTier >= 3 ? '#f0c858' : '#d6c192';
+      g.fillRect(rx + 2, runnerTop, 2, runnerH);
+      g.fillRect(rx + TILE_SIZE - 12, runnerTop, 2, runnerH);
+    }
+  }
+  if (isPlayerHome && lvTier >= 3) {
+    // Ornate stone hearthstone apron centered below fireplace
+    const hx = midDoor * TILE_SIZE - 8;
+    const hy = TILE_SIZE + 4;
+    g.fillStyle = '#5c5855';
+    g.fillRect(hx, hy, TILE_SIZE + 16, 22);
+    g.fillStyle = '#87817c';
+    g.fillRect(hx + 2, hy + 2, TILE_SIZE + 12, 18);
+    g.fillStyle = '#d4b04c';
+    g.fillRect(hx, hy + 20, TILE_SIZE + 16, 2);
+  }
+
+  // North Wall + Baseboard / Wainscoting
+  g.fillStyle = wallTint;
+  g.fillRect(0, 0, wPx, TILE_SIZE + 4);
+  if (isPlayerHome && lvTier >= 2) {
+    g.fillStyle = 'rgba(42, 24, 14, 0.34)';
+    g.fillRect(0, TILE_SIZE - 8, wPx, 12);
+    g.fillStyle = lvTier >= 3 ? '#d4b04c' : '#a87d4c';
+    g.fillRect(0, TILE_SIZE - 9, wPx, 2);
+  }
+  g.fillStyle = 'rgba(0,0,0,0.25)';
+  g.fillRect(0, TILE_SIZE, wPx, 5);
+  g.fillStyle = 'rgba(255,255,255,0.08)';
+  g.fillRect(0, 0, wPx, 4);
+
+  // Two cultural windows on north wall
+  const winXs = [2.5 * TILE_SIZE, (roomW - 3.5) * TILE_SIZE];
+  for (const wx of winXs) {
+    g.fillStyle = culture === 'imperial' ? '#d4b04c' : culture === 'high_elf' ? '#e8ede8' : lvTier >= 3 ? '#c9a04c' : '#3d281a';
+    g.fillRect(Math.floor(wx), 6, 30, 22);
+    g.fillStyle = isNight ? pal.winNight : pal.winDay;
+    g.fillRect(Math.floor(wx) + 3, 9, 24, 16);
+    g.fillStyle = culture === 'goblin' ? '#2e2218' : '#3d281a';
+    g.fillRect(Math.floor(wx) + 14, 9, 2, 16);
+    g.fillRect(Math.floor(wx) + 3, 16, 24, 2);
+    if (isNight) {
+      g.fillStyle = pal.lampGlow;
+      g.fillRect(Math.floor(wx) + 20, 12, 2, 2);
+    }
+  }
+
+  // Framed wall paintings unlocked on upgrade (cached once in room static canvas!)
+  if (isPlayerHome && lvTier >= 2) {
+    drawWallPainting(g, (midDoor - 1.6) * TILE_SIZE, 8, 22, 16, 'forest', '#543822');
+  }
+  if (isPlayerHome && lvTier >= 3) {
+    drawWallPainting(g, (midDoor + 1.9) * TILE_SIZE, 8, 22, 16, 'sunset', '#d4b04c');
+  }
+
+  normalRoomCache.set(key, c);
+  return c;
+}
 
 function getCastleStaticCanvas(roomW: number, roomH: number, isNight: boolean): HTMLCanvasElement {
   const key = `castle:${roomW}x${roomH}:${isNight ? 'n' : 'd'}`;
@@ -1292,53 +1539,21 @@ export function renderHouseInterior(
     // Ultra-lightweight single drawImage blit from cached offscreen abandoned room base
     ctx.drawImage(getAbandonedRoomStaticCanvas(interior.roomW, interior.roomH, isNight, pal), 0, 0);
   } else {
-    // Floor tiles
-    for (let ty = 1; ty < interior.roomH; ty++) {
-      for (let tx = 0; tx < interior.roomW; tx++) {
-        const px = tx * TILE_SIZE;
-        const py = ty * TILE_SIZE;
-        const isEdge = tx === 0 || tx === interior.roomW - 1 || ty === interior.roomH - 1;
-        if (isEdge && !(ty === interior.roomH - 1 && tx === Math.floor(interior.roomW / 2))) {
-          ctx.fillStyle = interior.wallTint;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = 'rgba(0,0,0,0.22)';
-          ctx.fillRect(px, py + TILE_SIZE - 4, TILE_SIZE, 4);
-        } else {
-          const alt = (tx + ty) % 2 === 0;
-          ctx.fillStyle = interior.floorTint;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = alt ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = 'rgba(0,0,0,0.12)';
-          ctx.fillRect(px, py + 15, TILE_SIZE, 1);
-          ctx.fillRect(px, py + 31, TILE_SIZE, 1);
-        }
-      }
-    }
-
-    // North Wall + Windows
-    ctx.fillStyle = interior.wallTint;
-    ctx.fillRect(0, 0, roomWpx, TILE_SIZE + 4);
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.fillRect(0, TILE_SIZE, roomWpx, 5);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fillRect(0, 0, roomWpx, 4);
-
-    // Two cultural windows on north wall
-    const winXs = [2.5 * TILE_SIZE, (interior.roomW - 3.5) * TILE_SIZE];
-    for (const wx of winXs) {
-      ctx.fillStyle = culture === 'imperial' ? '#d4b04c' : culture === 'high_elf' ? '#e8ede8' : '#3d281a';
-      ctx.fillRect(wx, 6, 30, 22);
-      ctx.fillStyle = isNight ? pal.winNight : pal.winDay;
-      ctx.fillRect(wx + 3, 9, 24, 16);
-      ctx.fillStyle = culture === 'goblin' ? '#2e2218' : '#3d281a';
-      ctx.fillRect(wx + 14, 9, 2, 16);
-      ctx.fillRect(wx + 3, 16, 24, 2);
-      if (isNight) {
-        ctx.fillStyle = pal.lampGlow;
-        ctx.fillRect(wx + 20, 12, 2, 2);
-      }
-    }
+    // Cached static room floor, walls, windows & upgrade decorations (single blit — high FPS!)
+    ctx.drawImage(
+      getNormalRoomStaticCanvas(
+        interior.roomW,
+        interior.roomH,
+        interior.floorTint,
+        interior.wallTint,
+        culture,
+        interior.level,
+        isNight,
+        isPlayerHouseInterior(interior)
+      ),
+      0,
+      0
+    );
   }
 
   // Exit doorway & mat

@@ -89,6 +89,7 @@ import {
 } from './sprites';
 import {
   FURNITURE_ITEM_TO_KIND,
+  applyPlayerHouseUpgradeDecorations,
   createAbandonedHouseInterior,
   createCulturalInterior,
   createImperialCastleInterior,
@@ -105,6 +106,7 @@ import {
   isBedKind,
   isEnterableVillageBuilding,
   isFurnitureSolid,
+  isPlayerHouseInterior,
   makeDefaultChildAppearance,
   renderHouseInterior,
 } from './interior';
@@ -328,6 +330,7 @@ import {
 import {
   addToSlaveStash,
   advanceVillageDay,
+  clearVillagerEmoteLock,
   createEnslavedVillager,
   createInitialCriminalRecord,
   createInitialVillage,
@@ -338,8 +341,12 @@ import {
   getDynamicPrice,
   getVillageReplansPerTick,
   isVillagerActuallyMoving,
+  isVillagerBeingPushed,
+  isVillagerEmoteLocked,
+  markVillagerPushed,
   normalizeVillageState,
   repairVillageBuilding,
+  setVillagerEmoteLock,
   syncFarmerGardenToWorld,
   updateVillageSimulation,
 } from './village';
@@ -2980,6 +2987,7 @@ export class ElariaEngine {
       this.skills = data.skills ? { ...emptySkills(), ...data.skills } : emptySkills();
       this.quests = { ...initialQuests(), ...(data.quests ?? {}) };
       this.journal = data.journal ? { ...emptyJournal(), ...data.journal } : emptyJournal();
+      this.syncPlayerHouseProgress(true);
       this.selectedSlot = Math.max(0, Math.min(this.inventory.length - 1, data.selectedSlot ?? 0));
       this.lastWasNight = isNightHour(this.minute);
       this.stalker = null;
@@ -5108,6 +5116,7 @@ export class ElariaEngine {
         }
         this.advanceQuest('build', 'wooden_house_kit', 1);
         this.unlockAchievement('first_shelter');
+        this.syncPlayerHouseProgress(false);
         this.showToast(`Built ${def.name}! Tap the door to enter & sleep in your Bed.`);
       }
       if (def.placesObject === 'livestock_barn') {
@@ -5165,7 +5174,10 @@ export class ElariaEngine {
         for (const f of intr.furniture) {
           if (Math.hypot(f.tx + 0.5 - ptx, f.ty + 0.5 - pty) > 3.2) continue;
           if (f.kind === 'workbench') stations.add('workbench');
-          else if (f.kind === 'cooking_station' || f.kind === 'fireplace') stations.add('cooking');
+          else if (f.kind === 'cooking_station' || f.kind === 'fireplace') {
+            stations.add('cooking');
+            if (f.kind === 'fireplace' && this.isPlayerOwnedHouse(intr)) stations.add('furnace');
+          }
         }
       }
       return Array.from(stations);
@@ -5550,9 +5562,13 @@ export class ElariaEngine {
     this.player.y = (spawnTy + 0.55) * TILE_SIZE;
     this.syncPlayerPrevPos();
     this.player.dir = 'up';
+    if (isPlayerHouseInterior(intr)) {
+      if (intr.ownerType !== 'player') intr.ownerType = 'player';
+      this.syncPlayerHouseProgress(false);
+    }
     // Position spouse(s) & children neatly if entering player's house
     const spouseIds = this.getSpouseIds();
-    if (intr.ownerType === 'player' && spouseIds.length > 0) {
+    if (isPlayerHouseInterior(intr) && spouseIds.length > 0) {
       let placedIdx = 0;
       for (const spId of spouseIds) {
         const sp = this.village.villagers.find((v) => v.id === spId);
@@ -6030,7 +6046,7 @@ export class ElariaEngine {
   public expandActivePlayerHouse(): void {
     if (!this.activeInteriorId) return;
     const intr = this.interiors.get(this.activeInteriorId);
-    if (!intr || intr.ownerType !== 'player') return;
+    if (!intr || (intr.ownerType !== 'player' && !isPlayerHouseInterior(intr))) return;
     if (intr.level >= 3) {
       this.showToast('House is already fully expanded!');
       return;
@@ -6045,7 +6061,12 @@ export class ElariaEngine {
     this.consumeItem('wood', costWood);
     expandPlayerInterior(intr);
     sound.playFanfare();
-    this.showToast(`Expanded ${intr.name} to Lv.${intr.level}!`);
+    const isHouse = isPlayerHouseInterior(intr);
+    this.showToast(
+      isHouse
+        ? `Expanded ${intr.name} to Lv.${intr.level}! Dekorasi interior baru ditambahkan.`
+        : `Expanded ${intr.name} to Lv.${intr.level}!`
+    );
     this.saveGame();
     this.emitHud();
   }
@@ -6082,6 +6103,7 @@ export class ElariaEngine {
     if (!intr) return;
     const isAbandonedRoom = intr.interiorType === 'abandoned' || Boolean(intr.isAbandoned);
     const allowed =
+      this.isPlayerOwnedHouse(intr) ||
       intr.ownerType === 'player' ||
       Boolean(intr.isPrisonCell) ||
       (isAbandonedRoom && isAbandonedBed) ||
@@ -6211,7 +6233,7 @@ export class ElariaEngine {
     k.centerTx = Math.floor(this.player.x / TILE_SIZE);
     k.centerTy = Math.floor(this.player.y / TILE_SIZE);
     k.population = Math.max(2, 2 + this.getSpouseIds().length + this.family.children.length);
-    k.buildingsCount = Math.max(1, Array.from(this.interiors.values()).filter((i) => i.ownerType === 'player').length);
+    k.buildingsCount = Math.max(1, this.getPlayerOwnedHouses().length);
     this.civilization.playerKingdom = k;
     pushWorldEvent(this.civilization, {
       day: this.day,
@@ -7045,8 +7067,8 @@ export class ElariaEngine {
       this.emitHud();
       return false;
     }
-    const playerHouse = Array.from(this.interiors.values()).find((i) => i.ownerType === 'player');
-    if (!playerHouse || !playerHouse.furniture.some((f) => isBedKind(f.kind))) {
+    const playerHouses = this.getPlayerOwnedHouses();
+    if (playerHouses.length === 0 || !playerHouses.some((h) => h.furniture.some((f) => isBedKind(f.kind)))) {
       this.showToast('Bangun rumah pemain dengan Kasur (Bed) terlebih dahulu!');
       this.emitHud();
       return false;
@@ -7144,7 +7166,7 @@ export class ElariaEngine {
       this.village.villagers.find((v) => v.id === this.family.spouseId);
     const trimmed = name.trim().slice(0, 14) || 'Luma';
     const childId = `child_${Date.now()}`;
-    const intr = Array.from(this.interiors.values()).find((i) => i.ownerType === 'player');
+    const intr = this.getPlayerHomeInterior();
     const heroRoll = rollPlayerChildHeroPotential(this.civilization);
     const exitPos = this.findSafeChildExit(intr ?? null, this.family.children.length);
     this.family.children.push({
@@ -7272,11 +7294,56 @@ export class ElariaEngine {
     this.emitHud();
   }
 
-  private getPlayerHomeInterior(): HouseInterior | null {
+  private isPlayerOwnedHouse(intr: HouseInterior | null | undefined): boolean {
+    return isPlayerHouseInterior(intr);
+  }
+
+  private getPlayerOwnedHouses(): HouseInterior[] {
+    const out: HouseInterior[] = [];
     for (const intr of this.interiors.values()) {
-      if (intr.ownerType === 'player') return intr;
+      if (isPlayerHouseInterior(intr)) out.push(intr);
     }
-    return null;
+    return out;
+  }
+
+  private syncPlayerHouseProgress(silent = false): void {
+    const houses = this.getPlayerOwnedHouses();
+    const hasAddedHouse = Array.from(this.addedObjectMap.values()).some(
+      (ao) => ao.type === 'wooden_house' || ao.type === 'stone_house'
+    );
+    if (houses.length === 0 && !hasAddedHouse) return;
+    // Normalize ownership flag & safely migrate upgrade decorations on Lv.2/Lv.3 houses
+    for (const h of houses) {
+      if (h.ownerType !== 'player') h.ownerType = 'player';
+      if (h.level >= 2) {
+        applyPlayerHouseUpgradeDecorations(h);
+      }
+    }
+    // Auto-complete "Home Sweet Home" quest once player owns a house (built, bought, or old save)
+    const qHouse = this.quests['q_house'];
+    if (qHouse && !qHouse.claimed && qHouse.progress < 1) {
+      qHouse.progress = 1;
+      if (!silent) {
+        sound.playFanfare();
+        this.showToast('Quest ready to claim: Home Sweet Home');
+      }
+    }
+    // Auto-unlock "First Shelter" achievement if missing
+    if (!silent) {
+      this.unlockAchievement('first_shelter');
+    } else if (this.achievements['first_shelter'] && !this.achievements['first_shelter'].unlocked) {
+      this.achievements['first_shelter'].unlocked = true;
+    }
+  }
+
+  private getPlayerHomeInterior(): HouseInterior | null {
+    let fallback: HouseInterior | null = null;
+    for (const intr of this.interiors.values()) {
+      if (!isPlayerHouseInterior(intr)) continue;
+      if (intr.furniture.some((f) => isBedKind(f.kind))) return intr;
+      if (!fallback) fallback = intr;
+    }
+    return fallback;
   }
 
   private findSafeChildExit(
@@ -9086,7 +9153,7 @@ export class ElariaEngine {
           blockedReason = 'Empty the chest items first before demolishing.';
         }
       } else if ((obj.type === 'wooden_house' || obj.type === 'stone_house') && this.family.children.length > 0 && this.getSpouseIds().length > 0 && isPlayerPlaced) {
-        const playerHouses = Array.from(this.interiors.values()).filter((i) => i.ownerType === 'player');
+        const playerHouses = this.getPlayerOwnedHouses();
         if (playerHouses.length <= 1) {
           blockedReason = 'Your family lives here! Build another house first.';
         }
@@ -10130,7 +10197,7 @@ export class ElariaEngine {
       const intr = this.interiors.get(this.activeInteriorId);
       const slot = this.inventory[this.selectedSlot];
       const kind = slot ? FURNITURE_ITEM_TO_KIND[slot.item] : undefined;
-      if (intr && intr.ownerType === 'player' && kind && slot) {
+      if (intr && this.isPlayerOwnedHouse(intr) && kind && slot) {
         const chestId = kind === 'chest' ? `pchest_${intr.id}_${Date.now()}` : undefined;
         intr.furniture.push({
           id: `f_${Date.now()}_${Math.floor(Math.random() * 999)}`,
@@ -12032,7 +12099,7 @@ export class ElariaEngine {
         }
         const slot = this.inventory[this.selectedSlot];
         const kind = slot ? FURNITURE_ITEM_TO_KIND[slot.item] : undefined;
-        if (intr.ownerType === 'player' && kind && stx >= 1 && stx < intr.roomW - 1 && sty >= 2 && sty < intr.roomH - 1 && !intr.furniture.some((f) => f.kind !== 'rug' && f.tx === stx && f.ty === sty)) {
+        if (this.isPlayerOwnedHouse(intr) && kind && stx >= 1 && stx < intr.roomW - 1 && sty >= 2 && sty < intr.roomH - 1 && !intr.furniture.some((f) => f.kind !== 'rug' && f.tx === stx && f.ty === sty)) {
           return this.makeTarget({ objectId: null, tx: stx, ty: sty, label: `Place ${getFurnitureLabel(kind)}`, actionType: 'place' });
         }
       }
@@ -12099,7 +12166,26 @@ export class ElariaEngine {
           pushInterior(this.makeTarget({ objectId: null, tx: f.tx, ty: f.ty, label: 'Sit & Rest', actionType: 'sit' }), f.tx, f.ty, 38);
         }
       }
-      if (interiorCandidates.length === 0) return null;
+      if (interiorCandidates.length === 0) {
+        // Fallback: if holding a furniture kit inside any player-owned house, allow placing directly in front
+        const slot = this.inventory[this.selectedSlot];
+        const kind = slot ? FURNITURE_ITEM_TO_KIND[slot.item] : undefined;
+        if (this.isPlayerOwnedHouse(intr) && kind) {
+          const ftx = Math.floor((px + ifx * TILE_SIZE * 0.85) / TILE_SIZE);
+          const fty = Math.floor((py + ify * TILE_SIZE * 0.85) / TILE_SIZE);
+          if (
+            ftx >= 1 &&
+            ftx < intr.roomW - 1 &&
+            fty >= 2 &&
+            fty < intr.roomH - 1 &&
+            !(fty === door.ty && ftx === door.tx) &&
+            !intr.furniture.some((f) => f.kind !== 'rug' && f.tx === ftx && f.ty === fty)
+          ) {
+            return this.makeTarget({ objectId: null, tx: ftx, ty: fty, label: `Place ${getFurnitureLabel(kind)}`, actionType: 'place' });
+          }
+        }
+        return null;
+      }
       interiorCandidates.sort((a, b) => (a.inFront !== b.inFront ? (a.inFront ? -1 : 1) : a.score - b.score));
       return interiorCandidates[0].target;
     }
@@ -15571,7 +15657,8 @@ export class ElariaEngine {
     if (this.activeInteriorId) {
       const intr = this.interiors.get(this.activeInteriorId);
       if (intr) {
-        const spouse = this.family.spouseId && intr.ownerType === 'player'
+        const isOwnedHome = isPlayerHouseInterior(intr);
+        const spouse = this.family.spouseId && isOwnedHome
           ? this.village.villagers.find((v) => v.id === this.family.spouseId) ?? null
           : null;
         const slot = this.inventory[this.selectedSlot];
@@ -15587,7 +15674,7 @@ export class ElariaEngine {
                 this.selectedTile.ty >= 2 &&
                 this.selectedTile.ty < intr.roomH - 1 &&
                 !intr.furniture.some((f) => f.kind !== 'rug' && f.tx === this.selectedTile!.tx && f.ty === this.selectedTile!.ty),
-              previewKind: intr.ownerType === 'player' ? previewKind : undefined,
+              previewKind: isOwnedHome ? previewKind : undefined,
             }
           : null;
         const doorHighlight = Math.hypot((door.tx + 0.5) * TILE_SIZE - this.player.x, (door.ty + 0.5) * TILE_SIZE - this.player.y) < 38;
@@ -15598,7 +15685,7 @@ export class ElariaEngine {
           : null;
         const interiorKids = this.interiorChildrenPool;
         interiorKids.length = 0;
-        if (intr.ownerType === 'player') {
+        if (isOwnedHome) {
           for (let ci = 0; ci < this.family.children.length; ci++) {
             const c = this.family.children[ci];
             if (c.alive !== false && c.isInsideHouse === true) interiorKids.push(c);
@@ -15635,7 +15722,7 @@ export class ElariaEngine {
           ctx.fillRect(0, Math.floor(this.viewHeight * 0.16), this.viewWidth, 6);
           ctx.restore();
         }
-        if (this.divineBeam?.active && intr.ownerType === 'player') {
+        if (this.divineBeam?.active && isOwnedHome) {
           const alpha = Math.max(0, Math.min(1, this.divineBeam.life / this.divineBeam.maxLife)) * 0.35;
           ctx.save();
           ctx.fillStyle = `rgba(255, 255, 240, ${alpha})`;
@@ -15714,6 +15801,15 @@ export class ElariaEngine {
       }
       renderRoadNetwork(ctx, this.roadNetwork, camX, camY, viewWWorld, viewHWorld, this.worldAnimTime, this.lowFx, this.season);
       renderFloodOverlay(ctx, this.flood, this.world.width, startTx, endTx, startTy, endTy, this.worldAnimTime, this.lowFx);
+    }
+    // Village Festival Red Carpet & Welcoming Decorations during Imperial Official visit
+    // Rendered strictly on the GROUND layer so player, Pejabat, Guards & NPCs always walk ON TOP with normal Y-sorting!
+    if (!this.demonRealmState.active && this.officialVisit && this.officialVisit.active && !this.officialVisit.dead) {
+      const fx = (this.village.centerTx + 0.5) * TILE_SIZE;
+      const fy = (this.village.centerTy + 1.5) * TILE_SIZE;
+      if (fx >= camX - 140 && fx <= camX + viewWWorld + 140 && fy >= camY - 120 && fy <= camY + viewHWorld + 120) {
+        drawFestivalDecorations(ctx, Math.floor(fx), Math.floor(fy), this.worldAnimTime, isNight);
+      }
     }
     // Distant human villages & Small Kingdoms pixel-art buildings (so NONE are ever empty grass!)
     const isWinDraw = this.season === 'Winter';
@@ -16270,16 +16366,6 @@ export class ElariaEngine {
           vs.pantsColor = v.appearance.pantsColor;
           vs.accentColor = v.profession === 'guard' ? '#d94d48' : v.profession === 'merchant' ? '#f0c24b' : '#e8c468';
           vs.badgeColor = v.originVillageId ? '#d6a45e' : '#69c27d';
-          vs.facing = v.dir;
-          vs.moving = isVillagerActuallyMoving(v);
-          vs.animTime = this.worldAnimTime;
-          vs.phaseOffset = v.animTime;
-          vs.faction = 'village';
-          vs.activity = v.panicTimer && v.panicTimer > 0 ? 'fleeing' : v.activity;
-          vs.carryingTorch = Boolean(isNight && !v.isIndoors && v.activity !== 'sleeping' && (v.profession === 'guard' || v.profession === 'merchant'));
-          vs.speechText = undefined;
-          vs.speechTimer = 0;
-          vs.name = v.name;
           const expr = this.villagerExprMap.get(v.id);
           const calmExpr =
             expr &&
@@ -16289,7 +16375,18 @@ export class ElariaEngine {
             !v.panicTimer &&
             !v.isEvacuating &&
             !v.surrendered &&
-            !v.angryTimer;
+            !v.angryTimer &&
+            !(v.knockbackTimer && v.knockbackTimer > 0);
+          vs.facing = v.dir;
+          vs.moving = calmExpr || isVillagerEmoteLocked(v) ? false : isVillagerActuallyMoving(v);
+          vs.animTime = this.worldAnimTime;
+          vs.phaseOffset = v.animTime;
+          vs.faction = 'village';
+          vs.activity = v.panicTimer && v.panicTimer > 0 ? 'fleeing' : v.activity;
+          vs.carryingTorch = Boolean(isNight && !v.isIndoors && v.activity !== 'sleeping' && (v.profession === 'guard' || v.profession === 'merchant'));
+          vs.speechText = undefined;
+          vs.speechTimer = 0;
+          vs.name = v.name;
           const exprBounceY =
             calmExpr && expr.kind === 'angry_argue'
               ? Math.floor(Math.abs(Math.sin(this.worldAnimTime * 13 + v.animTime)) * -3)
@@ -16961,14 +17058,7 @@ export class ElariaEngine {
       }
     }
 
-    // Temporary Village Festival Decorations during Imperial Official visit (pre-baked/cached!)
-    if (this.officialVisit && this.officialVisit.active && !this.officialVisit.dead) {
-      const fx = (this.village.centerTx + 0.5) * TILE_SIZE;
-      const fy = (this.village.centerTy + 1.5) * TILE_SIZE;
-      if (fx >= camX - 140 && fx <= camX + viewWWorld + 140 && fy >= camY - 120 && fy <= camY + viewHWorld + 120) {
-        drawFestivalDecorations(ctx, Math.floor(fx), Math.floor(fy), this.worldAnimTime, isNight);
-      }
-    }
+    // (Imperial Official red carpet & festival ground decorations are now rendered in the ground layer above, below all Y-sorted entities.)
 
     // Pooled low-alpha thin mist ring around player during bandit ambush / Shadow Step escape
     if (!this.lowFx) {
@@ -20631,7 +20721,12 @@ export class ElariaEngine {
   private stepVillagerExpressions(safeDt: number, isNight: boolean): void {
     const panicOrRaid = Boolean(this.village.raidActive || this.ecosystem.panicMode || this.demonRealmState.active);
     if (panicOrRaid) {
-      if (this.villagerExprMap.size > 0) this.villagerExprMap.clear();
+      if (this.villagerExprMap.size > 0) {
+        for (let i = 0; i < this.village.villagers.length; i++) {
+          clearVillagerEmoteLock(this.village.villagers[i]);
+        }
+        this.villagerExprMap.clear();
+      }
       return;
     }
     const hour = (this.minute % 1440) / 60;
@@ -20646,26 +20741,53 @@ export class ElariaEngine {
       this.weather === 'blizzard';
     const px = this.player.x;
     const py = this.player.y;
+    const vList = this.village.villagers;
 
-    for (let i = 0; i < this.village.villagers.length; i++) {
-      const v = this.village.villagers[i];
-      if (v.isIndoors || v.sheltered || v.marriedToPlayer || this.abductedVillagerIds.has(v.id)) continue;
+    for (let i = 0; i < vList.length; i++) {
+      const v = vList[i];
+      if (v.isIndoors || v.sheltered || v.marriedToPlayer || this.abductedVillagerIds.has(v.id)) {
+        const curHidden = this.villagerExprMap.get(v.id);
+        if (curHidden && curHidden.kind !== 'none') {
+          curHidden.kind = 'none';
+          curHidden.timer = 0;
+          clearVillagerEmoteLock(v);
+        }
+        continue;
+      }
       const dSq = (v.x - px) ** 2 + (v.y - py) ** 2;
-      if (dSq > 380 * 380) continue;
+      if (dSq > 380 * 380) {
+        const curFar = this.villagerExprMap.get(v.id);
+        if (curFar && curFar.kind !== 'none') {
+          curFar.timer -= safeDt;
+          if (curFar.timer <= 0) {
+            curFar.kind = 'none';
+            curFar.timer = 0;
+            clearVillagerEmoteLock(v);
+          } else {
+            setVillagerEmoteLock(v, curFar.timer);
+          }
+        }
+        continue;
+      }
 
-      // Immediately clear expression if villager is stressed, fleeing, angry in combat, or following
+      // Immediately clear expression if villager is stressed, fleeing, angry in combat, knocked back, or following
       if (
         v.panicTimer ||
         v.isEvacuating ||
         v.surrendered ||
         v.angryTimer ||
+        (v.knockbackTimer && v.knockbackTimer > 0) ||
         v.activity === 'fleeing' ||
         v.activity === 'defending' ||
         v.activity === 'chasing_thief' ||
         v.followTarget === 'player'
       ) {
         const cur = this.villagerExprMap.get(v.id);
-        if (cur && cur.kind !== 'none') cur.kind = 'none';
+        if (cur && cur.kind !== 'none') {
+          cur.kind = 'none';
+          cur.timer = 0;
+        }
+        clearVillagerEmoteLock(v);
         continue;
       }
 
@@ -20680,6 +20802,7 @@ export class ElariaEngine {
         expr.kind = 'yawn';
         expr.timer = 1.6;
         expr.cooldown = 12;
+        setVillagerEmoteLock(v, expr.timer);
         continue;
       }
 
@@ -20687,7 +20810,11 @@ export class ElariaEngine {
         expr.timer -= safeDt;
         if (expr.timer <= 0) {
           expr.kind = 'none';
+          expr.timer = 0;
           expr.cooldown = 4.5 + Math.random() * 6.5;
+          clearVillagerEmoteLock(v);
+        } else {
+          setVillagerEmoteLock(v, expr.timer);
         }
         continue;
       }
@@ -20695,19 +20822,47 @@ export class ElariaEngine {
       expr.cooldown -= safeDt;
       if (expr.cooldown > 0) continue;
 
+      // Never start a stationary emote while being pushed out / overlapping tightly
+      if (isVillagerBeingPushed(v) || dSq < 26 * 26) {
+        expr.cooldown = 0.65;
+        continue;
+      }
+      let overlappingOther = false;
+      for (let j = 0; j < vList.length; j++) {
+        if (j === i) continue;
+        const o = vList[j];
+        if (o.isIndoors || o.sheltered || this.abductedVillagerIds.has(o.id)) continue;
+        const odx = v.x - o.x;
+        if (odx > 22 || odx < -22) continue;
+        const ody = v.y - o.y;
+        if (ody > 22 || ody < -22) continue;
+        if (odx * odx + ody * ody < 22 * 22) {
+          overlappingOther = true;
+          break;
+        }
+      }
+      if (overlappingOther) {
+        expr.cooldown = 0.75;
+        continue;
+      }
+
       // Trigger brief friendly wave when calm villager passes near player
       if (dSq <= 92 * 92 && dSq >= 28 * 28 && !isNight && Math.random() < 0.45) {
         expr.kind = 'wave';
         expr.timer = 1.7;
+        setVillagerEmoteLock(v, expr.timer);
       } else if (badMorale && v.profession !== 'guard' && Math.random() < 0.48) {
         expr.kind = 'angry_argue';
         expr.timer = 3.5;
+        setVillagerEmoteLock(v, expr.timer);
       } else if (isMorning && Math.random() < 0.42) {
         expr.kind = 'yawn';
         expr.timer = 2.2;
+        setVillagerEmoteLock(v, expr.timer);
       } else if (isWarmMidday && Math.random() < 0.4) {
         expr.kind = 'wipe_sweat';
         expr.timer = 2.3;
+        setVillagerEmoteLock(v, expr.timer);
       } else if (
         v.lifeStage !== 'infant' &&
         v.profession !== 'guard' &&
@@ -20717,6 +20872,7 @@ export class ElariaEngine {
       ) {
         expr.kind = 'roadside_sleep';
         expr.timer = 11 + Math.random() * 8;
+        setVillagerEmoteLock(v, expr.timer);
       } else {
         expr.cooldown = 3.5 + Math.random() * 5;
       }
@@ -20729,9 +20885,11 @@ export class ElariaEngine {
         const thx = (teahouse.tx + 0.5) * TILE_SIZE;
         const thy = getVillageLandmarkFootY(teahouse) + 18;
         let gathered = 0;
-        for (let i = 0; i < this.village.villagers.length && gathered < 3; i++) {
-          const v = this.village.villagers[i];
+        for (let i = 0; i < vList.length && gathered < 3; i++) {
+          const v = vList[i];
           if (v.isIndoors || v.marriedToPlayer || v.profession === 'guard' || v.lifeStage === 'infant' || v.panicTimer || v.isEvacuating) continue;
+          const activeExpr = this.villagerExprMap.get(v.id);
+          if ((activeExpr && activeExpr.kind !== 'none') || isVillagerEmoteLocked(v)) continue;
           const distTh = Math.hypot(v.x - thx, v.y - thy);
           if (distTh > 44 && distTh < 220) {
             v.targetX = thx + (gathered - 1) * 24;
@@ -20746,7 +20904,7 @@ export class ElariaEngine {
   /**
    * Bounded O(N) spatial-grid separation pass across ALL outdoor entity types near the player
    * (villagers, settlement NPCs, Imperial Guards, Official, Hero, Bandits, Goblins, Elves).
-   * Never disturbs player sitting, roadside sleepers, indoors NPCs, PANIC/Raid timers, or aggroToPlayer.
+   * Never disturbs player sitting, active emote/sleep states, indoors NPCs, PANIC/Raid timers, or aggroToPlayer.
    */
   private stepCrossEntitySeparation(safeDt: number): void {
     if (this.activeInteriorId || this.demonRealmState.active) return;
@@ -20757,7 +20915,7 @@ export class ElariaEngine {
 
     beginSeparationPass();
 
-    // 1. Village residents & local guards (skip sleeping / indoors / married / roadside sleepers)
+    // 1. Village residents & local guards (skip sleeping / indoors / married / active emote states)
     for (let i = 0; i < this.village.villagers.length; i++) {
       const v = this.village.villagers[i];
       if (
@@ -20771,21 +20929,36 @@ export class ElariaEngine {
         continue;
       }
       const expr = this.villagerExprMap.get(v.id);
-      if (expr?.kind === 'roadside_sleep') continue;
+      if ((expr && expr.kind !== 'none') || isVillagerEmoteLocked(v)) continue;
       if (!inRange(v.x, v.y)) continue;
       const isGuard = v.profession === 'guard';
       registerSeparationActor(v.x, v.y, isGuard ? 22 : 19, isGuard ? 0.65 : 1.0, i, (nx, ny) => {
+        const pdx = nx - v.x;
+        const pdy = ny - v.y;
+        if (pdx * pdx + pdy * pdy >= 0.35 * 0.35) {
+          markVillagerPushed(v, 0.35);
+        }
         v.x = nx;
         v.y = ny;
       });
     }
 
-    // 2. Living World Settlement NPCs
+    // 2. Living World Settlement NPCs (skip stationary emote/idle activities)
     const wPop = this.ecosystem.livingWorld?.worldPopulation;
     if (wPop) {
       for (let i = 0; i < wPop.npcs.length; i++) {
         const n = wPop.npcs[i];
         if (!n.alive || n.isIndoors || !inRange(n.x, n.y)) continue;
+        const ndxT = n.targetX - n.x;
+        const ndyT = n.targetY - n.y;
+        if (
+          n.activity === 'sleeping' ||
+          n.activity === 'resting' ||
+          ((n.activity === 'praying' || n.activity === 'eating' || n.activity === 'trading') &&
+            ndxT * ndxT + ndyT * ndyT <= 18 * 18)
+        ) {
+          continue;
+        }
         registerSeparationActor(n.x, n.y, 19, 1.0, i + 7, (nx, ny) => {
           n.x = nx;
           n.y = ny;
@@ -27710,8 +27883,8 @@ export class ElariaEngine {
                   ownerType: intr.ownerType,
                   houseType: intr.houseType,
                   level: intr.level,
-                  hasSpouse: Boolean(this.family.spouseId && intr.ownerType === 'player'),
-                  childCount: intr.ownerType === 'player' ? this.family.children.length : 0,
+                  hasSpouse: Boolean(this.family.spouseId && isPlayerHouseInterior(intr)),
+                  childCount: isPlayerHouseInterior(intr) ? this.family.children.length : 0,
                 }
               : null;
           })()
@@ -27732,7 +27905,7 @@ export class ElariaEngine {
             }
           : undefined,
       },
-      playerHouseCount: Array.from(this.interiors.values()).filter((i) => i.ownerType === 'player').length,
+      playerHouseCount: this.getPlayerOwnedHouses().length,
       buildModeItem,
       interactionMode: this.interactionMode,
       movingBuilding: this.movingBuilding
@@ -32450,6 +32623,12 @@ export class ElariaEngine {
         this.knockedBackVillagers.delete(v);
         continue;
       }
+      const expr = this.villagerExprMap.get(v.id);
+      if (expr && expr.kind !== 'none') {
+        expr.kind = 'none';
+        expr.timer = 0;
+      }
+      clearVillagerEmoteLock(v);
       const kbDur = Math.max(0.05, v.knockbackDuration ?? 0.46);
       const nextKb = Math.max(0, rem - dt);
       v.knockbackTimer = nextKb;

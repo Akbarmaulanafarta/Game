@@ -1359,13 +1359,23 @@ export function stepWorldPopulation(
       }
     }
 
-    // Smooth movement toward target with stuck/yield tracking
+    // Smooth movement toward target with stuck/yield tracking (lock completely during stationary emote/idle states)
     const mdx = npc.targetX - npc.x;
     const mdy = npc.targetY - npc.y;
     const mDistSq = mdx * mdx + mdy * mdy;
+    const isStationaryEmote =
+      npc.activity === 'sleeping' ||
+      npc.activity === 'resting' ||
+      ((npc.activity === 'praying' || npc.activity === 'eating' || npc.activity === 'trading') && mDistSq <= 18 * 18);
     mot.prevX = npc.x;
     mot.prevY = npc.y;
-    mot.wantsMove = mDistSq > 12 && !(mot.yieldTimer > 0);
+    mot.wantsMove = !isStationaryEmote && mDistSq > 12 && !(mot.yieldTimer > 0);
+    if (isStationaryEmote) {
+      npc.targetX = npc.x;
+      npc.targetY = npc.y;
+      mot.moving = false;
+      mot.stuckTimer = 0;
+    }
     if (mot.yieldTimer > 0) {
       mot.yieldTimer = Math.max(0, mot.yieldTimer - dt);
     }
@@ -1420,36 +1430,54 @@ export function stepWorldPopulation(
   const nearLen = _nearIndices.length;
   for (let ii = 0; ii < nearLen; ii++) {
     const a = pop.npcs[_nearIndices[ii]];
+    const adxT = a.targetX - a.x;
+    const adyT = a.targetY - a.y;
+    const aLocked =
+      a.activity === 'sleeping' ||
+      a.activity === 'resting' ||
+      ((a.activity === 'praying' || a.activity === 'eating' || a.activity === 'trading') &&
+        adxT * adxT + adyT * adyT <= 18 * 18);
     const ma = getNpcMotion(a);
     // Soft separation from player so distant settlement NPCs (e.g. Zain/Joko) don't jam onto the player
-    const dxp = a.x - playerX;
-    const dyp = a.y - playerY;
-    const pDistSq = dxp * dxp + dyp * dyp;
-    if (pDistSq < MIN_PLAYER_SEP_SQ) {
-      let psx = dxp;
-      let psy = dyp;
-      let pdSq = pDistSq;
-      if (pdSq < 0.01) {
-        const ang = ii * 2.39996;
-        psx = Math.cos(ang);
-        psy = Math.sin(ang);
-        pdSq = 1;
-      }
-      const pd = Math.sqrt(pdSq);
-      const pPush = Math.min(MAX_PUSH * 1.4, (MIN_PLAYER_SEP - pd) * 0.55);
-      const nx = a.x + (psx / pd) * pPush;
-      const ny = a.y + (psy / pd) * pPush;
-      if (!isSolidAt || !isSolidAt(nx, ny)) {
-        a.x = nx;
-        a.y = ny;
-      } else if (!isSolidAt(nx, a.y)) {
-        a.x = nx;
-      } else if (!isSolidAt(a.x, ny)) {
-        a.y = ny;
+    // Never push NPCs locked in a stationary emote/idle state
+    if (!aLocked) {
+      const dxp = a.x - playerX;
+      const dyp = a.y - playerY;
+      const pDistSq = dxp * dxp + dyp * dyp;
+      if (pDistSq < MIN_PLAYER_SEP_SQ) {
+        let psx = dxp;
+        let psy = dyp;
+        let pdSq = pDistSq;
+        if (pdSq < 0.01) {
+          const ang = ii * 2.39996;
+          psx = Math.cos(ang);
+          psy = Math.sin(ang);
+          pdSq = 1;
+        }
+        const pd = Math.sqrt(pdSq);
+        const pPush = Math.min(MAX_PUSH * 1.4, (MIN_PLAYER_SEP - pd) * 0.55);
+        const nx = a.x + (psx / pd) * pPush;
+        const ny = a.y + (psy / pd) * pPush;
+        if (!isSolidAt || !isSolidAt(nx, ny)) {
+          a.x = nx;
+          a.y = ny;
+        } else if (!isSolidAt(nx, a.y)) {
+          a.x = nx;
+        } else if (!isSolidAt(a.x, ny)) {
+          a.y = ny;
+        }
       }
     }
     for (let jj = ii + 1; jj < nearLen; jj++) {
       const b = pop.npcs[_nearIndices[jj]];
+      const bdxT = b.targetX - b.x;
+      const bdyT = b.targetY - b.y;
+      const bLocked =
+        b.activity === 'sleeping' ||
+        b.activity === 'resting' ||
+        ((b.activity === 'praying' || b.activity === 'eating' || b.activity === 'trading') &&
+          bdxT * bdxT + bdyT * bdyT <= 18 * 18);
+      if (aLocked && bLocked) continue;
       let sx = a.x - b.x;
       let sy = a.y - b.y;
       let dSq = sx * sx + sy * sy;
@@ -1466,11 +1494,11 @@ export function stepWorldPopulation(
       const push = Math.min(MAX_PUSH, (MIN_SEP - d) * 0.4) * yieldScale;
       const nx = (sx / d) * push;
       const ny = (sy / d) * push;
-      if (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny)) {
+      if (!aLocked && (!isSolidAt || !isSolidAt(a.x + nx, a.y + ny))) {
         a.x += nx;
         a.y += ny;
       }
-      if (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny)) {
+      if (!bLocked && (!isSolidAt || !isSolidAt(b.x - nx, b.y - ny))) {
         b.x -= nx;
         b.y -= ny;
       }

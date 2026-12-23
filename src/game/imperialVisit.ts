@@ -275,7 +275,7 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-// Pre-baked static festival carpet & corner poles canvas (cached once — zero runtime overhead!)
+// Pre-baked static festival carpet, welcoming floor petals & corner poles canvas (cached once — zero runtime overhead!)
 let _festCarpetCache: HTMLCanvasElement | null = null;
 
 function getFestivalCarpetCanvas(): HTMLCanvasElement {
@@ -297,6 +297,29 @@ function getFestivalCarpetCanvas(): HTMLCanvasElement {
   for (let tx = 36; tx <= 124; tx += 14) {
     px(g, tx, 55, 6, 4, '#d9ad48');
   }
+  // Gold corner fringes along left & right edges
+  for (let fy = 40; fy <= 70; fy += 6) {
+    px(g, 22, fy, 2, 3, '#e3be54');
+    px(g, 136, fy, 2, 3, '#e3be54');
+  }
+  // Subtle welcoming flower petals scattered flat around the carpet edges (ground layer only)
+  const petalCoords: [number, number, string][] = [
+    [18, 42, '#f7a6b8'], [20, 62, '#ffe07d'], [14, 78, '#ff9aa8'],
+    [140, 44, '#ffe07d'], [142, 60, '#f7a6b8'], [146, 76, '#ff9aa8'],
+    [34, 83, '#f7a6b8'], [56, 84, '#ffe07d'], [80, 85, '#fff3d6'],
+    [104, 84, '#f7a6b8'], [126, 83, '#ffe07d'],
+    [42, 30, '#ffe07d'], [78, 29, '#f7a6b8'], [114, 30, '#fff3d6'],
+  ];
+  for (const [fx, fy, col] of petalCoords) {
+    px(g, fx, fy, 2, 2, col);
+    px(g, fx + 2, fy + 1, 1, 1, '#f0d8a8');
+  }
+  // Small welcoming floor floral mats flanking the carpet corners
+  for (const [mx, my] of [[18, 34], [136, 34], [18, 74], [136, 74]]) {
+    px(g, mx, my, 6, 6, '#3a6b35');
+    px(g, mx + 1, my + 1, 2, 2, '#f26a7f');
+    px(g, mx + 3, my + 3, 2, 2, '#ffd859');
+  }
   // Four corner bamboo poles for festive umbul-umbul banners
   for (const [bx, by] of [[14, 12], [140, 12], [14, 70], [140, 70]]) {
     px(g, bx, by, 4, 28, '#3d2817');
@@ -307,7 +330,7 @@ function getFestivalCarpetCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** Draws temporary lightweight festival welcome decorations on the village plaza during official visits. */
+/** Draws temporary lightweight festival welcome carpet & decorations on the ground layer (strictly below all entities). */
 export function drawFestivalDecorations(
   ctx: CanvasRenderingContext2D,
   centerWorldX: number,
@@ -315,13 +338,13 @@ export function drawFestivalDecorations(
   animTime: number,
   isNight: boolean
 ): void {
-  const x = Math.round(centerWorldX);
-  const y = Math.round(centerWorldY);
+  const x = Math.floor(centerWorldX);
+  const y = Math.floor(centerWorldY);
   if (typeof document !== 'undefined') {
     const cache = getFestivalCarpetCanvas();
     ctx.drawImage(cache, x - 80, y - 52);
   }
-  // Lightweight animated umbul-umbul pennant strings & warm lanterns
+  // Lightweight animated umbul-umbul pennant strings & warm lanterns framing the north edge behind entities
   const sway = Math.round(Math.sin(animTime * 3.2) * 1.5);
   px(ctx, x - 64, y - 34, 128, 1, '#5e4026');
   const flagCols = ['#e63b47', '#ffd159', '#3ba3d9', '#f28735', '#74c752'];
