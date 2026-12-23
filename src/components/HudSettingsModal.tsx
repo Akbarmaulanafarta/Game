@@ -9,6 +9,7 @@ import {
   Hammer,
   Map as MapIcon,
   Move,
+  Music,
   Pause,
   RotateCcw,
   Save,
@@ -34,6 +35,8 @@ interface HudSettingsModalProps {
   onToggleTouch: () => void;
   muted: boolean;
   onToggleMute: () => void;
+  musicEnabled?: boolean;
+  onToggleMusic?: () => void;
   lowFx: boolean;
   onToggleLowFx: () => void;
   sakuraRainEnabled?: boolean;
@@ -69,6 +72,8 @@ export function HudSettingsModal({
   onToggleTouch,
   muted,
   onToggleMute,
+  musicEnabled = true,
+  onToggleMusic,
   lowFx,
   onToggleLowFx,
   sakuraRainEnabled = true,
@@ -95,24 +100,24 @@ export function HudSettingsModal({
     badge?: number | string;
     active?: boolean;
   }[] = [
-    { label: 'Inventory', icon: <Backpack className="h-4 w-4" />, onClick: () => onOpenPanel('inventory') },
+    { label: 'Tas', icon: <Backpack className="h-4 w-4" />, onClick: () => onOpenPanel('inventory') },
     { label: 'Status', icon: <Shield className="h-4 w-4" />, onClick: () => onOpenPanel('status') },
-    { label: 'Crafting', icon: <Hammer className="h-4 w-4" />, onClick: () => onOpenPanel('crafting') },
+    { label: 'Rakit', icon: <Hammer className="h-4 w-4" />, onClick: () => onOpenPanel('crafting') },
     {
-      label: 'Quests',
+      label: 'Misi',
       icon: <ScrollText className="h-4 w-4" />,
       onClick: () => onOpenPanel('quests'),
       badge: readyQuests > 0 ? readyQuests : undefined,
     },
-    { label: 'Map', icon: <MapIcon className="h-4 w-4" />, onClick: () => onOpenPanel('map') },
-    { label: 'Villagers', icon: <Users className="h-4 w-4" />, onClick: () => onOpenPanel('village') },
+    { label: 'Peta', icon: <MapIcon className="h-4 w-4" />, onClick: () => onOpenPanel('map') },
+    { label: 'Warga', icon: <Users className="h-4 w-4" />, onClick: () => onOpenPanel('village') },
     {
-      label: 'Magic',
+      label: 'Sihir',
       icon: <Ghost className="h-4 w-4 text-[#7052bd]" />,
       onClick: onOpenMagic,
       badge: ghostCount > 0 ? `${ghostCount}/${maxGhosts}` : undefined,
     },
-    { label: 'Outfit', icon: <Shirt className="h-4 w-4" />, onClick: () => onOpenPanel('customize') },
+    { label: 'Kostum', icon: <Shirt className="h-4 w-4" />, onClick: () => onOpenPanel('customize') },
     ...(onOpenCatalog
       ? [{ label: 'Katalog', icon: <BookOpen className="h-4 w-4 text-[#3b6e35]" />, onClick: onOpenCatalog }]
       : []),
@@ -131,7 +136,7 @@ export function HudSettingsModal({
         <div className="flex items-center justify-between border-b border-[#4a311f]/20 bg-[#e6cea0]/65 px-4 py-2.5">
           <div className="flex items-center gap-2 font-pixel text-xs text-[#3a2415] sm:text-sm">
             <SlidersHorizontal className="h-4 w-4" />
-            <span>Menu &amp; HUD Settings</span>
+            <span>Menu &amp; Pengaturan HUD</span>
           </div>
           <button
             type="button"
@@ -189,7 +194,7 @@ export function HudSettingsModal({
                   }`}
                 >
                   <Move className="h-3.5 w-3.5" />
-                  Move
+                  Pindah
                 </button>
                 <button
                   type="button"
@@ -204,7 +209,7 @@ export function HudSettingsModal({
                   }`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Demolish
+                  Hapus
                 </button>
               </>
             )}
@@ -217,7 +222,7 @@ export function HudSettingsModal({
               className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[#4a311f]/20 bg-[#faf0d8] px-2 text-[11px] font-semibold hover:bg-[#efe0bf]"
             >
               <Save className="h-3.5 w-3.5" />
-              Save
+              Simpan
             </button>
             <button
               type="button"
@@ -228,7 +233,7 @@ export function HudSettingsModal({
               className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[#4a311f]/20 bg-[#faf0d8] px-2 text-[11px] font-semibold hover:bg-[#efe0bf]"
             >
               <Pause className="h-3.5 w-3.5" />
-              Pause
+              Jeda
             </button>
           </section>
 
@@ -296,11 +301,19 @@ export function HudSettingsModal({
                 onClick={onToggleTouch}
               />
               <ToggleRow
-                label={muted ? 'Sound Off' : 'Sound On'}
+                label={muted ? 'Suara Mati' : 'Suara Aktif'}
                 active={!muted}
                 icon={muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
                 onClick={onToggleMute}
               />
+              {onToggleMusic && (
+                <ToggleRow
+                  label={musicEnabled ? 'Musik (BGM)' : 'Musik Mati'}
+                  active={musicEnabled && !muted}
+                  icon={<Music className="h-3.5 w-3.5" />}
+                  onClick={onToggleMusic}
+                />
+              )}
             </div>
 
             <div className="flex items-center justify-between pt-1">

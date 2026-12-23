@@ -25,6 +25,7 @@ import {
   normalizeEmperorCycle,
   PERSONALITY_LABELS,
 } from './worldMechanics';
+import { pickBiomeSpreadSite, type PlacedZone } from './settlementPlacement';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -54,7 +55,8 @@ const NPC_CRIMINAL_POOL = [
 export function createInitialEmpireState(
   worldWidth: number,
   worldHeight: number,
-  seed: number
+  seed: number,
+  world?: WorldData
 ): EmpireState {
   const cx = Math.floor(worldWidth / 2);
   const cy = Math.floor(worldHeight / 2);
@@ -76,37 +78,62 @@ export function createInitialEmpireState(
       y: clampTile(cy + ry, worldHeight),
     };
   };
-  const pCap = place(124, -18);
-  const pTrade = place(62, 34);
-  const pFort = place(-118, -18);
-  const pPort = place(22, 132);
-  const pDesert = place(104, 108);
-  const pMtn = place(-52, -122);
-  const pSwamp = place(-102, 114);
 
-  // Spread-out Imperial Capital, Trade Cities, Border Fortresses & Regional Towns
-  const locations: ImperialLocation[] = [
-    {
-      id: 'emp_capital',
-      name: 'Aurelia Grandis (Ibu Kota)',
-      kind: 'capital',
-      region: 'forest_meadow',
-      mapTx: pCap.x,
-      mapTy: pCap.y,
-      population: 680,
-      garrison: 180,
-      prosperity: 88,
-      oversightLevel: 100,
-      discovered: true,
-      specialties: REGIONAL_COMMODITIES.forest_meadow,
-    },
+  // Seed-driven total count: minimum 5, maximum 14 towns (Capital + Imperial Cities + Noble Towns)
+  const targetCount = world ? 5 + Math.floor(rand() * 10) : 7;
+
+  const placed: PlacedZone[] = [];
+  if (world) {
+    placed.push({
+      id: 'spawn_center',
+      tx: Math.floor(world.spawnX / TILE_SIZE),
+      ty: Math.floor(world.spawnY / TILE_SIZE),
+      radius: 20,
+      group: 'villager',
+    });
+  }
+
+  const pickSite = (
+    ox: number,
+    oy: number,
+    region: ImperialLocation['region'],
+    rad: number,
+    id: string
+  ) => {
+    const fallback = place(ox, oy);
+    const pt = world
+      ? pickBiomeSpreadSite(world, region, placed, rad, rand, fallback.x, fallback.y)
+      : { tx: fallback.x, ty: fallback.y };
+    placed.push({ id, tx: pt.tx, ty: pt.ty, radius: rad, group: 'imperial' });
+    return pt;
+  };
+
+  const pCap = pickSite(124, -18, 'forest_meadow', 24, 'emp_capital');
+
+  type CityBlueprint = {
+    id: string;
+    name: string;
+    kind: ImperialLocation['kind'];
+    region: ImperialLocation['region'];
+    ox: number;
+    oy: number;
+    population: number;
+    garrison: number;
+    prosperity: number;
+    oversightLevel: number;
+    discovered: boolean;
+    specialties: ItemId[];
+    isNoble?: boolean;
+  };
+
+  const cityPool: CityBlueprint[] = [
     {
       id: 'emp_trade',
       name: 'Kota Dagang Verdan',
       kind: 'trade_city',
       region: 'forest_meadow',
-      mapTx: pTrade.x,
-      mapTy: pTrade.y,
+      ox: 62,
+      oy: 34,
       population: 220,
       garrison: 45,
       prosperity: 74,
@@ -115,12 +142,27 @@ export function createInitialEmpireState(
       specialties: ['honey', 'livestock_produce', 'apple', 'medicinal_herb'],
     },
     {
+      id: 'emp_noble_crestfall',
+      name: 'Kota Bangsawan Crestfall',
+      kind: 'trade_city',
+      region: 'forest_meadow',
+      ox: 112,
+      oy: -88,
+      population: 210,
+      garrison: 62,
+      prosperity: 84,
+      oversightLevel: 82,
+      discovered: false,
+      specialties: ['honey', 'apple', 'medicinal_herb', 'livestock_produce'],
+      isNoble: true,
+    },
+    {
       id: 'emp_fortress',
       name: 'Benteng Perbatasan Ironwall',
       kind: 'border_fortress',
       region: 'mountain',
-      mapTx: pFort.x,
-      mapTy: pFort.y,
+      ox: -118,
+      oy: -18,
       population: 140,
       garrison: 120,
       prosperity: 50,
@@ -133,8 +175,8 @@ export function createInitialEmpireState(
       name: 'Pelabuhan Valen',
       kind: 'coastal_port',
       region: 'coastal',
-      mapTx: pPort.x,
-      mapTy: pPort.y,
+      ox: 22,
+      oy: 132,
       population: 260,
       garrison: 52,
       prosperity: 79,
@@ -147,8 +189,8 @@ export function createInitialEmpireState(
       name: 'Kota Gurun Solara',
       kind: 'desert_city',
       region: 'desert',
-      mapTx: pDesert.x,
-      mapTy: pDesert.y,
+      ox: 104,
+      oy: 108,
       population: 195,
       garrison: 48,
       prosperity: 66,
@@ -161,8 +203,8 @@ export function createInitialEmpireState(
       name: 'Kota Tambang Ironpeak',
       kind: 'mountain_city',
       region: 'mountain',
-      mapTx: pMtn.x,
-      mapTy: pMtn.y,
+      ox: -52,
+      oy: -122,
       population: 180,
       garrison: 60,
       prosperity: 71,
@@ -175,8 +217,8 @@ export function createInitialEmpireState(
       name: 'Pos Rawa Mirewatch',
       kind: 'swamp_outpost',
       region: 'swamp',
-      mapTx: pSwamp.x,
-      mapTy: pSwamp.y,
+      ox: -102,
+      oy: 114,
       population: 92,
       garrison: 26,
       prosperity: 44,
@@ -184,6 +226,167 @@ export function createInitialEmpireState(
       discovered: false,
       specialties: REGIONAL_COMMODITIES.swamp,
     },
+    {
+      id: 'emp_noble_valen',
+      name: 'Kadipaten Bangsawan Valen',
+      kind: 'coastal_port',
+      region: 'coastal',
+      ox: -48,
+      oy: 140,
+      population: 190,
+      garrison: 58,
+      prosperity: 82,
+      oversightLevel: 76,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.coastal,
+      isNoble: true,
+    },
+    {
+      id: 'emp_noble_oakhart',
+      name: 'Kota Bangsawan Oakhart',
+      kind: 'trade_city',
+      region: 'forest_meadow',
+      ox: 146,
+      oy: 42,
+      population: 175,
+      garrison: 54,
+      prosperity: 78,
+      oversightLevel: 74,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.forest_meadow,
+      isNoble: true,
+    },
+    {
+      id: 'emp_noble_ironcrest',
+      name: 'Kadipaten Bangsawan Ironcrest',
+      kind: 'mountain_city',
+      region: 'mountain',
+      ox: -146,
+      oy: -86,
+      population: 165,
+      garrison: 74,
+      prosperity: 76,
+      oversightLevel: 70,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.mountain,
+      isNoble: true,
+    },
+    {
+      id: 'emp_noble_solara',
+      name: 'Kadipaten Bangsawan Dune',
+      kind: 'desert_city',
+      region: 'desert',
+      ox: 152,
+      oy: 124,
+      population: 155,
+      garrison: 48,
+      prosperity: 72,
+      oversightLevel: 62,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.desert,
+      isNoble: true,
+    },
+    {
+      id: 'emp_dawnbridge',
+      name: 'Kota Kekaisaran Dawnbridge',
+      kind: 'trade_city',
+      region: 'forest_meadow',
+      ox: -84,
+      oy: -68,
+      population: 185,
+      garrison: 50,
+      prosperity: 69,
+      oversightLevel: 66,
+      discovered: false,
+      specialties: REGIONAL_COMMODITIES.forest_meadow,
+    },
+    {
+      id: 'emp_silverpine',
+      name: 'Benteng Bangsawan Silverpine',
+      kind: 'border_fortress',
+      region: 'mountain',
+      ox: 64,
+      oy: -142,
+      population: 145,
+      garrison: 96,
+      prosperity: 62,
+      oversightLevel: 72,
+      discovered: false,
+      specialties: ['iron_ore', 'stone', 'crystal'],
+      isNoble: true,
+    },
+  ];
+
+  // For legacy calls without `world`, preserve exact original 6 regional cities + capital = 7.
+  // For new random worlds (`world` provided), shuffle regional pool while guaranteeing at least 1 Noble town & biome diversity!
+  let selectedBlueprints: CityBlueprint[];
+  if (!world) {
+    selectedBlueprints = cityPool.filter((c) => !c.isNoble && c.id !== 'emp_dawnbridge');
+  } else {
+    const guaranteedIds = new Set(['emp_trade', 'emp_noble_crestfall']);
+    const guaranteed = cityPool.filter((c) => guaranteedIds.has(c.id));
+    const rest = cityPool.filter((c) => !guaranteedIds.has(c.id));
+    // Deterministic Fisher-Yates shuffle
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = rest[i];
+      rest[i] = rest[j];
+      rest[j] = tmp;
+    }
+    // Prefer picking one from each distinct biome before filling remaining slots
+    const chosen: CityBlueprint[] = [...guaranteed];
+    const usedRegions = new Set<ImperialLocation['region']>(chosen.map((c) => c.region));
+    const extraNeeded = Math.max(0, targetCount - 1 - chosen.length);
+    const deferred: CityBlueprint[] = [];
+    for (const bp of rest) {
+      if (chosen.length >= targetCount - 1) break;
+      if (!usedRegions.has(bp.region)) {
+        usedRegions.add(bp.region);
+        chosen.push(bp);
+      } else {
+        deferred.push(bp);
+      }
+    }
+    for (const bp of deferred) {
+      if (chosen.length >= 1 + extraNeeded + (guaranteed.length - 1)) break;
+      chosen.push(bp);
+    }
+    selectedBlueprints = chosen.slice(0, Math.max(4, Math.min(13, targetCount - 1)));
+  }
+
+  // Spread-out Imperial Capital, Trade Cities, Noble Towns, Border Fortresses & Regional Towns
+  const locations: ImperialLocation[] = [
+    {
+      id: 'emp_capital',
+      name: 'Aurelia Grandis (Ibu Kota)',
+      kind: 'capital',
+      region: 'forest_meadow',
+      mapTx: pCap.tx,
+      mapTy: pCap.ty,
+      population: 680,
+      garrison: 180,
+      prosperity: 88,
+      oversightLevel: 100,
+      discovered: true,
+      specialties: REGIONAL_COMMODITIES.forest_meadow,
+    },
+    ...selectedBlueprints.map((bp) => {
+      const pt = pickSite(bp.ox, bp.oy, bp.region, 14, bp.id);
+      return {
+        id: bp.id,
+        name: bp.name,
+        kind: bp.kind,
+        region: bp.region,
+        mapTx: pt.tx,
+        mapTy: pt.ty,
+        population: bp.population,
+        garrison: bp.garrison,
+        prosperity: bp.prosperity,
+        oversightLevel: bp.oversightLevel,
+        discovered: bp.discovered,
+        specialties: bp.specialties,
+      };
+    }),
   ];
 
   // 9 complete districts of the Grand Capital

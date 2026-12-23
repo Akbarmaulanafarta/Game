@@ -418,8 +418,11 @@ export function stepBandits(
         state.totalCaravansRaided += 1;
         cb.onCaravanRaided(b, cand, true);
         cand.cargoQty = 0;
-        cand.status = 'trading';
-        cand.tradeTimer = 28;
+        cand.wrecked = true;
+        cand.status = 'wrecked';
+        cand.respawnTimer = 60;
+        cand.moving = false;
+        cand.speedPx = 0;
         continue;
       }
       b.raidSimCd = 24;
@@ -467,8 +470,11 @@ export function stepBandits(
         state.totalCaravansRaided += 1;
         cb.onCaravanRaided(b, targetCaravan, false);
         targetCaravan.cargoQty = 0;
-        targetCaravan.status = 'trading';
-        targetCaravan.tradeTimer = 32;
+        targetCaravan.wrecked = true;
+        targetCaravan.status = 'wrecked';
+        targetCaravan.respawnTimer = 55;
+        targetCaravan.moving = false;
+        targetCaravan.speedPx = 0;
         // Immediately trigger thin mist around player & Ninja Shadow Step escape if player witnessed raid!
         if (distPlayer <= 250 && !b.aggroToPlayer) {
           cb.onTriggerPlayerMist?.(playerX, playerY);

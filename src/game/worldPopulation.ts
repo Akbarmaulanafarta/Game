@@ -1022,22 +1022,27 @@ export function stepWorldPopulation(
       }
     }
 
-    // Tier 3: Far/offscreen NPCs sleep (only toggle lamp flag on hour boundary)
+    // Tier 3: Far/offscreen NPCs sleep (keep isIndoors cleanly synced to time-of-day BEFORE player arrives!)
     if (tier === 3) {
+      const isRoadMerch = Boolean(npc.isRoadMerchant);
+      const isGuardRole = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior';
       if (hourChanged) {
-        const isRoadMerch = Boolean(npc.isRoadMerchant);
-        const isGuardRole = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior';
         npc.homeLampLit = shouldLightNight;
         npc.carryingTorch = shouldLightNight && (isGuardRole || isRoadMerch);
-        if (isNight && !isGuardRole && !isRoadMerch) {
-          npc.isIndoors = true;
-          npc.activity = 'sleeping';
-          npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
-          npc.y = (npc.homeTy + 0.5) * TILE_SIZE;
-        } else if (!isNight && npc.isIndoors) {
-          npc.isIndoors = false;
-          npc.activity = 'working';
-        }
+      }
+      if (isNight && !isGuardRole && !isRoadMerch) {
+        npc.isIndoors = true;
+        npc.activity = 'sleeping';
+        npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
+        npc.y = (npc.homeTy + 0.5) * TILE_SIZE;
+      } else if (!isNight && npc.isIndoors) {
+        // Wake up offscreen right at their home doorway so they never pop into view on the road
+        npc.isIndoors = false;
+        npc.activity = 'working';
+        npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
+        npc.y = (npc.homeTy + 0.8) * TILE_SIZE;
+        npc.targetX = npc.x;
+        npc.targetY = npc.y;
       }
       continue;
     }
@@ -1063,6 +1068,23 @@ export function stepWorldPopulation(
           npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' ||
           npc.role === 'wandering_trader' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior'
         );
+      }
+      // Never move hidden indoors NPCs onto roads while still flagged isIndoors!
+      if (npc.isIndoors) {
+        const isRoadMerch = Boolean(npc.isRoadMerchant);
+        const isGuardRole = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior';
+        if (!isNight || isGuardRole || isRoadMerch) {
+          // Only emerge cleanly from their home doorway (outside immediate close sight)
+          npc.isIndoors = false;
+          npc.activity = 'working';
+          npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
+          npc.y = (npc.homeTy + 0.8) * TILE_SIZE;
+          npc.targetX = npc.x;
+          npc.targetY = npc.y;
+          mot.nightWalkTimer = 0;
+          mot.stuckTimer = 0;
+        }
+        continue;
       }
       if ((i + _popStepCounter) % 4 !== 0) continue;
       const stepDt = dt * 4;
@@ -1260,6 +1282,8 @@ export function stepWorldPopulation(
       } else {
         if (npc.isIndoors) {
           npc.isIndoors = false;
+          npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
+          npc.y = (npc.homeTy + 0.8) * TILE_SIZE;
           mot.nightWalkTimer = 0;
           mot.stuckTimer = 0;
           npc.activity = 'working';

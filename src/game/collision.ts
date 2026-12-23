@@ -166,79 +166,84 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
   switch (action) {
     case 'npc':
     case 'official':
-      return 'Talk';
+    case 'scholar_npc':
+      return 'Bicara';
     case 'villager':
-      return 'Trade';
+      return 'Dagang';
     case 'chest':
     case 'treasure':
     case 'gate':
-      return fullLabel?.startsWith('Close') ? 'Close' : 'Open';
+      return fullLabel?.startsWith('Close') || fullLabel?.startsWith('Tutup') ? 'Tutup' : 'Buka';
     case 'bench_stand':
-      return 'Stand Up';
+      return 'Berdiri';
     case 'sit':
-      return fullLabel === 'Stand Up' ? 'Stand Up' : 'Sit';
+      return fullLabel === 'Stand Up' || fullLabel === 'Berdiri' ? 'Berdiri' : 'Duduk';
     case 'pick_fruit':
     case 'harvest':
-      return 'Harvest';
+      return 'Panen';
     case 'forage':
     case 'collect_drop':
-      return 'Collect';
+      return 'Ambil';
     case 'mine':
-      return 'Mine';
+      return 'Tambang';
     case 'chop':
-      return 'Chop';
+      return 'Tebang';
     case 'plant':
-      return 'Plant';
+      return 'Tanam';
     case 'water':
-      return 'Water';
+      return 'Siram';
     case 'fertilize':
-      return 'Fertilize';
+      return 'Pupuk';
     case 'till':
-      return 'Till Soil';
+      return 'Cangkul';
     case 'place':
-      return 'Build';
+      return 'Bangun';
     case 'station':
-      return fullLabel?.includes('Cook') ? 'Cook' : fullLabel?.includes('Furnace') ? 'Smelt' : 'Craft';
+      return fullLabel?.includes('Cook') || fullLabel?.includes('Masak')
+        ? 'Masak'
+        : fullLabel?.includes('Furnace') || fullLabel?.includes('Tungku')
+          ? 'Lebur'
+          : 'Rakit';
     case 'fuel':
-      return 'Add Fuel';
+      return 'Isi Api';
     case 'rest':
-      return 'Rest';
+      return 'Rehat';
     case 'sleep':
-      return 'Sleep';
+      return 'Tidur';
     case 'read':
-      return 'Read';
+      return 'Baca';
     case 'repair':
-      return 'Repair';
+      return 'Perbaiki';
     case 'watchtower':
-      return fullLabel?.includes('Exit') ? 'Exit View' : 'Lookout';
+      return fullLabel?.includes('Exit') || fullLabel?.includes('Turun') ? 'Turun' : 'Pantau';
     case 'dive':
-      return 'Dive';
+      return 'Selam';
     case 'fish':
-      return 'Fish';
+      return 'Pancing';
     case 'drink':
-      return 'Drink';
+      return 'Minum';
     case 'attack':
-      return 'Attack';
+      return 'Serang';
     case 'eat':
-      return 'Eat';
+      return 'Makan';
     case 'enter_door':
-      return fullLabel?.toLowerCase().includes('masuk') || fullLabel?.toLowerCase().includes('terbengkalai') ? 'Masuk' : 'Enter';
+      return 'Masuk';
     case 'exit_door':
-      return fullLabel?.toLowerCase().includes('keluar') ? 'Keluar' : 'Exit';
+      return 'Keluar';
     case 'sleep_bed':
-      return 'Sleep';
+      return 'Tidur';
     case 'interior_chest':
-      return 'Open';
+      return 'Buka';
     case 'loot_tool_rack':
       return 'Periksa';
     case 'repair_building':
-      return 'Repair';
+      return 'Perbaiki';
     case 'world_npc':
-      return 'Talk';
+      return 'Bicara';
     case 'capital_shop':
       return fullLabel?.startsWith('Beli') ? 'Beli' : 'Toko';
     case 'black_market':
-      return 'Trade';
+      return 'Dagang';
     case 'village_landmark':
       return fullLabel?.includes('Teh')
         ? 'Teh'
@@ -250,7 +255,7 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
     case 'white_mythic':
       return 'Terima';
     case 'toggle_lamp':
-      return fullLabel?.toLowerCase().includes('nyalakan') || fullLabel?.toLowerCase().includes('light') ? 'Light' : 'Dim';
+      return fullLabel?.toLowerCase().includes('nyalakan') || fullLabel?.toLowerCase().includes('light') ? 'Nyalakan' : 'Redupkan';
   }
 }
 
@@ -263,6 +268,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
       return 0;
     case 'npc':
     case 'official':
+    case 'scholar_npc':
     case 'villager':
     case 'world_npc':
     case 'capital_shop':

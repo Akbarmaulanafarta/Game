@@ -65,6 +65,10 @@ export interface TradeCaravanState {
   ambushed: boolean;
   hp: number;
   maxHp: number;
+  routeWaypoints?: { tx: number; ty: number }[];
+  facing?: 'down' | 'up' | 'left' | 'right';
+  wheelAngle?: number;
+  stridePhase?: number;
 }
 
 export interface VillageExtrasState {
@@ -477,7 +481,7 @@ export function drawSwampTrapSprite(
   }
 }
 
-/** Draw the player's dispatched trade caravan wagon (integer coords, zero allocs). */
+/** Draw the player's dispatched horse-drawn trade caravan wagon (integer coords, zero allocs). */
 export function drawVillageCaravanSprite(
   ctx: CanvasRenderingContext2D,
   caravan: TradeCaravanState,
@@ -485,38 +489,126 @@ export function drawVillageCaravanSprite(
 ): void {
   const x = Math.floor(caravan.x);
   const y = Math.floor(caravan.y);
-  const bump = Math.round(Math.sin(animTime * 9) * 0.6);
+  const facing = caravan.facing ?? (caravan.targetX < caravan.startX ? 'left' : 'right');
+  const stride = caravan.stridePhase ?? animTime * 7;
+  const wheelAng = caravan.wheelAngle ?? animTime * 6;
+  const bump = Math.round(Math.sin(stride * 1.1) * 0.9);
+  const horseBob = Math.round(-Math.abs(Math.sin(stride)) * 1.3);
+  const headNod = Math.round(Math.sin(stride + 0.5) * 1.2);
+  const legA = Math.round(Math.sin(stride) * 2.5);
+  const legB = -legA;
 
-  // Shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.32)';
-  ctx.fillRect(x - 12, y + 1, 24, 4);
-  // Wheels
-  ctx.fillStyle = '#2b1b11';
-  ctx.fillRect(x - 10, y - 3, 5, 5);
-  ctx.fillRect(x + 5, y - 3, 5, 5);
-  ctx.fillStyle = '#7a5433';
-  ctx.fillRect(x - 9, y - 2, 3, 3);
-  ctx.fillRect(x + 6, y - 2, 3, 3);
-  // Wooden cart bed
-  ctx.fillStyle = '#4a2e19';
-  ctx.fillRect(x - 12, y - 10 + bump, 24, 8);
-  ctx.fillStyle = '#9e6b3f';
-  ctx.fillRect(x - 11, y - 9 + bump, 22, 6);
-  // Cream canvas canopy
-  ctx.fillStyle = '#5c4b37';
-  ctx.fillRect(x - 10, y - 18 + bump, 20, 9);
-  ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f2e6c9';
-  ctx.fillRect(x - 9, y - 17 + bump, 18, 7);
-  ctx.fillStyle = '#d9c69e';
-  ctx.fillRect(x - 9, y - 12 + bump, 18, 2);
+  if (facing === 'left' || facing === 'right') {
+    const dir = facing === 'right' ? 1 : -1;
+    const wagonX = x - dir * 5;
+    const horseX = x + dir * 20;
+    const horseY = y - 3 + horseBob;
+
+    // Ground shadows
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(wagonX - 14, y + 1, 28, 4);
+    ctx.fillRect(horseX - 8, y + 1, 16, 4);
+
+    // Shaft connecting horse to wagon
+    ctx.fillStyle = '#5a3a1e';
+    ctx.fillRect(dir > 0 ? wagonX + 9 : wagonX - 21, y - 4 + bump, 12, 2);
+
+    // Animated horse legs
+    ctx.fillStyle = '#472c1b';
+    ctx.fillRect(horseX - dir * 4 + legA, horseY - 1, 2, 6);
+    ctx.fillRect(horseX + dir * 3 + legB, horseY - 1, 2, 6);
+    ctx.fillStyle = '#684126';
+    ctx.fillRect(horseX - dir * 3 + legB, horseY - 1, 2, 6);
+    ctx.fillRect(horseX + dir * 4 + legA, horseY - 1, 2, 6);
+    // Horse body & harness
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(horseX - 7, horseY - 9, 14, 8);
+    ctx.fillStyle = '#8b5b37';
+    ctx.fillRect(horseX - 6, horseY - 8, 12, 6);
+    ctx.fillStyle = '#2c1b12';
+    ctx.fillRect(horseX + dir * 2, horseY - 8, 2, 6);
+    // Tail
+    ctx.fillStyle = '#291a11';
+    ctx.fillRect(horseX - dir * 8, horseY - 7 + Math.round(Math.sin(stride) > 0 ? 1 : 0), 2, 5);
+    // Neck & head
+    const headX = horseX + dir * 6;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(headX - 3, horseY - 15 + headNod, 6, 8);
+    ctx.fillStyle = '#8b5b37';
+    ctx.fillRect(headX - 2, horseY - 14 + headNod, 4, 6);
+    ctx.fillStyle = '#eedec0';
+    ctx.fillRect(headX + (dir > 0 ? 1 : -2), horseY - 12 + headNod, 1, 2);
+
+    // Wagon body & cargo
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(wagonX - 13, y - 10 + bump, 26, 9);
+    ctx.fillStyle = '#8c5a30';
+    ctx.fillRect(wagonX - 12, y - 9 + bump, 24, 6);
+    // Cream canopy
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(wagonX - 11, y - 19 + bump, 22, 10);
+    ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f2e6c9';
+    ctx.fillRect(wagonX - 10, y - 18 + bump, 20, 8);
+    ctx.fillStyle = '#d4b88a';
+    ctx.fillRect(wagonX - 10, y - 12 + bump, 20, 2);
+    // Driver & reins
+    const driverX = wagonX + dir * 10;
+    ctx.fillStyle = '#4e6378';
+    ctx.fillRect(driverX - 2, y - 12 + bump, 4, 4);
+    ctx.fillStyle = '#e7c196';
+    ctx.fillRect(driverX - 1, y - 14 + bump, 3, 2);
+    ctx.strokeStyle = '#3a2417';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(driverX + dir * 2, y - 10 + bump);
+    ctx.lineTo(headX, horseY - 11 + headNod);
+    ctx.stroke();
+
+    // Spinning spoked wheels
+    const drawMiniWheel = (wx: number, wy: number) => {
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(wx - 4, wy - 4, 8, 8);
+      ctx.fillStyle = '#6f4725';
+      ctx.fillRect(wx - 3, wy - 3, 6, 6);
+      ctx.fillStyle = '#c89b5e';
+      const sx = Math.round(Math.cos(wheelAng) * 2);
+      const sy = Math.round(Math.sin(wheelAng) * 2);
+      ctx.fillRect(wx + sx, wy + sy, 1, 1);
+      ctx.fillRect(wx - sx, wy - sy, 1, 1);
+      ctx.fillRect(wx, wy, 1, 1);
+    };
+    drawMiniWheel(wagonX - dir * 8, y + 1);
+    drawMiniWheel(wagonX + dir * 8, y + 1);
+  } else {
+    const dir = facing === 'down' ? 1 : -1;
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(x - 11, y - 2, 22, 9);
+    const hy = y + dir * 15 + horseBob;
+    const drawHorse = () => {
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(x - 5, hy - 7, 10, 9);
+      ctx.fillStyle = '#8b5b37';
+      ctx.fillRect(x - 4, hy - 6, 8, 7);
+    };
+    if (dir < 0) drawHorse();
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 11, y - 10 + bump, 22, 10);
+    ctx.fillStyle = '#8c5a30';
+    ctx.fillRect(x - 10, y - 9 + bump, 20, 8);
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 10, y - 19 + bump, 20, 10);
+    ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f2e6c9';
+    ctx.fillRect(x - 9, y - 18 + bump, 18, 8);
+    if (dir > 0) drawHorse();
+  }
 
   // Tiny HP / Escort indicator bar
-  const barW = 22;
+  const barW = 24;
   const hpRatio = Math.max(0, Math.min(1, caravan.hp / caravan.maxHp));
   ctx.fillStyle = '#1f120b';
-  ctx.fillRect(x - 11, y - 23 + bump, barW, 3);
+  ctx.fillRect(x - 12, y - 25 + bump, barW, 3);
   ctx.fillStyle = caravan.ambushed ? '#e04f3e' : '#5bbd51';
-  ctx.fillRect(x - 10, y - 22 + bump, Math.round((barW - 2) * hpRatio), 1);
+  ctx.fillRect(x - 11, y - 24 + bump, Math.round((barW - 2) * hpRatio), 1);
 }
 
 /**

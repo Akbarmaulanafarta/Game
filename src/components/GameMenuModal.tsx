@@ -31,6 +31,7 @@ import {
   SKILL_META,
   VILLAGE_BUILDING_DEFS,
   getRarityColor,
+  isOffhandLightItem,
   xpForLevel,
 } from '../game/constants';
 import { getDynamicPrice } from '../game/village';
@@ -41,6 +42,7 @@ import {
 } from '../game/civilization';
 import type { ElariaEngine, ModalTab } from '../game/engine';
 import { EcosystemPanel } from './EcosystemPanel';
+import { STORY_CHAPTERS, type StoryChapter } from '../game/storyline';
 import type {
   CraftRecipe,
   CropId,
@@ -63,23 +65,26 @@ interface GameMenuModalProps {
   hud: HudSnapshot;
   engine: ElariaEngine | null;
   onClose: () => void;
+  onOpenStorySlides?: (kind: 'prologue' | 'ending') => void;
+  onOpenChapter?: (chapter: StoryChapter) => void;
 }
 
 const STATION_LABELS: { id: StationType; label: string }[] = [
-  { id: 'hand', label: 'Basic' },
-  { id: 'workbench', label: 'Workbench' },
-  { id: 'furnace', label: 'Furnace' },
-  { id: 'cooking', label: 'Cooking' },
+  { id: 'hand', label: 'Dasar' },
+  { id: 'workbench', label: 'Meja Kerja' },
+  { id: 'furnace', label: 'Tungku' },
+  { id: 'cooking', label: 'Memasak' },
 ];
 
 const EQUIP_LABELS: { key: keyof EquipmentState; label: string }[] = [
-  { key: 'weapon', label: 'Weapon' },
-  { key: 'armor', label: 'Armor' },
-  { key: 'axe', label: 'Axe' },
-  { key: 'pickaxe', label: 'Pickaxe' },
-  { key: 'hoe', label: 'Hoe' },
-  { key: 'watering_can', label: 'Watering Can' },
-  { key: 'fishing_rod', label: 'Fishing Rod' },
+  { key: 'weapon', label: 'Senjata' },
+  { key: 'offhand', label: 'Tangan Kiri' },
+  { key: 'armor', label: 'Zirah' },
+  { key: 'axe', label: 'Kapak' },
+  { key: 'pickaxe', label: 'Beliung' },
+  { key: 'hoe', label: 'Cangkul' },
+  { key: 'watering_can', label: 'Penyiram' },
+  { key: 'fishing_rod', label: 'Pancingan' },
 ];
 
 const DONATABLE_ITEMS: ItemId[] = ['wood', 'stone', 'wood_plank', 'iron_ore', 'raw_fish', 'cooked_meat', 'apple'];
@@ -93,9 +98,26 @@ const CRAFT_CATEGORIES: ('All' | CraftRecipe['category'])[] = [
   'Consumables',
 ];
 
+const CRAFT_CATEGORY_LABELS: Record<'All' | CraftRecipe['category'], string> = {
+  All: 'Semua',
+  Basic: 'Dasar',
+  Tools: 'Alat',
+  Defense: 'Pertahanan',
+  Buildings: 'Bangunan',
+  Consumables: 'Konsumsi',
+};
+
 const PIN_COLORS = ['#ff6b6b', '#ffd166', '#4ecdc4', '#a78bfa', '#72ef7a'];
 
-export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMenuModalProps) {
+export function GameMenuModal({
+  tab,
+  onTabChange,
+  hud,
+  engine,
+  onClose,
+  onOpenStorySlides,
+  onOpenChapter,
+}: GameMenuModalProps) {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [movingIdx, setMovingIdx] = useState<number | null>(null);
   const [catFilter, setCatFilter] = useState<'all' | ItemCategory>('all');
@@ -104,7 +126,8 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
   const [pinDraft, setPinDraft] = useState<{ tx: number; ty: number } | null>(null);
   const [pinLabel, setPinLabel] = useState('');
   const [pinColor, setPinColor] = useState(PIN_COLORS[0]);
-  const [questSubTab, setQuestSubTab] = useState<'quests' | 'achievements'>('quests');
+  const [questSubTab, setQuestSubTab] = useState<'quests' | 'story' | 'achievements'>('quests');
+  const [selectedChapter, setSelectedChapter] = useState<StoryChapter | null>(null);
   const [kingdomNameDraft, setKingdomNameDraft] = useState('New Elaria');
   const [confirmReleaseDragon, setConfirmReleaseDragon] = useState(false);
   const fullMapRef = useRef<HTMLCanvasElement | null>(null);
@@ -179,13 +202,13 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
   };
 
   const navTabs: { id: Exclude<ModalTab, 'none' | 'customize' | 'chest' | 'shop'>; label: string; icon: React.ReactNode }[] = [
-    { id: 'inventory', label: 'Bag', icon: <Backpack className="h-3.5 w-3.5" /> },
-    { id: 'crafting', label: 'Craft', icon: <Hammer className="h-3.5 w-3.5" /> },
-    { id: 'village', label: 'Village', icon: <Users className="h-3.5 w-3.5" /> },
+    { id: 'inventory', label: 'Tas', icon: <Backpack className="h-3.5 w-3.5" /> },
+    { id: 'crafting', label: 'Rakit', icon: <Hammer className="h-3.5 w-3.5" /> },
+    { id: 'village', label: 'Desa', icon: <Users className="h-3.5 w-3.5" /> },
     { id: 'status', label: 'Status', icon: <Shield className="h-3.5 w-3.5" /> },
-    { id: 'quests', label: 'Quests', icon: <ScrollText className="h-3.5 w-3.5" /> },
-    { id: 'map', label: 'Map', icon: <MapIcon className="h-3.5 w-3.5" /> },
-    { id: 'journal', label: 'Journal', icon: <BookOpen className="h-3.5 w-3.5" /> },
+    { id: 'quests', label: 'Misi & Cerita', icon: <ScrollText className="h-3.5 w-3.5" /> },
+    { id: 'map', label: 'Peta', icon: <MapIcon className="h-3.5 w-3.5" /> },
+    { id: 'journal', label: 'Jurnal', icon: <BookOpen className="h-3.5 w-3.5" /> },
   ];
 
   const readyQuestCount = QUESTS.filter(
@@ -373,6 +396,15 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 border-t border-[#4a311f]/15 pt-2">
+                      {isOffhandLightItem(activeSlot.item) && (
+                        <button
+                          type="button"
+                          onClick={() => selectedIdx !== null && engine?.equipOffhandFromSlot(selectedIdx)}
+                          className="rounded border border-[#a87520] bg-[#e0a238] px-3 py-1.5 text-xs font-bold whitespace-nowrap text-[#2b1708] shadow-xs hover:bg-[#ebb149] active:scale-95"
+                        >
+                          Pegang (Tangan Kiri)
+                        </button>
+                      )}
                       {(activeDef.category === 'food' ||
                         activeDef.category === 'potion' ||
                         activeDef.category === 'seeds' ||
@@ -386,12 +418,12 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                           className="leaf-button rounded px-3 py-1.5 text-xs font-bold whitespace-nowrap"
                         >
                           {activeDef.toolKind
-                            ? 'Equip'
+                            ? 'Pakai'
                             : activeDef.category === 'food' || activeDef.category === 'potion'
-                              ? 'Use'
+                              ? 'Gunakan'
                               : activeDef.category === 'seeds'
-                                ? 'Plant'
-                                : 'Place'}
+                                ? 'Tanam'
+                                : 'Taruh'}
                         </button>
                       )}
                       <button
@@ -485,7 +517,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                         : 'bg-[#e6d2aa] text-[#4a311f] hover:bg-[#d9c091]'
                     }`}
                   >
-                    {cat}
+                    {CRAFT_CATEGORY_LABELS[cat]}
                   </button>
                 ))}
               </div>
@@ -498,7 +530,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   if (filtered.length === 0) {
                     return (
                       <div className="col-span-full rounded-lg border border-[#4a311f]/20 bg-[#faf0d8] p-3 text-center text-xs text-[#6e4c30]">
-                        No {craftCat} recipes at this station. Try switching station or category above.
+                        Belum ada resep {CRAFT_CATEGORY_LABELS[craftCat]} di stasiun ini. Coba ganti stasiun atau kategori di atas.
                       </div>
                     );
                   }
@@ -660,7 +692,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
               })()}
 
               <div>
-                <h3 className="mb-2 text-xs font-bold text-[#4a311f]">Equipped Gear (tap to unequip)</h3>
+                <h3 className="mb-2 text-xs font-bold text-[#4a311f]">Perlengkapan Dipakai (ketuk untuk lepas)</h3>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {EQUIP_LABELS.map(({ key, label }) => {
                     const eq = hud.equipment[key];
@@ -678,16 +710,21 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                         <div className="min-w-0">
                           <div className="text-[10px] font-semibold text-[#755336]">{label}</div>
                           <div className="truncate text-xs font-bold text-[#342115]">
-                            {def ? def.name : 'Empty'}
+                            {def ? def.name : 'Kosong'}
                           </div>
                           {key === 'watering_can' && eq && (
                             <div className="text-[10px] text-[#2c72b0] tabular-nums">
-                              Water: {hud.waterCanCharges}/{hud.maxWaterCanCharges}
+                              Air: {hud.waterCanCharges}/{hud.maxWaterCanCharges}
                             </div>
                           )}
-                          {key !== 'watering_can' && eq?.durability !== undefined && def?.maxDurability && (
+                          {key === 'offhand' && eq && (
+                            <div className="text-[10px] font-semibold text-[#b37412]">
+                              Menyala
+                            </div>
+                          )}
+                          {key !== 'watering_can' && key !== 'offhand' && eq?.durability !== undefined && def?.maxDurability && (
                             <div className="text-[10px] text-[#5e4129] tabular-nums">
-                              Dur: {eq.durability}/{def.maxDurability}
+                              Ketahanan: {eq.durability}/{def.maxDurability}
                             </div>
                           )}
                         </div>
@@ -698,7 +735,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
               </div>
 
               <div>
-                <h3 className="mb-2 text-xs font-bold text-[#4a311f]">Skills</h3>
+                <h3 className="mb-2 text-xs font-bold text-[#4a311f]">Keahlian</h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(Object.keys(SKILL_META) as SkillId[]).map((sid) => {
                     const meta = SKILL_META[sid];
@@ -733,7 +770,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
           {/* ---- QUESTS & ACHIEVEMENTS TAB ---- */}
           {tab === 'quests' && (
             <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setQuestSubTab('quests')}
@@ -744,7 +781,19 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   }`}
                 >
                   <ScrollText className="h-3.5 w-3.5" />
-                  Quests ({QUESTS.filter((q) => hud.quests[q.id]?.claimed).length}/{QUESTS.length})
+                  Misi ({QUESTS.filter((q) => hud.quests[q.id]?.claimed).length}/{QUESTS.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuestSubTab('story')}
+                  className={`flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 text-xs font-bold ${
+                    questSubTab === 'story'
+                      ? 'border-[#2f1c10] bg-[#6e4596] text-white'
+                      : 'border-[#4a311f]/25 bg-[#faf0d8] text-[#3a2415]'
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  Cerita ({STORY_CHAPTERS.filter((ch) => ch.questIds.every((id) => (hud.quests[id]?.progress ?? 0) >= (QUESTS.find((q) => q.id === id)?.targetCount ?? 1))).length}/{STORY_CHAPTERS.length})
                 </button>
                 <button
                   type="button"
@@ -756,16 +805,103 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                   }`}
                 >
                   <Trophy className="h-3.5 w-3.5" />
-                  Achievements ({ACHIEVEMENTS.filter((a) => hud.achievements[a.id]?.unlocked).length}/{ACHIEVEMENTS.length})
+                  Pencapaian ({ACHIEVEMENTS.filter((a) => hud.achievements[a.id]?.unlocked).length}/{ACHIEVEMENTS.length})
                 </button>
               </div>
 
-              {questSubTab === 'quests' ? (
+              {questSubTab === 'story' ? (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#6e4596]/35 bg-[#efe7f7] px-3 py-2.5 text-xs text-[#342115]">
+                    <div>
+                      <div className="font-bold text-[#4a2b69]">Jejak Mahasiswa di Dunia Lain</div>
+                      <div className="text-[11px] text-[#5c3e75]">
+                        Temukan alasanmu dipanggil ke Elaria &amp; raih Segel Keabadian.
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      {onOpenStorySlides && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStorySlides('prologue')}
+                          className="wood-button rounded-md px-2.5 py-1 text-[10px] font-bold whitespace-nowrap"
+                        >
+                          Baca Prolog
+                        </button>
+                      )}
+                      {onOpenStorySlides &&
+                        (hud.quests.q_boss?.progress ?? 0) >=
+                          (QUESTS.find((q) => q.id === 'q_boss')?.targetCount ?? 1) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenStorySlides('ending')}
+                            className="leaf-button rounded-md px-2.5 py-1 text-[10px] font-bold whitespace-nowrap"
+                          >
+                            Baca Epilog
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                  {STORY_CHAPTERS.map((ch) => {
+                    const doneCnt = ch.questIds.filter(
+                      (id) => (hud.quests[id]?.progress ?? 0) >= (QUESTS.find((q) => q.id === id)?.targetCount ?? 1)
+                    ).length;
+                    const unlocked = doneCnt >= ch.questIds.length;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => {
+                          if (onOpenChapter) onOpenChapter(ch);
+                          else setSelectedChapter(ch);
+                        }}
+                        className={`flex items-center justify-between gap-3 rounded-lg border-2 p-3 text-left transition-colors ${
+                          unlocked
+                            ? 'border-[#6e4596] bg-[#f4ecfc] hover:bg-[#eadcf8]'
+                            : 'border-[#4a311f]/20 bg-[#faf0d8] hover:bg-[#f0e2c2]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-[#342115]">
+                            Bab {ch.roman} · {ch.title}
+                          </div>
+                          <div className="text-xs text-[#61432a]">{ch.subtitle}</div>
+                          <div className="mt-1 text-[11px] font-semibold text-[#5b3d26]">
+                            {unlocked ? `Terbuka · ${ch.clueTitle}` : `Terkunci · ${ch.hint}`}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded px-2 py-1 text-[10px] font-bold tabular-nums ${
+                            unlocked ? 'bg-[#6e4596] text-white' : 'bg-[#e2d0a8] text-[#5e4129]'
+                          }`}
+                        >
+                          {unlocked ? 'Baca' : `${doneCnt}/${ch.questIds.length}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {selectedChapter && (
+                    <div className="rounded-lg border border-[#4a311f]/30 bg-[#fff8e6] p-3 text-xs text-[#3a2415]">
+                      <div className="mb-1 flex items-center justify-between font-bold">
+                        <span>{selectedChapter.clueTitle}</span>
+                        <button type="button" onClick={() => setSelectedChapter(null)} className="text-[10px] underline">
+                          Tutup
+                        </button>
+                      </div>
+                      <p className="leading-relaxed">{selectedChapter.unlockedStory[0] ?? selectedChapter.hint}</p>
+                    </div>
+                  )}
+                </div>
+              ) : questSubTab === 'quests' ? (
                 <div className="flex flex-col gap-3">
                   {(['early', 'mid', 'late'] as const).map((stage) => {
                     const list = QUESTS.filter((q) => q.stage === stage);
                     if (list.length === 0) return null;
-                    const label = stage === 'early' ? 'Early Game' : stage === 'mid' ? 'Mid Game' : 'Late Game';
+                    const label =
+                      stage === 'early'
+                        ? 'Awal Perjalanan · Bertahan & Adaptasi'
+                        : stage === 'mid'
+                          ? 'Pertengahan · Jejak Pemanggilan'
+                          : 'Akhir · Batas Fana & Keabadian';
                     return (
                       <div key={stage} className="flex flex-col gap-1.5">
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[#6e4c30]">
@@ -790,7 +926,7 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                                 <div className="text-xs text-[#61432a]">{q.description}</div>
                                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-[#5b3d26] tabular-nums">
                                   <span>
-                                    Progress: {st.progress}/{q.targetCount}
+                                    Progres: {st.progress}/{q.targetCount}
                                   </span>
                                   <span>· {q.rewardCoins}g</span>
                                   {q.rewardItems.map((r) => (
@@ -801,14 +937,14 @@ export function GameMenuModal({ tab, onTabChange, hud, engine, onClose }: GameMe
                                 </div>
                               </div>
                               {st.claimed ? (
-                                <span className="shrink-0 text-xs font-bold text-[#3a7034]">Done</span>
+                                <span className="shrink-0 text-xs font-bold text-[#3a7034]">Selesai</span>
                               ) : done ? (
                                 <button
                                   type="button"
                                   onClick={() => engine?.claimQuest(q.id)}
                                   className="leaf-button shrink-0 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap"
                                 >
-                                  Claim
+                                  Klaim
                                 </button>
                               ) : (
                                 <span className="shrink-0 text-xs font-semibold text-[#755336] tabular-nums">

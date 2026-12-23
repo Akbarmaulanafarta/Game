@@ -12,6 +12,15 @@ import type {
 import type { VillageExtrasState } from './villageExtras';
 
 export type Direction = 'down' | 'up' | 'left' | 'right';
+export type Facing8 =
+  | 'down'
+  | 'down_right'
+  | 'right'
+  | 'up_right'
+  | 'up'
+  | 'up_left'
+  | 'left'
+  | 'down_left';
 
 export type GameMode = 'TITLE' | 'PLAYING' | 'PAUSED';
 
@@ -215,6 +224,12 @@ export type ItemId =
   | 'vegetable_soup'
   | 'tonic'
   | 'healing_potion'
+  | 'curse_ward_elixir'
+  | 'shadow_veil_potion'
+  | 'witch_brew_tonic'
+  | 'frostbane_vial'
+  | 'elder_mending_draught'
+  | 'amethyst_mana_flask'
   | 'corn_bread'
   // Crops
   | 'wheat'
@@ -573,6 +588,7 @@ export interface EquipmentState {
   watering_can: InventorySlot | null;
   fishing_rod: InventorySlot | null;
   armor: InventorySlot | null;
+  offhand: InventorySlot | null;
 }
 
 export interface SkillProgress {
@@ -720,6 +736,7 @@ export interface PlayerState {
   vx: number;
   vy: number;
   dir: Direction;
+  facing8?: Facing8;
   moving: boolean;
   sprinting: boolean;
   sitting: boolean;
@@ -889,7 +906,7 @@ export type FurnitureKind =
   | 'banner'
   | 'tool_rack';
 
-export type InteriorCulture = 'villager' | 'high_elf' | 'dark_elf' | 'goblin' | 'imperial' | 'kingdom' | 'abandoned';
+export type InteriorCulture = 'villager' | 'high_elf' | 'dark_elf' | 'goblin' | 'imperial' | 'kingdom' | 'abandoned' | 'witch' | 'witch_abandoned';
 export type InteriorSocialTier = 'common' | 'artisan' | 'merchant' | 'noble' | 'royal';
 
 export interface InteriorFurniture {
@@ -943,7 +960,7 @@ export interface HouseInterior {
   settlementId?: string;
   isPrisonCell?: boolean;
   isAbandoned?: boolean;
-  interiorType?: 'abandoned' | 'villager' | 'player' | 'barn' | 'cultural' | 'castle' | 'prison';
+  interiorType?: 'abandoned' | 'villager' | 'player' | 'barn' | 'cultural' | 'castle' | 'prison' | 'witch' | 'witch_abandoned';
   isLivestockBarn?: boolean;
 }
 
@@ -1281,6 +1298,7 @@ export interface VillageLandmark {
   contractQty?: number;
   contractRewardGold?: number;
   contractDoneDay?: number;
+  playerMoved?: boolean;
 }
 
 export interface LocalShortageEntry {
@@ -1325,6 +1343,10 @@ export interface MovingBuildingState {
   isOpen?: boolean;
   lit?: boolean;
   interiorId?: string;
+  sourceKind?: 'object' | 'village_building' | 'village_landmark';
+  villageBuildingId?: number;
+  villageLandmarkId?: string;
+  customLabel?: string;
 }
 
 export interface DemolishPromptState {
@@ -2729,6 +2751,19 @@ export interface RegionalMarketPrice {
   basePrice: number;
 }
 
+export interface CaravanDebris {
+  id: string;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  cargoItem: ItemId;
+  facing: Direction;
+  progress: number; // 0..1 cleaned by imperial workers
+  createdAt: number;
+  label: string;
+}
+
 export interface RegionalCaravan {
   id: string;
   name: string;
@@ -2742,7 +2777,7 @@ export interface RegionalCaravan {
   cargoQty: number;
   unitPrice: number;
   speedTilesPerSec: number;
-  status: 'traveling' | 'trading';
+  status: 'traveling' | 'trading' | 'wrecked';
   tradeTimer: number;
   facing?: Direction;
   wheelAngle?: number;
@@ -2750,6 +2785,12 @@ export interface RegionalCaravan {
   suspensionPhase?: number;
   moving?: boolean;
   speedPx?: number;
+  routeWaypoints?: { tx: number; ty: number }[];
+  routeIdx?: number;
+  routeSignature?: string;
+  wrecked?: boolean;
+  respawnTimer?: number;
+  idlePhase?: number;
 }
 
 export interface RegionalEconomyState {
@@ -2880,6 +2921,7 @@ export interface SelectedTileInfo {
   isMovePreview?: boolean;
   isDemolishTarget?: boolean;
   canManageBuilding?: boolean;
+  canMoveBuilding?: boolean;
   previewItem: ItemId | null;
   objectId: number | null;
   fuelPct?: number;
@@ -2936,7 +2978,10 @@ export interface TargetInfo {
     | 'loot_tool_rack'
     | 'capital_shop'
     | 'black_market'
-    | 'village_landmark';
+    | 'village_landmark'
+    | 'scholar_npc'
+    | 'cursed_witch_trade'
+    | 'cursed_witch_hut';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
@@ -2947,12 +2992,14 @@ export interface TargetInfo {
   shopPlotId?: string;
   blackMarketSiteId?: string;
   villageLandmarkId?: string;
+  witchId?: string;
+  witchHutId?: string;
   exitWorldX?: number;
   exitWorldY?: number;
 }
 
 export interface AttackTargetInfo {
-  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf' | 'guard' | 'divine';
+  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf' | 'guard' | 'divine' | 'witch';
   id: string | number;
   label: string;
   x: number;

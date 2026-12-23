@@ -15,9 +15,25 @@ interface WeatherAudioNodes {
   windLfoGain: GainNode;
 }
 
+type MusicMood = 'title' | 'day' | 'night' | 'interior' | 'danger' | 'off';
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
+  public musicEnabled = (() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('elaria_bgm_v1') : null;
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  })();
+
+  // Lightweight procedural RPG soundtrack state (zero external assets, Web Audio synthesis)
+  private musicMood: MusicMood = 'off';
+  private musicTimer = 0.25;
+  private musicStep = 0;
+  private musicGain: GainNode | null = null;
 
   // Persistent weather ambience graph (reused across frames, never recreated per frame)
   private weatherNodes: WeatherAudioNodes | null = null;
@@ -400,7 +416,198 @@ class SoundEngine {
   public toggleMute(): boolean {
     this.muted = !this.muted;
     this.applyWeatherTargets(true);
+    if (this.musicGain && this.ctx) {
+      const target = this.muted || !this.musicEnabled ? 0 : 0.085;
+      try {
+        this.musicGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+      } catch {
+        // ignore audio scheduling edge cases
+      }
+    }
     return this.muted;
+  }
+
+  public toggleMusic(): boolean {
+    this.musicEnabled = !this.musicEnabled;
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('elaria_bgm_v1', this.musicEnabled ? '1' : '0');
+      }
+    } catch {
+      // ignore storage failure
+    }
+    if (this.musicGain && this.ctx) {
+      const target = this.muted || !this.musicEnabled ? 0 : 0.085;
+      try {
+        this.musicGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+      } catch {
+        // ignore audio scheduling edge cases
+      }
+    }
+    return this.musicEnabled;
+  }
+
+  public syncMusic(mood: MusicMood): void {
+    if (this.musicMood !== mood) {
+      this.musicMood = mood;
+      this.musicTimer = Math.min(this.musicTimer, 0.35);
+    }
+  }
+
+  private ensureMusicBus(ctx: AudioContext): GainNode {
+    if (this.musicGain) return this.musicGain;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(this.muted || !this.musicEnabled ? 0 : 0.085, ctx.currentTime);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1650, ctx.currentTime);
+    g.connect(lp).connect(ctx.destination);
+    this.musicGain = g;
+    return g;
+  }
+
+  private playMusicNote(
+    ctx: AudioContext,
+    bus: GainNode,
+    freq: number,
+    duration: number,
+    volume: number,
+    type: OscillatorType = 'triangle',
+    delay = 0
+  ): void {
+    const start = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(volume, start + Math.min(0.08, duration * 0.22));
+    env.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    osc.connect(env).connect(bus);
+    osc.start(start);
+    osc.stop(start + duration + 0.04);
+  }
+
+  public stepMusic(dt: number): void {
+    if (this.muted || !this.musicEnabled || this.musicMood === 'off') return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.musicTimer -= Math.min(dt, 0.2);
+    if (this.musicTimer > 0) return;
+
+    const ctx = this.ctx;
+    const bus = this.ensureMusicBus(ctx);
+    const targetGain = this.musicMood === 'interior' ? 0.068 : this.musicMood === 'danger' ? 0.09 : 0.085;
+    bus.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.2);
+
+    const bar = Math.floor(this.musicStep / 4) % 4;
+    const beat = this.musicStep % 4;
+    this.musicStep += 1;
+
+    if (this.musicMood === 'title') {
+      // Nostalgic isekai awakening: Dmaj7 -> Bm7 -> Gmaj7 -> A6
+      const chords = [
+        [293.66, 369.99, 440.0, 554.37],
+        [246.94, 293.66, 369.99, 440.0],
+        [196.0, 246.94, 293.66, 369.99],
+        [220.0, 277.18, 329.63, 369.99],
+      ];
+      const mel = [739.99, 659.25, 587.33, 554.37, 659.25, 587.33, 493.88, 554.37];
+      const ch = chords[bar];
+      if (beat === 0) {
+        this.playMusicNote(ctx, bus, ch[0] * 0.5, 3.6, 0.22, 'sine');
+        this.playMusicNote(ctx, bus, ch[1], 3.2, 0.12, 'triangle', 0.08);
+        this.playMusicNote(ctx, bus, ch[2], 3.0, 0.11, 'sine', 0.16);
+      }
+      if (beat === 1 || beat === 3) {
+        this.playMusicNote(ctx, bus, ch[3], 1.7, 0.1, 'sine', 0.05);
+      }
+      if (beat === 0 || beat === 2) {
+        const mf = mel[(bar * 2 + (beat === 2 ? 1 : 0)) % mel.length];
+        this.playMusicNote(ctx, bus, mf, 1.85, 0.095, 'sine', 0.18);
+      }
+      this.musicTimer = 0.95;
+      return;
+    }
+
+    if (this.musicMood === 'day') {
+      // Warm peaceful exploration folk-lute: G -> Em -> C -> D
+      const chords = [
+        [196.0, 246.94, 293.66, 392.0],
+        [164.81, 196.0, 246.94, 329.63],
+        [130.81, 196.0, 246.94, 329.63],
+        [146.83, 220.0, 293.66, 369.99],
+      ];
+      const arpPattern = [0, 2, 1, 3];
+      const melody = [
+        [587.33, 0, 659.25, 587.33],
+        [493.88, 0, 587.33, 493.88],
+        [523.25, 493.88, 440.0, 392.0],
+        [440.0, 0, 587.33, 493.88],
+      ];
+      const ch = chords[bar];
+      if (beat === 0) {
+        this.playMusicNote(ctx, bus, ch[0], 2.5, 0.18, 'sine');
+      }
+      this.playMusicNote(ctx, bus, ch[arpPattern[beat]], 1.05, 0.095, 'triangle');
+      const m = melody[bar][beat];
+      if (m > 0 && (this.musicStep % 8 !== 3)) {
+        this.playMusicNote(ctx, bus, m, 1.25, 0.085, 'sine', 0.06);
+      }
+      this.musicTimer = 0.68;
+      return;
+    }
+
+    if (this.musicMood === 'night') {
+      // Mysterious calm starlight celesta: Em9 -> Cmaj7 -> Am9 -> Bsus4
+      const chords = [
+        [164.81, 246.94, 293.66, 369.99],
+        [130.81, 196.0, 246.94, 329.63],
+        [110.0, 164.81, 246.94, 293.66],
+        [123.47, 185.0, 246.94, 329.63],
+      ];
+      const ch = chords[bar];
+      if (beat === 0) {
+        this.playMusicNote(ctx, bus, ch[0], 3.8, 0.17, 'sine');
+        this.playMusicNote(ctx, bus, ch[2], 3.2, 0.08, 'sine', 0.25);
+      }
+      if (beat === 2) {
+        this.playMusicNote(ctx, bus, ch[3] * 2, 1.9, 0.06, 'sine', 0.04);
+      } else if (beat === 3 && bar % 2 === 1) {
+        this.playMusicNote(ctx, bus, ch[1] * 2, 1.5, 0.055, 'sine', 0.12);
+      }
+      this.musicTimer = 0.92;
+      return;
+    }
+
+    if (this.musicMood === 'interior') {
+      // Cozy hearth lullaby: Fmaj7 -> Dm7 -> Bbmaj7 -> C6
+      const chords = [
+        [174.61, 220.0, 261.63, 329.63],
+        [146.83, 174.61, 220.0, 261.63],
+        [116.54, 174.61, 220.0, 293.66],
+        [130.81, 196.0, 220.0, 261.63],
+      ];
+      const ch = chords[bar];
+      if (beat === 0) {
+        this.playMusicNote(ctx, bus, ch[0], 3.1, 0.16, 'sine');
+      }
+      this.playMusicNote(ctx, bus, ch[1 + (beat % 3)], 1.25, 0.08, 'triangle', 0.04);
+      this.musicTimer = 0.82;
+      return;
+    }
+
+    // 'danger' — tense subtle pulse: Dm -> Bb -> Gm -> A
+    const roots = [146.83, 116.54, 98.0, 110.0];
+    const highs = [293.66, 233.08, 220.0, 277.18];
+    const r = roots[bar];
+    const h = highs[bar];
+    this.playMusicNote(ctx, bus, beat % 2 === 0 ? r * 0.5 : r, 0.36, beat % 2 === 0 ? 0.24 : 0.12, 'triangle');
+    if (beat === 0 || beat === 3) {
+      this.playMusicNote(ctx, bus, h, 0.44, 0.1, 'sine', 0.02);
+    }
+    this.musicTimer = 0.4;
   }
 
   public playChop(): void {

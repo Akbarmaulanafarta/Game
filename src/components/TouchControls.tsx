@@ -306,7 +306,7 @@ export function TouchControls({
                 aria-label="Toggle rowboat"
               >
                 <Anchor className="h-3.5 w-3.5" />
-                {inBoat ? 'STOW' : 'BOAT'}
+                {inBoat ? 'TURUN' : 'PERAHU'}
               </button>
             )}
             {inDeepWater && onDive && (
@@ -329,7 +329,7 @@ export function TouchControls({
                 aria-label={isDiving ? 'Surface' : 'Dive underwater'}
               >
                 <ArrowDownToLine className="h-3.5 w-3.5" />
-                {isDiving ? 'STOP' : 'DIVE'}
+                {isDiving ? 'NAIK' : 'SELAM'}
               </button>
             )}
           </div>
@@ -567,7 +567,7 @@ export function TouchControls({
               aria-label={attackTargetLabel ? `Attack ${attackTargetLabel}` : 'Attack'}
             >
               <Sword className={preset === 'large' ? 'h-6 w-6' : 'h-5 w-5'} />
-              <span className="font-pixel text-[8px] leading-none">ATK</span>
+              <span className="font-pixel text-[7px] leading-none">SERANG</span>
             </button>
           </div>
 
@@ -575,7 +575,7 @@ export function TouchControls({
           <div className="flex flex-col items-center gap-1">
             {canConfirm && (actionLabel || shortActionLabel) && (
               <span className="pointer-events-none max-w-28 truncate rounded border border-[#f4d3a1]/35 bg-[#1f140d]/88 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#ffe899] shadow-md whitespace-nowrap">
-                {isBuildPreview ? 'Place' : shortActionLabel ?? actionLabel}
+                {isBuildPreview ? 'Taruh' : shortActionLabel ?? actionLabel}
               </span>
             )}
             <button
@@ -595,15 +595,15 @@ export function TouchControls({
                   ? 'cursor-not-allowed border border-[#f4d3a1]/20 bg-[#3a2d25]/68 text-[#bfa99c] opacity-55'
                   : 'leaf-button'
               }`}
-              aria-label={actionLabel ?? 'USE'}
+              aria-label={actionLabel ?? 'PAKAI'}
             >
               {isBuildPreview ? (
                 <Check className="h-4.5 w-4.5 shrink-0" />
               ) : (
                 <Hand className="h-4.5 w-4.5 shrink-0" />
               )}
-              <span className="font-pixel text-[10px] leading-none whitespace-nowrap">
-                {isBuildPreview ? 'PLACE' : 'USE'}
+              <span className="font-pixel text-[9px] leading-none whitespace-nowrap">
+                {isBuildPreview ? 'TARUH' : 'PAKAI'}
               </span>
             </button>
           </div>

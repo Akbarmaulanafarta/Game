@@ -91,16 +91,18 @@ const LANDMARK_SPECS: LandmarkSpec[] = [
     halfW: 1,
     halfH: 1,
     preferOffsets: [
-      [3, -2],
-      [-3, -2],
-      [3, 1],
-      [-3, 1],
-      [2, -3],
-      [-2, -3],
-      [4, -1],
-      [-4, -1],
-      [4, 2],
-      [-4, 2],
+      [2, 2],
+      [-2, 2],
+      [2, 3],
+      [-2, 3],
+      [2, 1],
+      [-2, 1],
+      [0, -2],
+      [2, -1],
+      [-2, -1],
+      [3, 2],
+      [-3, 2],
+      [0, 3],
     ],
     canvasW: 96,
     canvasH: 80,
@@ -184,10 +186,11 @@ function isLandmarkSpotClear(
     return false;
   }
 
-  // Avoid village buildings with comfortable clearance
+  // Avoid village buildings with comfortable clearance (allow guard_post slightly snugger in center plaza)
+  const bldgPad = spec.kind === 'guard_post' ? 1 : 2;
   for (let i = 0; i < village.buildings.length; i++) {
     const b = village.buildings[i];
-    if (Math.abs(cx - b.tx) <= spec.halfW + 2 && Math.abs(cy - b.ty) <= spec.halfH + 2) {
+    if (Math.abs(cx - b.tx) <= spec.halfW + bldgPad && Math.abs(cy - b.ty) <= spec.halfH + bldgPad) {
       return false;
     }
   }
@@ -262,6 +265,20 @@ function isLandmarkSpotClear(
   return true;
 }
 
+function hasAdjacentRoad(world: WorldData, cx: number, cy: number, halfW: number, halfH: number, reach = 2): boolean {
+  const minX = Math.max(1, cx - halfW - reach);
+  const maxX = Math.min(world.width - 2, cx + halfW + reach);
+  const minY = Math.max(1, cy - halfH - reach);
+  const maxY = Math.min(world.height - 2, cy + halfH + reach);
+  for (let ty = minY; ty <= maxY; ty++) {
+    const rowOff = ty * world.width;
+    for (let tx = minX; tx <= maxX; tx++) {
+      if (isRoadLikeTile(world.tiles[rowOff + tx])) return true;
+    }
+  }
+  return false;
+}
+
 function findSpotForLandmark(
   world: WorldData,
   village: VillageState,
@@ -271,32 +288,71 @@ function findSpotForLandmark(
   const baseTx = village.centerTx;
   const baseTy = village.centerTy;
 
-  // Pass 1: preferred offsets with 2-tile road buffer
+  // Special central + roadside scoring for Notice Board (Pos Jaga & Papan Sayembara)
+  if (spec.kind === 'guard_post') {
+    let best: { tx: number; ty: number } | null = null;
+    let bestScore = -Infinity;
+    const evalCandidate = (tx: number, ty: number, prefBonus: number) => {
+      if (!isLandmarkSpotClear(world, village, tx, ty, spec, placed, 0)) return;
+      const dist = Math.hypot(tx - baseTx, ty - baseTy);
+      const nearRoad1 = hasAdjacentRoad(world, tx, ty, spec.halfW, spec.halfH, 1);
+      const nearRoad2 = !nearRoad1 && hasAdjacentRoad(world, tx, ty, spec.halfW, spec.halfH, 2);
+      const score = prefBonus + (nearRoad1 ? 45 : nearRoad2 ? 25 : 0) - dist * 8;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { tx, ty };
+      }
+    };
+    for (let i = 0; i < spec.preferOffsets.length; i++) {
+      const [ox, oy] = spec.preferOffsets[i];
+      evalCandidate(baseTx + ox, baseTy + oy, 18 - i);
+    }
+    for (let r = 1; r <= 12; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          evalCandidate(baseTx + dx, baseTy + dy, 0);
+        }
+      }
+    }
+    if (best) return best;
+  }
+
+  // Pass 1: preferred offsets with 1-tile road buffer (close to road, never touching it!)
   for (const [ox, oy] of spec.preferOffsets) {
-    if (isLandmarkSpotClear(world, village, baseTx + ox, baseTy + oy, spec, placed, 2)) {
+    if (isLandmarkSpotClear(world, village, baseTx + ox, baseTy + oy, spec, placed, 1)) {
       return { tx: baseTx + ox, ty: baseTy + oy };
     }
   }
 
-  // Pass 2: concentric ring search with strict 2-tile road buffer
+  // Pass 2: concentric ring search preferring spots close to a road with strict 1-tile buffer
   const startR = spec.kind === 'guard_post' ? 2 : 3;
-  for (let r = startR; r <= 24; r++) {
+  let bestRing: { tx: number; ty: number } | null = null;
+  let bestRingScore = -Infinity;
+  for (let r = startR; r <= 16; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
-        if (isLandmarkSpotClear(world, village, baseTx + dx, baseTy + dy, spec, placed, 2)) {
-          return { tx: baseTx + dx, ty: baseTy + dy };
+        const tx = baseTx + dx;
+        const ty = baseTy + dy;
+        if (!isLandmarkSpotClear(world, village, tx, ty, spec, placed, 1)) continue;
+        const roadBonus = hasAdjacentRoad(world, tx, ty, spec.halfW, spec.halfH, 2) ? 20 : 0;
+        const score = roadBonus - r * 2.5;
+        if (score > bestRingScore) {
+          bestRingScore = score;
+          bestRing = { tx, ty };
         }
       }
     }
   }
+  if (bestRing) return bestRing;
 
-  // Pass 3: relax to 1-tile road buffer if terrain around village is dense
+  // Pass 3: relax to 0-tile road buffer (core footprint STILL strictly off roads)
   for (let r = startR; r <= 26; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
-        if (isLandmarkSpotClear(world, village, baseTx + dx, baseTy + dy, spec, placed, 1)) {
+        if (isLandmarkSpotClear(world, village, baseTx + dx, baseTy + dy, spec, placed, 0)) {
           return { tx: baseTx + dx, ty: baseTy + dy };
         }
       }
@@ -304,6 +360,11 @@ function findSpotForLandmark(
   }
 
   return { tx: baseTx + spec.preferOffsets[0][0], ty: baseTx + spec.preferOffsets[0][1] };
+}
+
+export function getVillageLandmarkTileBounds(lm: VillageLandmark): { halfW: number; halfH: number } {
+  const s = SPEC_BY_KIND[lm.kind];
+  return { halfW: s.halfW, halfH: s.halfH };
 }
 
 /**
@@ -327,8 +388,14 @@ export function ensureVillageLandmarks(
     const existingDist = existing
       ? Math.hypot(existing.tx - village.centerTx, existing.ty - village.centerTy)
       : Infinity;
-    const guardPostTooFar = spec.kind === 'guard_post' && existingDist > 5.5;
-    if (existing && !guardPostTooFar && isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, 1)) {
+    const guardPostTooFar =
+      spec.kind === 'guard_post' &&
+      (existingDist > 4.2 || (existing ? !hasAdjacentRoad(world, existing.tx, existing.ty, spec.halfW, spec.halfH, 2) : false));
+    const checkRoadBuf = spec.kind === 'guard_post' ? 0 : 1;
+    if (
+      existing &&
+      (existing.playerMoved || (!guardPostTooFar && isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, checkRoadBuf)))
+    ) {
       next.push(existing);
     } else {
       const spot = findSpotForLandmark(world, village, spec, next);
@@ -338,7 +405,7 @@ export function ensureVillageLandmarks(
         existing &&
         guardPostTooFar &&
         spotDist >= existingDist &&
-        isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, 1)
+        isLandmarkSpotClear(world, village, existing.tx, existing.ty, spec, next, checkRoadBuf)
       ) {
         next.push(existing);
       } else {
@@ -452,6 +519,51 @@ export function isVillageLandmarkBlocked(
     }
   }
   return false;
+}
+
+export function findVillageLandmarkAtPoint(
+  landmarks: VillageLandmark[] | undefined,
+  worldX: number,
+  worldY: number
+): VillageLandmark | undefined {
+  if (!landmarks || landmarks.length === 0) return undefined;
+  let best: VillageLandmark | undefined;
+  let bestFootY = -Infinity;
+  for (let i = 0; i < landmarks.length; i++) {
+    const lm = landmarks[i];
+    const cx = Math.floor((lm.tx + 0.5) * TILE_SIZE);
+    const footY = getVillageLandmarkFootY(lm);
+    let halfW = 42;
+    let topH = 60;
+    if (lm.kind === 'teahouse') {
+      halfW = 50;
+      topH = 74;
+    } else if (lm.kind === 'bell_tower') {
+      halfW = 34;
+      topH = 110;
+    } else if (lm.kind === 'garden_gazebo') {
+      halfW = 58;
+      topH = 74;
+    } else if (lm.kind === 'guard_post') {
+      halfW = 44;
+      topH = 58;
+    }
+    if (worldX >= cx - halfW && worldX <= cx + halfW && worldY >= footY - topH && worldY <= footY + 8) {
+      if (footY > bestFootY) {
+        best = lm;
+        bestFootY = footY;
+      }
+    }
+  }
+  return best;
+}
+
+export function findVillageLandmarkAtTile(
+  landmarks: VillageLandmark[] | undefined,
+  tx: number,
+  ty: number
+): VillageLandmark | undefined {
+  return findVillageLandmarkAtPoint(landmarks, (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE);
 }
 
 // =========================================================================

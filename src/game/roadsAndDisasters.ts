@@ -7,8 +7,10 @@ import {
 } from './empire';
 import {
   TileType,
+  type CaravanDebris,
   type Direction,
   type EmpireState,
+  type ItemId,
   type Season,
   type SettlementState,
   type VillageState,
@@ -75,6 +77,8 @@ export interface RoadRepairWorker {
   targetTileTy?: number | null;
   targetTileCond?: 1 | 2 | null;
   repairProgressTile?: number;
+  targetDebrisId?: string | null;
+  debrisProgress?: number;
   working: boolean;
   speedTilesPerSec: number;
   facingLeft: boolean;
@@ -91,6 +95,7 @@ export interface RoadNetworkState {
   homeConnected: boolean;
   disconnectedVillages: string[];
   workers: RoadRepairWorker[];
+  caravanDebris?: CaravanDebris[];
   flareBoostTimer: number;
   workerSpawnCooldown: number;
   lastBuildSignature: string;
@@ -152,6 +157,7 @@ export function createRoadNetworkState(): RoadNetworkState {
     homeConnected: true,
     disconnectedVillages: [],
     workers: [],
+    caravanDebris: [],
     flareBoostTimer: 0,
     workerSpawnCooldown: 4,
     lastBuildSignature: '',
@@ -412,7 +418,7 @@ export function ensureRoadNetwork(
     }
   }
 
-  const sig = `v2_gates:${world?.seed ?? 0}|` + nodes.map((n) => `${n.id}:${n.tx},${n.ty}`).join('|');
+  const sig = `v3_clean_roads:${world?.seed ?? 0}|` + nodes.map((n) => `${n.id}:${n.tx},${n.ty}`).join('|');
   if (sig === net.lastBuildSignature && net.segments.length > 0) return;
 
   // Build mandatory walkable gate roadAnchors for every city, fortress, outpost, and village
@@ -447,20 +453,65 @@ export function ensureRoadNetwork(
     }
   }
 
-  // Home village anchor (south plaza entrance) + settlement front entrances
+  // Home village anchor sits at the south front road beside the village square & notice board (never through the well!)
+  markCorridor(village.centerTx, village.centerTy + 2);
+  markCorridor(village.centerTx, village.centerTy + 3);
+  markCorridor(village.centerTx, village.centerTy + 4);
   nodeAnchors.set('home_village', [
-    { tx: village.centerTx, ty: village.centerTy + 3, gateTx: village.centerTx, gateTy: village.centerTy, dirX: 0, dirY: 1 },
+    { tx: village.centerTx, ty: village.centerTy + 4, gateTx: village.centerTx, gateTy: village.centerTy + 2, dirX: 0, dirY: 1 },
   ]);
-  flatAnchors.push({ tx: village.centerTx, ty: village.centerTy + 3, dirX: 0, dirY: 1, kind: 'home_village' });
+  flatAnchors.push({ tx: village.centerTx, ty: village.centerTy + 4, dirX: 0, dirY: 1, kind: 'home_village' });
   for (let i = 0; i < nonGoblin.length; i++) {
     const s = nonGoblin[i];
+    markCorridor(s.mapTx, s.mapTy + 2);
+    markCorridor(s.mapTx, s.mapTy + 4);
     nodeAnchors.set(`set_${s.id}`, [
-      { tx: s.mapTx, ty: s.mapTy + 3, gateTx: s.mapTx, gateTy: s.mapTy, dirX: 0, dirY: 1 },
+      { tx: s.mapTx, ty: s.mapTy + 4, gateTx: s.mapTx, gateTy: s.mapTy + 2, dirX: 0, dirY: 1 },
     ]);
-    flatAnchors.push({ tx: s.mapTx, ty: s.mapTy + 3, dirX: 0, dirY: 1, kind: 'settlement' });
+    flatAnchors.push({ tx: s.mapTx, ty: s.mapTy + 4, dirX: 0, dirY: 1, kind: 'settlement' });
   }
 
   const obstacles = getImperialWallObstacleZones(empire);
+  // Protect Elaria Village core building footprint so highways curve cleanly to the south entrance road
+  let vbMinX = village.centerTx - 4;
+  let vbMaxX = village.centerTx + 4;
+  let vbMinY = village.centerTy - 3;
+  let vbMaxY = village.centerTy + 0;
+  for (let i = 0; i < village.buildings.length; i++) {
+    const b = village.buildings[i];
+    if (b.ty <= village.centerTy + 1) {
+      vbMinX = Math.min(vbMinX, b.tx - 1);
+      vbMaxX = Math.max(vbMaxX, b.tx + 1);
+      vbMinY = Math.min(vbMinY, b.ty - 1);
+      vbMaxY = Math.max(vbMaxY, b.ty);
+    } else {
+      obstacles.push({
+        locId: `vb_${b.id}`,
+        minTx: b.tx - 1,
+        maxTx: b.tx + 1,
+        minTy: b.ty - 1,
+        maxTy: b.ty + 1,
+      });
+    }
+  }
+  obstacles.push({
+    locId: 'elaria_core_buildings',
+    minTx: vbMinX,
+    maxTx: vbMaxX,
+    minTy: vbMinY,
+    maxTy: vbMaxY,
+  });
+  // Protect villager settlement cores too so highways connect cleanly at their south entrance
+  for (let i = 0; i < nonGoblin.length; i++) {
+    const s = nonGoblin[i];
+    obstacles.push({
+      locId: `set_core_${s.id}`,
+      minTx: s.mapTx - 3,
+      maxTx: s.mapTx + 3,
+      minTy: s.mapTy - 3,
+      maxTy: s.mapTy + 1,
+    });
+  }
 
   const pickBestAnchor = (node: RoadNode, targetTx: number, targetTy: number): AnchorPoint => {
     const list = nodeAnchors.get(node.id);
@@ -821,17 +872,244 @@ export interface RoadStepOptions {
   pickConditionTile?: (excludeKeySet: Set<string>) => { tx: number; ty: number; cond: 1 | 2 } | null;
   /** Called once a worker finishes repairing a condition tile (caller invalidates chunk!). */
   onConditionTileRepaired?: (tx: number, ty: number, prevCond: 1 | 2) => void;
-  /** Optional light puff VFX when a worker finishes repairing or clears snow. */
+  /** Optional light puff VFX when a worker finishes repairing, clears snow, or cleans wreckage. */
   onRepairPuff?: (wx: number, wy: number, cond: 1 | 2) => void;
+  /** Called when an imperial road worker finishes clearing wrecked caravan debris. */
+  onDebrisCleared?: (debris: CaravanDebris) => void;
 }
 
 const _assignedTileKeysScratch = new Set<string>();
+const _assignedDebrisIdsScratch = new Set<string>();
+
+function pickNearestRoadSpawnForDebris(
+  net: RoadNetworkState,
+  debTx: number,
+  debTy: number,
+  fallbackTx: number,
+  fallbackTy: number
+): { tx: number; ty: number } {
+  let bestTx = fallbackTx;
+  let bestTy = fallbackTy;
+  let bestScore = Infinity;
+  for (let i = 0; i < net.nodes.length; i++) {
+    const n = net.nodes[i];
+    const d = Math.hypot(n.tx - debTx, n.ty - debTy);
+    // Prefer a road node within a visible travel distance (6..34 tiles) so the worker walks in along the road.
+    const score = d < 5 ? d + 20 : d;
+    if (score < bestScore) {
+      bestScore = score;
+      bestTx = n.tx;
+      bestTy = n.ty;
+    }
+  }
+  return { tx: bestTx, ty: bestTy };
+}
+
+export function addCaravanDebris(
+  net: RoadNetworkState,
+  wx: number,
+  wy: number,
+  cargoItem: ItemId,
+  facing: Direction,
+  label: string
+): CaravanDebris | null {
+  if (!net.caravanDebris) net.caravanDebris = [];
+  for (let i = 0; i < net.caravanDebris.length; i++) {
+    const d = net.caravanDebris[i];
+    if ((d.x - wx) ** 2 + (d.y - wy) ** 2 < 28 * 28) {
+      return d;
+    }
+  }
+  if (net.caravanDebris.length >= 18) {
+    net.caravanDebris.shift();
+  }
+  const deb: CaravanDebris = {
+    id: `cdeb_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+    tx: wx / TILE_SIZE - 0.5,
+    ty: wy / TILE_SIZE - 0.5,
+    x: wx,
+    y: wy,
+    cargoItem,
+    facing,
+    progress: 0,
+    createdAt: Date.now(),
+    label,
+  };
+  net.caravanDebris.push(deb);
+  // Prompt imperial workers to dispatch swiftly to clear the blocked road
+  net.workerSpawnCooldown = Math.min(net.workerSpawnCooldown, 2.5);
+  return deb;
+}
+
+export function findNearestRoadPoint(
+  net: RoadNetworkState,
+  tx: number,
+  ty: number
+): { tx: number; ty: number; seg: RoadSegment; f: number } | null {
+  if (!net.segments.length) return null;
+  let bestSeg: RoadSegment | null = null;
+  let bestF = 0;
+  let bestX = tx;
+  let bestY = ty;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < net.segments.length; i++) {
+    const seg = net.segments[i];
+    for (let s = 0; s <= 4; s++) {
+      const f = s / 4;
+      const pt = sampleRoadSegmentPoint(seg, f);
+      const dx = pt.x - tx;
+      const dy = pt.y - ty;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestSeg = seg;
+        bestF = f;
+        bestX = pt.x;
+        bestY = pt.y;
+      }
+    }
+  }
+  return bestSeg ? { tx: bestX, ty: bestY, seg: bestSeg, f: bestF } : null;
+}
+
+function findNearestRoadNode(net: RoadNetworkState, tx: number, ty: number): RoadNode | null {
+  if (!net.nodes.length) return null;
+  let best = net.nodes[0];
+  let bestD = Infinity;
+  for (let i = 0; i < net.nodes.length; i++) {
+    const n = net.nodes[i];
+    const d = (n.tx - tx) ** 2 + (n.ty - ty) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = n;
+    }
+  }
+  return best;
+}
+
+function appendSegmentWaypoints(
+  out: { tx: number; ty: number }[],
+  seg: RoadSegment,
+  reverse: boolean,
+  spacingTiles = 2.0
+): void {
+  const len = Math.hypot(seg.tx2 - seg.tx1, seg.ty2 - seg.ty1);
+  const steps = Math.max(1, Math.ceil(len / spacingTiles));
+  for (let s = 0; s <= steps; s++) {
+    const rawF = s / steps;
+    const f = reverse ? 1 - rawF : rawF;
+    const pt = sampleRoadSegmentPoint(seg, f);
+    const prev = out[out.length - 1];
+    if (prev && Math.hypot(pt.x - prev.tx, pt.y - prev.ty) < 0.45) continue;
+    out.push({ tx: pt.x, ty: pt.y });
+  }
+}
+
+/**
+ * Computes an ordered list of waypoints that strictly follow the stamped curved road segments
+ * between two tile positions using BFS over `net.edges`.
+ */
+export function findRoadPathWaypoints(
+  net: RoadNetworkState,
+  fromTx: number,
+  fromTy: number,
+  toTx: number,
+  toTy: number,
+  spacingTiles = 2.0
+): { tx: number; ty: number }[] {
+  if (!net.nodes.length || !net.edges.length || !net.segments.length) return [];
+  const startNode = findNearestRoadNode(net, fromTx, fromTy);
+  const endNode = findNearestRoadNode(net, toTx, toTy);
+  if (!startNode || !endNode) return [];
+
+  if (startNode.id === endNode.id) {
+    const nearStart = findNearestRoadPoint(net, fromTx, fromTy);
+    const nearEnd = findNearestRoadPoint(net, toTx, toTy);
+    if (nearStart && nearEnd && nearStart.seg.id === nearEnd.seg.id) {
+      const pts: { tx: number; ty: number }[] = [];
+      const steps = 4;
+      for (let s = 0; s <= steps; s++) {
+        const f = nearStart.f + (nearEnd.f - nearStart.f) * (s / steps);
+        const p = sampleRoadSegmentPoint(nearStart.seg, f);
+        pts.push({ tx: p.x, ty: p.y });
+      }
+      return pts;
+    }
+    return [{ tx: endNode.tx, ty: endNode.ty }];
+  }
+
+  // Build adjacency list
+  const adj = new Map<string, { next: string; edge: RoadEdge; reverse: boolean }[]>();
+  for (let i = 0; i < net.edges.length; i++) {
+    const e = net.edges[i];
+    if (!adj.has(e.fromNodeId)) adj.set(e.fromNodeId, []);
+    if (!adj.has(e.toNodeId)) adj.set(e.toNodeId, []);
+    adj.get(e.fromNodeId)!.push({ next: e.toNodeId, edge: e, reverse: false });
+    adj.get(e.toNodeId)!.push({ next: e.fromNodeId, edge: e, reverse: true });
+  }
+
+  // BFS shortest path by edge count
+  const queue: string[] = [startNode.id];
+  const visited = new Set<string>([startNode.id]);
+  const parent = new Map<string, { prev: string; edge: RoadEdge; reverse: boolean }>();
+  let found = false;
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === endNode.id) {
+      found = true;
+      break;
+    }
+    const nbrs = adj.get(cur);
+    if (!nbrs) continue;
+    for (let i = 0; i < nbrs.length; i++) {
+      const nb = nbrs[i];
+      if (visited.has(nb.next)) continue;
+      visited.add(nb.next);
+      parent.set(nb.next, { prev: cur, edge: nb.edge, reverse: nb.reverse });
+      queue.push(nb.next);
+    }
+  }
+
+  if (!found) return [];
+
+  // Reconstruct ordered edge steps
+  const steps: { edge: RoadEdge; reverse: boolean }[] = [];
+  let trace = endNode.id;
+  while (trace !== startNode.id) {
+    const p = parent.get(trace);
+    if (!p) break;
+    steps.push({ edge: p.edge, reverse: p.reverse });
+    trace = p.prev;
+  }
+  steps.reverse();
+
+  const out: { tx: number; ty: number }[] = [];
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    const segIds = st.edge.segmentIds;
+    if (st.reverse) {
+      for (let j = segIds.length - 1; j >= 0; j--) {
+        const seg = net.segmentById.get(segIds[j]);
+        if (seg) appendSegmentWaypoints(out, seg, true, spacingTiles);
+      }
+    } else {
+      for (let j = 0; j < segIds.length; j++) {
+        const seg = net.segmentById.get(segIds[j]);
+        if (seg) appendSegmentWaypoints(out, seg, false, spacingTiles);
+      }
+    }
+  }
+
+  return out;
+}
 
 export function stepRoadNetwork(
   net: RoadNetworkState,
   dt: number,
   opts?: RoadStepOptions
-): { reconnected: string[]; repairedTiles: number } {
+): { reconnected: string[]; repairedTiles: number; clearedDebris: string[] } {
+  if (!net.caravanDebris) net.caravanDebris = [];
   const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
   for (let i = 0; i < net.segments.length; i++) {
     if (net.segments[i].damageCooldown > 0) {
@@ -845,10 +1123,11 @@ export function stepRoadNetwork(
   const corruption = Math.max(0, Math.min(100, opts?.corruptionScore ?? 35));
   const isHonest = corruption < 45;
   const isCorrupt = corruption >= 65;
+  const hasDebris = net.caravanDebris.length > 0;
   // Honest officials dispatch up to 2 fast workers; corrupt officials stall with max 1 slow worker
-  const maxRegularWorkers = net.flareBoostTimer > 0 ? 2 : isCorrupt ? 1 : 2;
+  const maxRegularWorkers = net.flareBoostTimer > 0 || hasDebris ? 2 : isCorrupt ? 1 : 2;
   const dispatchInterval =
-    net.flareBoostTimer > 0 ? 4 : isHonest ? 12 : isCorrupt ? 46 : 24;
+    net.flareBoostTimer > 0 ? 4 : hasDebris ? 8 : isHonest ? 12 : isCorrupt ? 46 : 24;
   const corruptionSpeedMult = isHonest ? 1.25 : isCorrupt ? 0.58 : 1.0;
 
   // Count broken segments
@@ -857,16 +1136,20 @@ export function stepRoadNetwork(
     if (net.segments[i].status !== 'intact') brokenCount++;
   }
 
-  // Track already-assigned condition tile targets (zero per-frame Set allocation)
+  // Track already-assigned condition tile & debris targets (zero per-frame Set allocation)
   _assignedTileKeysScratch.clear();
+  _assignedDebrisIdsScratch.clear();
   for (let i = 0; i < net.workers.length; i++) {
     const wk = net.workers[i];
     if (wk.targetTileTx != null && wk.targetTileTy != null) {
       _assignedTileKeysScratch.add(`${wk.targetTileTx},${wk.targetTileTy}`);
     }
+    if (wk.targetDebrisId) {
+      _assignedDebrisIdsScratch.add(wk.targetDebrisId);
+    }
   }
 
-  // Auto-dispatch regular Empire repair workers when roads are broken OR damaged/snow-drifted tiles exist
+  // Auto-dispatch regular Empire repair workers when debris, broken roads, or condition tiles exist
   net.workerSpawnCooldown -= dt;
   let regularWorkers = 0;
   for (let i = 0; i < net.workers.length; i++) {
@@ -874,31 +1157,37 @@ export function stepRoadNetwork(
   }
 
   if (net.workerSpawnCooldown <= 0 && regularWorkers < maxRegularWorkers) {
-    const spawnTx = opts?.gateTx ?? net.nodes[0]?.tx;
-    const spawnTy = opts?.gateTy ?? net.nodes[0]?.ty;
-    if (spawnTx !== undefined && spawnTy !== undefined) {
+    const fallbackSpawnTx = opts?.gateTx ?? net.nodes[0]?.tx;
+    const fallbackSpawnTy = opts?.gateTy ?? net.nodes[0]?.ty;
+    if (fallbackSpawnTx !== undefined && fallbackSpawnTy !== undefined) {
+      const targetDebris = hasDebris
+        ? net.caravanDebris.find((d) => !_assignedDebrisIdsScratch.has(d.id)) ?? net.caravanDebris[0]
+        : undefined;
       const targetSeg =
-        brokenCount > 0
+        !targetDebris && brokenCount > 0
           ? net.segments.find(
               (s) => s.status !== 'intact' && !net.workers.some((w) => w.targetSegmentId === s.id)
             ) ?? net.segments.find((s) => s.status !== 'intact')
           : undefined;
-      const targetTile = !targetSeg && opts?.pickConditionTile
+      const targetTile = !targetDebris && !targetSeg && opts?.pickConditionTile
         ? opts.pickConditionTile(_assignedTileKeysScratch)
         : null;
 
-      if (targetSeg || targetTile) {
+      if (targetDebris || targetSeg || targetTile) {
         net.workerSpawnCooldown = dispatchInterval;
-        const wx = (spawnTx + 0.5) * TILE_SIZE;
-        const wy = (spawnTy + 0.5) * TILE_SIZE;
-        const goalTx = targetSeg ? targetSeg.midTx : targetTile!.tx;
+        const spawnPt = targetDebris
+          ? pickNearestRoadSpawnForDebris(net, targetDebris.tx, targetDebris.ty, fallbackSpawnTx, fallbackSpawnTy)
+          : { tx: fallbackSpawnTx, ty: fallbackSpawnTy };
+        const wx = (spawnPt.tx + 0.5) * TILE_SIZE;
+        const wy = (spawnPt.ty + 0.5) * TILE_SIZE;
+        const goalTx = targetDebris ? targetDebris.tx : targetSeg ? targetSeg.midTx : targetTile!.tx;
         net.workers.push({
           id: `rw_${Date.now()}_${Math.floor(Math.random() * 999)}`,
-          tx: spawnTx,
-          ty: spawnTy,
+          tx: spawnPt.tx,
+          ty: spawnPt.ty,
           x: wx,
           y: wy,
-          facing: goalTx < spawnTx ? 'left' : 'right',
+          facing: goalTx < spawnPt.tx ? 'left' : 'right',
           isMoving: false,
           walkAnimTime: 0,
           targetSegmentId: targetSeg ? targetSeg.id : null,
@@ -906,12 +1195,17 @@ export function stepRoadNetwork(
           targetTileTy: targetTile ? targetTile.ty : null,
           targetTileCond: targetTile ? targetTile.cond : null,
           repairProgressTile: 0,
+          targetDebrisId: targetDebris ? targetDebris.id : null,
+          debrisProgress: 0,
           working: false,
-          speedTilesPerSec: net.flareBoostTimer > 0 ? 2.1 : 1.18, // ~38 px/s aligned with NPCs
-          facingLeft: goalTx < spawnTx,
+          speedTilesPerSec: net.flareBoostTimer > 0 ? 2.1 : targetDebris ? 1.4 : 1.18,
+          facingLeft: goalTx < spawnPt.tx,
           fromFlare: false,
-          ttl: 200,
+          ttl: 240,
         });
+        if (targetDebris) {
+          _assignedDebrisIdsScratch.add(targetDebris.id);
+        }
         if (targetTile) {
           _assignedTileKeysScratch.add(`${targetTile.tx},${targetTile.ty}`);
         }
@@ -922,6 +1216,7 @@ export function stepRoadNetwork(
   }
 
   const reconnected: string[] = [];
+  const clearedDebris: string[] = [];
   let repairedTiles = 0;
   const boostMult = (net.flareBoostTimer > 0 ? 2.4 : 1) * corruptionSpeedMult;
 
@@ -931,60 +1226,115 @@ export function stepRoadNetwork(
     if (w.x === undefined || !Number.isFinite(w.x)) w.x = (w.tx + 0.5) * TILE_SIZE;
     if (w.y === undefined || !Number.isFinite(w.y)) w.y = (w.ty + 0.5) * TILE_SIZE;
 
-    // Resolve segment target or condition-tile target
-    let targetSeg = w.targetSegmentId ? net.segmentById.get(w.targetSegmentId) : undefined;
+    // 1. Prioritize caravan wreckage debris target
+    let targetDebris: CaravanDebris | undefined = w.targetDebrisId
+      ? net.caravanDebris.find((d) => d.id === w.targetDebrisId)
+      : undefined;
+    if (w.targetDebrisId && !targetDebris) {
+      w.targetDebrisId = null;
+      w.debrisProgress = 0;
+      w.working = false;
+    }
+
+    // 2. Resolve segment target or condition-tile target
+    let targetSeg = !targetDebris && w.targetSegmentId ? net.segmentById.get(w.targetSegmentId) : undefined;
     if (targetSeg && targetSeg.status === 'intact') {
       targetSeg = undefined;
       w.targetSegmentId = null;
       w.working = false;
     }
 
-    const hasTileTarget = !targetSeg && w.targetTileTx != null && w.targetTileTy != null && w.targetTileCond != null;
-    if (!targetSeg && !hasTileTarget) {
-      targetSeg = net.segments.find((s) => s.status !== 'intact');
-      if (targetSeg) {
-        w.targetSegmentId = targetSeg.id;
+    const hasTileTarget =
+      !targetDebris &&
+      !targetSeg &&
+      w.targetTileTx != null &&
+      w.targetTileTy != null &&
+      w.targetTileCond != null;
+    if (!targetDebris && !targetSeg && !hasTileTarget) {
+      targetDebris =
+        net.caravanDebris.find((d) => !_assignedDebrisIdsScratch.has(d.id)) ??
+        net.caravanDebris[0];
+      if (targetDebris) {
+        w.targetDebrisId = targetDebris.id;
+        w.targetSegmentId = null;
         w.targetTileTx = null;
         w.targetTileTy = null;
         w.targetTileCond = null;
         w.working = false;
-      } else if (opts?.pickConditionTile) {
-        const nextTile = opts.pickConditionTile(_assignedTileKeysScratch);
-        if (nextTile) {
-          w.targetTileTx = nextTile.tx;
-          w.targetTileTy = nextTile.ty;
-          w.targetTileCond = nextTile.cond;
-          w.repairProgressTile = 0;
+        _assignedDebrisIdsScratch.add(targetDebris.id);
+      } else {
+        targetSeg = net.segments.find((s) => s.status !== 'intact');
+        if (targetSeg) {
+          w.targetSegmentId = targetSeg.id;
+          w.targetTileTx = null;
+          w.targetTileTy = null;
+          w.targetTileCond = null;
           w.working = false;
-          _assignedTileKeysScratch.add(`${nextTile.tx},${nextTile.ty}`);
+        } else if (opts?.pickConditionTile) {
+          const nextTile = opts.pickConditionTile(_assignedTileKeysScratch);
+          if (nextTile) {
+            w.targetTileTx = nextTile.tx;
+            w.targetTileTy = nextTile.ty;
+            w.targetTileCond = nextTile.cond;
+            w.repairProgressTile = 0;
+            w.working = false;
+            _assignedTileKeysScratch.add(`${nextTile.tx},${nextTile.ty}`);
+          }
         }
       }
     }
 
-    const activeTileTarget = !targetSeg && w.targetTileTx != null && w.targetTileTy != null && w.targetTileCond != null;
-    if ((!targetSeg && !activeTileTarget) || w.ttl <= 0) {
+    const activeTileTarget =
+      !targetDebris &&
+      !targetSeg &&
+      w.targetTileTx != null &&
+      w.targetTileTy != null &&
+      w.targetTileCond != null;
+    if ((!targetDebris && !targetSeg && !activeTileTarget) || w.ttl <= 0) {
       net.workers.splice(i, 1);
       continue;
     }
 
-    const goalX = targetSeg
-      ? (targetSeg.midTx + 0.5) * TILE_SIZE
-      : (w.targetTileTx! + 0.5) * TILE_SIZE;
-    const goalY = targetSeg
-      ? (targetSeg.midTy + 0.5) * TILE_SIZE
-      : (w.targetTileTy! + 0.5) * TILE_SIZE;
+    const goalX = targetDebris
+      ? targetDebris.x
+      : targetSeg
+        ? (targetSeg.midTx + 0.5) * TILE_SIZE
+        : (w.targetTileTx! + 0.5) * TILE_SIZE;
+    const goalY = targetDebris
+      ? targetDebris.y
+      : targetSeg
+        ? (targetSeg.midTy + 0.5) * TILE_SIZE
+        : (w.targetTileTy! + 0.5) * TILE_SIZE;
     const dx = goalX - w.x;
     const dy = goalY - w.y;
     const distPx = Math.hypot(dx, dy);
 
-    if (distPx <= 16) {
+    if (distPx <= 18) {
       w.working = true;
       w.isMoving = false;
       w.facing = resolveFacing4(dx, dy, w.facing ?? 'down');
       if (w.facing === 'left') w.facingLeft = true;
       else if (w.facing === 'right') w.facingLeft = false;
 
-      if (targetSeg) {
+      if (targetDebris) {
+        const prevTick = Math.floor(targetDebris.progress * 5);
+        targetDebris.progress = Math.min(1, targetDebris.progress + 0.16 * boostMult * safeDt);
+        w.debrisProgress = targetDebris.progress;
+        const curTick = Math.floor(targetDebris.progress * 5);
+        if (curTick > prevTick) {
+          opts?.onRepairPuff?.(targetDebris.x, targetDebris.y, 1);
+        }
+        if (targetDebris.progress >= 1) {
+          const dIdx = net.caravanDebris.indexOf(targetDebris);
+          if (dIdx >= 0) net.caravanDebris.splice(dIdx, 1);
+          clearedDebris.push(targetDebris.label);
+          opts?.onRepairPuff?.(targetDebris.x, targetDebris.y, 1);
+          opts?.onDebrisCleared?.(targetDebris);
+          w.targetDebrisId = null;
+          w.debrisProgress = 0;
+          w.working = false;
+        }
+      } else if (targetSeg) {
         const baseRate = targetSeg.status === 'buried' ? 0.065 : 0.095;
         const res = applyRoadRepairProgress(net, targetSeg, baseRate * boostMult * safeDt);
         if (res.reconnectedLabels.length > 0) {
@@ -1009,8 +1359,8 @@ export function stepRoadNetwork(
       }
     } else {
       w.working = false;
-      // Smooth continuous world-pixel locomotion aligned with NPC speed (38 px/s, boosted on flare)
-      const moveSpeedPx = Math.min(net.flareBoostTimer > 0 ? 58 : 42, w.speedTilesPerSec * TILE_SIZE);
+      // Smooth continuous world-pixel locomotion aligned with NPC speed (38 px/s, boosted on flare / debris)
+      const moveSpeedPx = Math.min(net.flareBoostTimer > 0 ? 58 : targetDebris ? 46 : 42, w.speedTilesPerSec * TILE_SIZE);
       const prevX = w.x;
       const prevY = w.y;
       if (opts?.isSolidAt) {
@@ -1042,7 +1392,7 @@ export function stepRoadNetwork(
     }
   }
 
-  return { reconnected, repairedTiles };
+  return { reconnected, repairedTiles, clearedDebris };
 }
 
 // ============================================================
@@ -1649,4 +1999,124 @@ export function renderTornado(
   }
 
   ctx.restore();
+}
+
+/**
+ * Renders destroyed caravan wreckage debris (puing-puing) on the road:
+ * dark scorch/skid patch, broken spoked wheel, splintered planks, overturned crates & sacks,
+ * torn canvas tarp, subtle rising smoke wisps (when !lowFx), and a cleanup progress bar.
+ */
+export function renderCaravanDebris(
+  ctx: CanvasRenderingContext2D,
+  net: RoadNetworkState,
+  camX: number,
+  camY: number,
+  viewW: number,
+  viewH: number,
+  animTime: number,
+  lowFx: boolean
+): void {
+  const list = net.caravanDebris;
+  if (!list || list.length === 0) return;
+
+  for (let i = 0; i < list.length; i++) {
+    const d = list[i];
+    if (d.x < camX - 56 || d.x > camX + viewW + 56 || d.y < camY - 56 || d.y > camY + viewH + 56) continue;
+    const x = Math.floor(d.x);
+    const y = Math.floor(d.y);
+    const flip = d.facing === 'left' ? -1 : 1;
+    const fade = Math.max(0.28, 1 - d.progress * 0.65);
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+
+    // Dark dirt skid / scorch mark on the road
+    ctx.fillStyle = 'rgba(28, 18, 12, 0.42)';
+    ctx.fillRect(x - 18, y + 1, 36, 9);
+    ctx.fillStyle = 'rgba(42, 26, 16, 0.32)';
+    ctx.fillRect(x - 14, y - 3, 28, 12);
+
+    // Torn cream canvas canopy draped over the wreck
+    if (d.progress < 0.72) {
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(x - 10 * flip - 6, y - 7, 15, 8);
+      ctx.fillStyle = '#d9cbb0';
+      ctx.fillRect(x - 10 * flip - 5, y - 6, 13, 6);
+      ctx.fillStyle = '#b49a74';
+      ctx.fillRect(x - 10 * flip - 5, y - 2, 13, 2);
+      ctx.fillStyle = '#6c5338';
+      ctx.fillRect(x - 10 * flip - 1, y - 5, 2, 2);
+    }
+
+    // Splintered wagon planks scattered across the road
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 15, y + 1, 13, 4);
+    ctx.fillStyle = '#7b502a';
+    ctx.fillRect(x - 14, y + 2, 11, 2);
+    if (d.progress < 0.85) {
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(x + 2, y - 2, 14, 4);
+      ctx.fillStyle = '#6a4222';
+      ctx.fillRect(x + 3, y - 1, 12, 2);
+    }
+    ctx.fillStyle = '#9c6c3e';
+    ctx.fillRect(x - 3, y + 4, 8, 2);
+    ctx.fillRect(x - 12, y - 2, 4, 2);
+
+    // Overturned wooden crate & spilled cargo sack
+    if (d.progress < 0.55) {
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(x + 5 * flip - 4, y - 8, 9, 8);
+      ctx.fillStyle = '#8b5c34';
+      ctx.fillRect(x + 5 * flip - 3, y - 7, 7, 6);
+      ctx.fillStyle = '#4e3119';
+      ctx.fillRect(x + 5 * flip - 3, y - 4, 7, 1);
+      // Spilled burlap sack
+      ctx.fillStyle = '#241612';
+      ctx.fillRect(x - 4, y - 1, 7, 6);
+      ctx.fillStyle = '#c4a672';
+      ctx.fillRect(x - 3, y, 5, 4);
+      ctx.fillStyle = '#8a6d43';
+      ctx.fillRect(x - 2, y + 1, 3, 1);
+    }
+
+    // Broken spoked wooden wheel resting tilted on the ground
+    const wx = x + 10 * flip;
+    const wy = y + 3;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(wx - 5, wy - 3, 10, 6);
+    ctx.fillStyle = '#6b4322';
+    ctx.fillRect(wx - 4, wy - 2, 8, 4);
+    ctx.fillStyle = '#b98d52';
+    ctx.fillRect(wx - 3, wy, 6, 1);
+    ctx.fillRect(wx, wy - 2, 1, 4);
+    ctx.fillStyle = '#332d29';
+    ctx.fillRect(wx - 1, wy - 1, 2, 2);
+
+    // Subtle rising smoke wisps from freshly smashed wreck (gated behind !lowFx)
+    if (!lowFx && d.progress < 0.65) {
+      const smokeBase = (animTime * 0.9 + (i * 1.7)) % 2.4;
+      for (let s = 0; s < 2; s++) {
+        const phase = (smokeBase + s * 1.2) % 2.4;
+        const t = phase / 2.4;
+        const sy = y - 6 - t * 22;
+        const sx = x + Math.sin(animTime * 2.2 + s * 2 + i) * (2 + t * 4);
+        ctx.fillStyle = `rgba(110, 106, 102, ${((1 - t) * 0.34).toFixed(2)})`;
+        ctx.fillRect(Math.floor(sx) - 2, Math.floor(sy) - 2, 4 + Math.floor(t * 3), 3 + Math.floor(t * 2));
+      }
+    }
+
+    ctx.restore();
+
+    // Cleanup progress bar when an imperial worker is sweeping the wreck
+    if (d.progress > 0.01) {
+      const bw = 26;
+      const bx = x - Math.floor(bw / 2);
+      const by = y - 16;
+      ctx.fillStyle = '#1b1410';
+      ctx.fillRect(bx, by, bw, 4);
+      ctx.fillStyle = '#f2c14e';
+      ctx.fillRect(bx + 1, by + 1, Math.max(1, Math.round((bw - 2) * d.progress)), 2);
+    }
+  }
 }

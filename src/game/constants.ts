@@ -63,12 +63,12 @@ export const GAME_MINUTES_PER_SECOND = 4.6;
 export const NIGHT_TIME_MULTIPLIER = 0.62; // Nights last meaningfully longer than days!
 
 export const SKILL_META: Record<SkillId, { label: string; color: string; bonus: string }> = {
-  farming: { label: 'Farming', color: '#6fd15e', bonus: '+Crop growth & yield' },
-  mining: { label: 'Mining', color: '#8ab4c9', bonus: '+Ore drop chance' },
-  woodcutting: { label: 'Woodcutting', color: '#c48f58', bonus: '+Wood yield' },
-  fishing: { label: 'Fishing', color: '#4da8e3', bonus: '+Rare fish chance' },
-  combat: { label: 'Combat', color: '#e35d5d', bonus: '+Attack damage' },
-  crafting: { label: 'Crafting', color: '#e0b34c', bonus: 'Unlocks advanced recipes' },
+  farming: { label: 'Bertani', color: '#6fd15e', bonus: '+Pertumbuhan & hasil panen' },
+  mining: { label: 'Menambang', color: '#8ab4c9', bonus: '+Peluang bijih langka' },
+  woodcutting: { label: 'Menebang', color: '#c48f58', bonus: '+Hasil kayu' },
+  fishing: { label: 'Memancing', color: '#4da8e3', bonus: '+Peluang ikan langka' },
+  combat: { label: 'Bertarung', color: '#e35d5d', bonus: '+Kerusakan serangan' },
+  crafting: { label: 'Merakit', color: '#e0b34c', bonus: 'Membuka resep lanjutan' },
 };
 
 export const ITEMS: Record<ItemId, ItemDef> = {
@@ -395,6 +395,85 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     healHp: 85,
     healStamina: 25,
     healThirst: 28,
+  },
+  curse_ward_elixir: {
+    id: 'curse_ward_elixir',
+    name: 'Eliksir Penolak Kutukan',
+    description: 'Ramuan jernih keperakan racikan penyihir sepuh yang melindungi tubuh dari kutukan & racun.',
+    category: 'potion',
+    rarity: 'rare',
+    maxStack: 10,
+    sellPrice: 65,
+    usage: 'HP +55 & perlindungan kutukan 45 dtk',
+    healHp: 55,
+    healStamina: 30,
+    healThirst: 25,
+  },
+  shadow_veil_potion: {
+    id: 'shadow_veil_potion',
+    name: 'Ramuan Selubung Bayangan',
+    description: 'Kabut ungu dalam botol kecil. Meminumnya membuat tubuhmu samar dari bandit & monster.',
+    category: 'potion',
+    rarity: 'rare',
+    maxStack: 10,
+    sellPrice: 75,
+    usage: 'Stealth asap 18 dtk & Stamina +45',
+    healHp: 15,
+    healStamina: 45,
+    healThirst: 20,
+  },
+  witch_brew_tonic: {
+    id: 'witch_brew_tonic',
+    name: 'Tonik Seduhan Penyihir',
+    description: 'Seduhan herbal hutan pekat dengan aroma pahit namun sangat cepat memulihkan tenaga.',
+    category: 'potion',
+    rarity: 'uncommon',
+    maxStack: 15,
+    sellPrice: 52,
+    usage: 'HP +70, Stamina +60 & Haus +35',
+    healHp: 70,
+    healStamina: 60,
+    healThirst: 35,
+  },
+  frostbane_vial: {
+    id: 'frostbane_vial',
+    name: 'Botol Api Dingin',
+    description: 'Cairan biru-ungu menyala yang membangkitkan kekuatan serangan mistis selama pertempuran.',
+    category: 'potion',
+    rarity: 'epic',
+    maxStack: 10,
+    sellPrice: 88,
+    usage: 'HP +35 & Boost Serangan 40 dtk',
+    healHp: 35,
+    healStamina: 35,
+    healThirst: 15,
+  },
+  elder_mending_draught: {
+    id: 'elder_mending_draught',
+    name: 'Ramuan Pemulih Sepuh',
+    description: 'Resep rahasia penyihir tua yang memulihkan luka berat, rasa lapar, haus, dan kelelahan.',
+    category: 'potion',
+    rarity: 'epic',
+    maxStack: 8,
+    sellPrice: 105,
+    usage: 'Pemulihan besar HP, Stamina, Lapar & Haus',
+    healHp: 160,
+    healStamina: 120,
+    healHunger: 65,
+    healThirst: 65,
+  },
+  amethyst_mana_flask: {
+    id: 'amethyst_mana_flask',
+    name: 'Labu Kecubung Abadi',
+    description: 'Ramuan kristal kecubung langka yang mempercepat langkah dan mempertajam serangan.',
+    category: 'potion',
+    rarity: 'epic',
+    maxStack: 8,
+    sellPrice: 95,
+    usage: 'HP +40, Boost Kecepatan & Serangan 45 dtk',
+    healHp: 40,
+    healStamina: 55,
+    healThirst: 30,
   },
   corn_bread: {
     id: 'corn_bread',
@@ -784,7 +863,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     rarity: 'common',
     maxStack: 30,
     sellPrice: 8,
-    usage: 'Place light around base',
+    usage: 'Pegang di tangan kiri untuk cahaya atau taruh di tanah',
     placesObject: 'torch',
   },
   chest_kit: {
@@ -960,7 +1039,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     rarity: 'uncommon',
     maxStack: 20,
     sellPrice: 55,
-    usage: 'Place glowing lamp',
+    usage: 'Pegang di tangan kiri atau pasang lampu di halaman',
     placesObject: 'lamp',
   },
   farm_plot_kit: {
@@ -2233,7 +2312,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     rarity: 'epic',
     maxStack: 1,
     sellPrice: 280,
-    usage: 'Otomatis aktif di tas (cahaya luas malam/badai & hemat stamina). Tekan USE untuk kilau pulih',
+    usage: 'Pasang di slot Tangan Kiri untuk cahaya luas & hemat stamina 25%.',
   },
   mythic_dew_blade: {
     id: 'mythic_dew_blade',
@@ -3132,37 +3211,39 @@ export const RECIPES: CraftRecipe[] = [
 ];
 
 export const QUESTS: QuestDef[] = [
-  // Early Game
-  { id: 'q_wood_10', stage: 'early', title: 'Timber Gatherer', description: 'Collect 10 Oak Wood from trees or logs.', type: 'collect', targetItem: 'wood', targetCount: 10, rewardCoins: 45, rewardItems: [{ item: 'carrot_seed', count: 3 }] },
-  { id: 'q_stone_5', stage: 'early', title: 'Valley Mason', description: 'Mine 5 River Stone from boulders.', type: 'collect', targetItem: 'stone', targetCount: 5, rewardCoins: 40, rewardItems: [{ item: 'wheat_seed', count: 4 }] },
-  { id: 'q_campfire', stage: 'early', title: 'Warmth at Dusk', description: 'Craft a Campfire for light and protection.', type: 'craft', targetItem: 'campfire_kit', targetCount: 1, rewardCoins: 55, rewardItems: [{ item: 'berry_juice', count: 2 }] },
-  { id: 'q_forage_food', stage: 'early', title: 'Nature Pantry', description: 'Eat or drink 3 food/tonic items.', type: 'eat', targetCount: 3, rewardCoins: 35, rewardItems: [{ item: 'strawberry_seed', count: 2 }] },
-  { id: 'q_harvest', stage: 'early', title: 'First Harvest', description: 'Harvest 3 grown crops from your farm.', type: 'harvest', targetCount: 3, rewardCoins: 85, rewardItems: [{ item: 'fertilizer', count: 4 }] },
-  // Mid Game
-  { id: 'q_wall', stage: 'mid', title: 'Build Fortifications', description: 'Craft Wooden Walls to guard your camp.', type: 'craft', targetItem: 'wooden_wall_kit', targetCount: 2, rewardCoins: 65, rewardItems: [{ item: 'torch_kit', count: 2 }] },
-  { id: 'q_dive', stage: 'mid', title: 'Beneath the Surface', description: 'Dive in deep water 3 times for sunken loot.', type: 'dive', targetCount: 3, rewardCoins: 90, rewardItems: [{ item: 'sunken_wood', count: 3 }] },
-  { id: 'q_fish', stage: 'mid', title: 'River Angler', description: 'Catch 2 fish from a river or lake.', type: 'fish', targetCount: 2, rewardCoins: 75, rewardItems: [{ item: 'potato_seed', count: 3 }] },
-  { id: 'q_donate', stage: 'mid', title: 'Village Builder', description: 'Donate 3 bundles of materials to villagers.', type: 'donate', targetCount: 3, rewardCoins: 120, rewardItems: [{ item: 'iron_ingot', count: 2 }] },
-  { id: 'q_house', stage: 'mid', title: 'Home Sweet Home', description: 'Build a Wooden House or Stone House.', type: 'build', targetItem: 'wooden_house_kit', targetCount: 1, rewardCoins: 180, rewardItems: [{ item: 'pumpkin_seed', count: 3 }, { item: 'lamp_kit', count: 1 }] },
-  // Late Game
-  { id: 'q_slay', stage: 'late', title: 'Night Watch', description: 'Defeat 5 monsters or wild predators.', type: 'kill', targetCount: 5, rewardCoins: 140, rewardItems: [{ item: 'healing_potion', count: 2 }] },
-  { id: 'q_survive5', stage: 'late', title: 'Dawn Bringer', description: 'Survive 5 full nights in Elaria.', type: 'survive', targetCount: 5, rewardCoins: 220, rewardItems: [{ item: 'shadow_charm', count: 2 }] },
-  { id: 'q_boss', stage: 'late', title: 'Ruin Conqueror', description: 'Defeat the Ancient Ruin Guardian boss.', type: 'boss', targetCount: 1, rewardCoins: 500, rewardItems: [{ item: 'crystal_armor', count: 1 }] },
+  // Bab I — Terbangun di Dunia Asing
+  { id: 'q_wood_10', stage: 'early', title: 'Bab I · Kayu Pertama', description: 'Tebang dan kumpulkan 10 Oak Wood untuk bekal malam pertamamu di dunia asing.', type: 'collect', targetItem: 'wood', targetCount: 10, rewardCoins: 45, rewardItems: [{ item: 'carrot_seed', count: 3 }] },
+  { id: 'q_stone_5', stage: 'early', title: 'Bab I · Batu Penyangga', description: 'Tambang 5 River Stone untuk alat dan perapian darurat.', type: 'collect', targetItem: 'stone', targetCount: 5, rewardCoins: 40, rewardItems: [{ item: 'wheat_seed', count: 4 }] },
+  { id: 'q_campfire', stage: 'early', title: 'Bab I · Api di Tengah Gelap', description: 'Buat 1 Campfire. Segel di tanganmu bereaksi kuat pada cahaya api.', type: 'craft', targetItem: 'campfire_kit', targetCount: 1, rewardCoins: 55, rewardItems: [{ item: 'berry_juice', count: 2 }] },
+  // Bab II — Jejak di Desa Elaria
+  { id: 'q_forage_food', stage: 'early', title: 'Bab II · Pangan Dunia Lain', description: 'Konsumsi 3 makanan atau minuman Elaria untuk menguji reaksi tubuhmu.', type: 'eat', targetCount: 3, rewardCoins: 35, rewardItems: [{ item: 'strawberry_seed', count: 2 }] },
+  { id: 'q_harvest', stage: 'early', title: 'Bab II · Panen Awal', description: 'Panen 3 tanaman dari kebunmu agar tidak kelaparan saat meneliti segel.', type: 'harvest', targetCount: 3, rewardCoins: 85, rewardItems: [{ item: 'fertilizer', count: 4 }] },
+  { id: 'q_wall', stage: 'mid', title: 'Bab II · Benteng Penelitian', description: 'Buat 2 Wooden Wall untuk melindungi kemahmu dari ancaman malam.', type: 'craft', targetItem: 'wooden_wall_kit', targetCount: 2, rewardCoins: 65, rewardItems: [{ item: 'torch_kit', count: 2 }] },
+  { id: 'q_donate', stage: 'mid', title: 'Bab II · Kepercayaan Desa', description: 'Sumbang 3 paket material kepada warga agar mereka mau bercerita tentang Pemanggilan.', type: 'donate', targetCount: 3, rewardCoins: 120, rewardItems: [{ item: 'iron_ingot', count: 2 }] },
+  // Bab III — Bisikan dari Dalam Air
+  { id: 'q_dive', stage: 'mid', title: 'Bab III · Jejak Tenggelam', description: 'Menyelam di air dalam sebanyak 3 kali untuk melacak getaran prasasti kuno.', type: 'dive', targetCount: 3, rewardCoins: 90, rewardItems: [{ item: 'sunken_wood', count: 3 }] },
+  { id: 'q_fish', stage: 'mid', title: 'Bab III · Tenang di Tepi Air', description: 'Pancing 2 ikan di sungai atau danau sambil merangkai petunjuk segel.', type: 'fish', targetCount: 2, rewardCoins: 75, rewardItems: [{ item: 'potato_seed', count: 3 }] },
+  { id: 'q_house', stage: 'mid', title: 'Bab III · Basis Penelitian', description: 'Bangun 1 Wooden House atau Stone House sebagai rumah pertamamu di Elaria.', type: 'build', targetItem: 'wooden_house_kit', targetCount: 1, rewardCoins: 180, rewardItems: [{ item: 'pumpkin_seed', count: 3 }, { item: 'lamp_kit', count: 1 }] },
+  // Bab IV — Menguji Batas Fana
+  { id: 'q_slay', stage: 'late', title: 'Bab IV · Pemburu Malam', description: 'Kalahkan 5 monster atau pemangsa liar yang mengganggu aliran segelmu.', type: 'kill', targetCount: 5, rewardCoins: 140, rewardItems: [{ item: 'healing_potion', count: 2 }] },
+  { id: 'q_survive5', stage: 'late', title: 'Bab IV · Lima Fajar Abadi', description: 'Bertahan melewati 5 malam penuh untuk menguji batas tubuh fanamu.', type: 'survive', targetCount: 5, rewardCoins: 220, rewardItems: [{ item: 'shadow_charm', count: 2 }] },
+  // Bab V — Kunci Keabadian
+  { id: 'q_boss', stage: 'late', title: 'Bab V · Penjaga Keabadian', description: 'Kalahkan Ancient Ruin Guardian untuk mengungkap alasan pemanggilanmu & meraih Hidup Abadi.', type: 'boss', targetCount: 1, rewardCoins: 500, rewardItems: [{ item: 'crystal_armor', count: 1 }] },
 ];
 
 export const ACHIEVEMENTS: AchievementDef[] = [
-  { id: 'first_shelter', title: 'First Shelter', description: 'Build your first house or campfire camp.', rewardCoins: 60, rewardItems: [{ item: 'torch_kit', count: 2 }], rewardMaxHp: 5 },
-  { id: 'first_harvest', title: 'First Harvest', description: 'Harvest your very first grown crop.', rewardCoins: 55, rewardItems: [{ item: 'fertilizer', count: 3 }] },
-  { id: 'explorer', title: 'Explorer', description: 'Discover 3 different biomes across Elaria.', rewardCoins: 90, rewardItems: [{ item: 'berry_juice', count: 2 }], rewardMaxHp: 5 },
-  { id: 'swimmer', title: 'River Swimmer', description: 'Swim across deep water for the first time.', rewardCoins: 45, rewardItems: [{ item: 'cooked_fish', count: 1 }] },
-  { id: 'deep_diver', title: 'Deep Diver', description: 'Dive underwater and recover sunken loot.', rewardCoins: 85, rewardItems: [{ item: 'pearl', count: 1 }] },
-  { id: 'boat_builder', title: 'Shipwright', description: 'Build a Wooden Rowboat for fast travel.', rewardCoins: 120, rewardItems: [{ item: 'sea_soup', count: 2 }] },
-  { id: 'village_founder', title: 'Village Founder', description: 'Help villagers finish or upgrade 3 buildings.', rewardCoins: 180, rewardItems: [{ item: 'iron_ingot', count: 3 }], rewardMaxHp: 10 },
-  { id: 'trader', title: 'Fair Merchant', description: 'Complete 5 trades with villagers.', rewardCoins: 100, rewardItems: [{ item: 'sunflower_seed', count: 3 }] },
-  { id: 'night_survivor', title: 'Night Survivor', description: 'Survive 5 dangerous nights.', rewardCoins: 240, rewardItems: [{ item: 'shadow_charm', count: 2 }], rewardMaxHp: 10 },
-  { id: 'stalker_survive', title: 'Out of the Shadows', description: 'Survive an encounter with The Stalker.', rewardCoins: 260, rewardItems: [{ item: 'crystal', count: 3 }], rewardMaxHp: 10 },
-  { id: 'deep_explorer', title: 'Deep Explorer', description: 'Discover both the Cave and Ancient Ruins.', rewardCoins: 160, rewardItems: [{ item: 'healing_potion', count: 2 }] },
-  { id: 'fearless', title: 'Fearless', description: 'Defeat the Ancient Ruin Guardian boss.', rewardCoins: 450, rewardItems: [{ item: 'guardian_core', count: 1 }], rewardMaxHp: 20 },
+  { id: 'first_shelter', title: 'Tempat Berlindung Pertama', description: 'Bangun rumah atau api unggun pertamamu.', rewardCoins: 60, rewardItems: [{ item: 'torch_kit', count: 2 }], rewardMaxHp: 5 },
+  { id: 'first_harvest', title: 'Panen Pertama', description: 'Panen tanaman pertamamu yang sudah tumbuh.', rewardCoins: 55, rewardItems: [{ item: 'fertilizer', count: 3 }] },
+  { id: 'explorer', title: 'Penjelajah Elaria', description: 'Temukan 3 bioma berbeda di seluruh Elaria.', rewardCoins: 90, rewardItems: [{ item: 'berry_juice', count: 2 }], rewardMaxHp: 5 },
+  { id: 'swimmer', title: 'Perenang Sungai', description: 'Berenang melintasi perairan dalam untuk pertama kalinya.', rewardCoins: 45, rewardItems: [{ item: 'cooked_fish', count: 1 }] },
+  { id: 'deep_diver', title: 'Penyelam Dalam', description: 'Menyelam ke dasar air dan ambil harta tenggelam.', rewardCoins: 85, rewardItems: [{ item: 'pearl', count: 1 }] },
+  { id: 'boat_builder', title: 'Pembuat Perahu', description: 'Rakit Perahu Dayung Kayu untuk perjalanan cepat.', rewardCoins: 120, rewardItems: [{ item: 'sea_soup', count: 2 }] },
+  { id: 'village_founder', title: 'Pendiri Desa', description: 'Bantu warga menyelesaikan atau meningkatkan 3 bangunan.', rewardCoins: 180, rewardItems: [{ item: 'iron_ingot', count: 3 }], rewardMaxHp: 10 },
+  { id: 'trader', title: 'Pedagang Jujur', description: 'Selesaikan 5 transaksi dagang dengan warga.', rewardCoins: 100, rewardItems: [{ item: 'sunflower_seed', count: 3 }] },
+  { id: 'night_survivor', title: 'Penyintas Malam', description: 'Bertahan hidup melewati 5 malam berbahaya.', rewardCoins: 240, rewardItems: [{ item: 'shadow_charm', count: 2 }], rewardMaxHp: 10 },
+  { id: 'stalker_survive', title: 'Selamat dari Bayangan', description: 'Bertahan hidup dari pertemuan dengan The Stalker.', rewardCoins: 260, rewardItems: [{ item: 'crystal', count: 3 }], rewardMaxHp: 10 },
+  { id: 'deep_explorer', title: 'Penjelajah Gua & Kuil', description: 'Temukan Gua dan Reruntuhan Kuno sekaligus.', rewardCoins: 160, rewardItems: [{ item: 'healing_potion', count: 2 }] },
+  { id: 'fearless', title: 'Tanpa Rasa Takut', description: 'Kalahkan bos Ancient Ruin Guardian.', rewardCoins: 450, rewardItems: [{ item: 'guardian_core', count: 1 }], rewardMaxHp: 20 },
   { id: 'five_gods_shadow_executor', title: 'Eksekutor Bayangan 5 Dewa Cahaya', description: 'Eksekusi pejabat kekaisaran korup secara senyap tanpa satu pun saksi mata.', rewardCoins: 520, rewardItems: [{ item: 'dragon_elixir', count: 1 }], rewardMaxHp: 15 },
 ];
 
@@ -3682,6 +3763,69 @@ export function getDayPhase(minute: number): 'Dawn' | 'Morning' | 'Afternoon' | 
   if (h >= 12 && h < 16.5) return 'Afternoon';
   if (h >= 16.5 && h < 18.5) return 'Evening';
   return 'Night';
+}
+
+export interface OffhandLightSpec {
+  id: 'torch_kit' | 'lamp_kit' | 'spirit_lantern' | 'empire_flare';
+  label: string;
+  radius: number;
+  alpha: number;
+  glowColor: string;
+  coreColor: string;
+  flickerAmp: number;
+  flickerSpeed: number;
+}
+
+export const OFFHAND_LIGHT_SPECS: Record<string, OffhandLightSpec> = {
+  torch_kit: {
+    id: 'torch_kit',
+    label: 'Obor',
+    radius: 96,
+    alpha: 0.94,
+    glowColor: 'rgba(255, 162, 62, 0.24)',
+    coreColor: '#fff3a1',
+    flickerAmp: 5.5,
+    flickerSpeed: 11.5,
+  },
+  lamp_kit: {
+    id: 'lamp_kit',
+    label: 'Lentera',
+    radius: 128,
+    alpha: 0.98,
+    glowColor: 'rgba(255, 206, 98, 0.22)',
+    coreColor: '#fff9d6',
+    flickerAmp: 2.2,
+    flickerSpeed: 5.2,
+  },
+  spirit_lantern: {
+    id: 'spirit_lantern',
+    label: 'Lentera Jiwa',
+    radius: 156,
+    alpha: 1.0,
+    glowColor: 'rgba(130, 224, 255, 0.24)',
+    coreColor: '#f0fdff',
+    flickerAmp: 3.0,
+    flickerSpeed: 4.0,
+  },
+  empire_flare: {
+    id: 'empire_flare',
+    label: 'Suar',
+    radius: 170,
+    alpha: 1.0,
+    glowColor: 'rgba(255, 112, 82, 0.26)',
+    coreColor: '#ffe8a3',
+    flickerAmp: 7.0,
+    flickerSpeed: 14.0,
+  },
+};
+
+export function isOffhandLightItem(itemId: ItemId | null | undefined): boolean {
+  return Boolean(itemId && OFFHAND_LIGHT_SPECS[itemId]);
+}
+
+export function getOffhandLightSpec(itemId: ItemId | null | undefined): OffhandLightSpec | null {
+  if (!itemId) return null;
+  return OFFHAND_LIGHT_SPECS[itemId] ?? null;
 }
 
 export function isNightHour(minute: number): boolean {

@@ -6,6 +6,7 @@ import {
   type ChildState,
   type CropId,
   type Direction,
+  type Facing8,
   type ItemId,
   type MonsterKind,
   type PlayerAppearance,
@@ -4640,6 +4641,126 @@ function getCachedSlashArcs(): HTMLCanvasElement[] {
   return cachedSlashArcs;
 }
 
+function getToolMetalColors(itemId: ItemId | null | undefined, kind: string): { main: string; hi: string; shade: string; handle: string } {
+  const id = itemId ?? '';
+  if (id.includes('mythic') || id.includes('dew')) {
+    return { main: '#8de4f7', hi: '#e8fdff', shade: '#3ea4c7', handle: '#6f4e99' };
+  }
+  if (id.includes('crystal')) {
+    return { main: '#65dce8', hi: '#d6fbff', shade: '#2c93a8', handle: '#5c3c6b' };
+  }
+  if (id.includes('iron')) {
+    return { main: '#c5d0d8', hi: '#f2f7fa', shade: '#7b8c99', handle: '#7a4d2c' };
+  }
+  if (id.includes('stone')) {
+    return { main: '#9aa0a6', hi: '#d5dbe0', shade: '#60676e', handle: '#7c5030' };
+  }
+  if (id.includes('wooden') || id.includes('wood')) {
+    return { main: kind === 'sword' ? '#c29258' : '#a8b5bd', hi: kind === 'sword' ? '#e6be82' : '#e0ebf0', shade: kind === 'sword' ? '#7a5228' : '#697882', handle: '#6e4526' };
+  }
+  if (id.includes('obsidian') || id.includes('demon') || id.includes('shadow')) {
+    return { main: '#5b4478', hi: '#c29eff', shade: '#2f1e42', handle: '#382520' };
+  }
+  if (id.includes('gold')) {
+    return { main: '#f2c14e', hi: '#fff3a8', shade: '#ad7a1f', handle: '#6e4526' };
+  }
+  return { main: '#b2c7d4', hi: '#eef7fc', shade: '#738c9c', handle: '#845735' };
+}
+
+function drawOffhandLightProp(
+  ctx: CanvasRenderingContext2D,
+  item: ItemId,
+  handX: number,
+  handY: number,
+  sway: number,
+  worldTime: number,
+  OL: string
+): void {
+  ctx.save();
+  ctx.translate(Math.round(handX), Math.round(handY));
+  ctx.rotate(sway);
+
+  if (item === 'torch_kit') {
+    const f1 = Math.sin(worldTime * 14) * 0.9;
+    const f2 = Math.cos(worldTime * 19) * 0.7;
+    // Wooden handle & wrapped oil cloth
+    px(ctx, -2, -10, 4, 13, OL);
+    px(ctx, -1, -9, 2, 11, '#85532c');
+    px(ctx, -1, -8, 1, 8, '#ab7040');
+    px(ctx, -2, -11, 4, 3, OL);
+    px(ctx, -1, -10, 2, 2, '#4f3a2e');
+    // Subtle warm flame halo around torch head
+    ctx.fillStyle = `rgba(255, 166, 60, ${(0.20 + Math.sin(worldTime * 11) * 0.04).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, -13, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Animated multi-tone flame
+    px(ctx, -3, -15, 6, 5, 'rgba(235, 88, 28, 0.92)');
+    px(ctx, -2, -17 + Math.round(f1), 4, 6, '#ff9c2a');
+    px(ctx, -1, -18 + Math.round(f2), 2, 5, '#ffe066');
+    px(ctx, -1, -14, 2, 2, '#fffbe0');
+    // Rising spark pixel
+    const sparkPhase = (worldTime * 2.4) % 1;
+    if (sparkPhase < 0.75) {
+      const sy = -18 - Math.round(sparkPhase * 7);
+      const sx = Math.round(Math.sin(worldTime * 10 + sparkPhase * 6) * 2);
+      ctx.globalAlpha = 1 - sparkPhase;
+      px(ctx, sx, sy, 1, 1, '#ffe478');
+      ctx.globalAlpha = 1;
+    }
+  } else if (item === 'lamp_kit') {
+    const pend = Math.sin(worldTime * 4.5) * 0.08;
+    ctx.rotate(pend);
+    // Iron handle & chain
+    px(ctx, -2, -2, 4, 2, OL);
+    px(ctx, -1, 0, 2, 2, '#5e6670');
+    // Hanging lantern halo
+    ctx.fillStyle = `rgba(255, 208, 96, ${(0.21 + Math.sin(worldTime * 6) * 0.025).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, 6, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Brass cap, glass chamber, warm core, base
+    px(ctx, -4, 1, 8, 2, OL);
+    px(ctx, -3, 2, 6, 1, '#9c7838');
+    px(ctx, -3, 3, 6, 6, OL);
+    px(ctx, -2, 3, 4, 6, '#ffd25a');
+    px(ctx, -1, 4, 2, 4, '#fff8c8');
+    // Vertical glass frame bars
+    px(ctx, -3, 3, 1, 6, '#463e36');
+    px(ctx, 2, 3, 1, 6, '#463e36');
+    px(ctx, -4, 9, 8, 2, OL);
+    px(ctx, -3, 9, 6, 1, '#6f5c3e');
+  } else if (item === 'spirit_lantern') {
+    const pulse = 0.5 + 0.5 * Math.sin(worldTime * 4.2);
+    ctx.fillStyle = `rgba(128, 226, 255, ${(0.20 + pulse * 0.08).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, 5, 11 + pulse * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    px(ctx, -1, -2, 2, 4, '#b8c8d8');
+    px(ctx, -4, 1, 8, 2, '#3a4a63');
+    px(ctx, -3, 2, 6, 1, '#cde8ff');
+    px(ctx, -3, 3, 6, 6, '#23324a');
+    px(ctx, -2, 3, 4, 6, '#7ce4ff');
+    px(ctx, -1, 4, 2, 4, '#f2feff');
+    px(ctx, -4, 9, 8, 2, '#3a4a63');
+    px(ctx, -2, 9, 4, 1, '#8de4ff');
+  } else if (item === 'empire_flare') {
+    const fl = Math.sin(worldTime * 16) * 1.0;
+    px(ctx, -2, -9, 4, 12, OL);
+    px(ctx, -1, -8, 2, 10, '#782222');
+    px(ctx, -1, -6, 2, 2, '#e6b84c');
+    ctx.fillStyle = `rgba(255, 110, 74, ${(0.26 + Math.sin(worldTime * 12) * 0.06).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, -12, 11, 0, Math.PI * 2);
+    ctx.fill();
+    px(ctx, -4, -15, 8, 6, 'rgba(235, 58, 42, 0.9)');
+    px(ctx, -2, -18 + Math.round(fl), 4, 7, '#ffaa3b');
+    px(ctx, -1, -16, 2, 4, '#fff7cc');
+  }
+
+  ctx.restore();
+}
+
 export function drawPlayerSprite(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -4654,13 +4775,74 @@ export function drawPlayerSprite(
   sitting = false,
   swimming = false,
   diving = false,
-  roundPos = true
+  roundPos = true,
+  facing8?: Facing8,
+  offhandItem?: ItemId | null,
+  heldToolItem?: ItemId | null,
+  worldTime = 0
 ): void {
   ctx.save();
   ctx.imageSmoothingEnabled = false;
-  const tx = roundPos ? Math.floor(cx) : cx;
-  const ty = (roundPos ? Math.floor(footY) : footY) + (sitting ? 2 : swimming ? 7 : 0);
-  ctx.translate(tx, ty);
+  const f8: Facing8 = facing8 ?? dir;
+  const mirrorX = f8 === 'left' || f8 === 'down_left' || f8 === 'up_left';
+  const isUp = f8 === 'up' || f8 === 'up_right' || f8 === 'up_left';
+  const isDown = f8 === 'down' || f8 === 'down_right' || f8 === 'down_left';
+  const isDiag = f8 === 'down_right' || f8 === 'down_left' || f8 === 'up_right' || f8 === 'up_left';
+  const isSide = f8 === 'left' || f8 === 'right';
+  const isBackView = f8 === 'up';
+  const isDiagUp = f8 === 'up_right' || f8 === 'up_left';
+  const isDiagDown = f8 === 'down_right' || f8 === 'down_left';
+
+  const tSwing = swingProgress > 0 ? Math.max(0, Math.min(1, 1 - swingProgress)) : -1;
+
+  // Dynamic body lunge / lean during attack, chop, mine, hoe so strikes feel weighty!
+  let lungeX = 0;
+  let lungeY = 0;
+  let bodyTilt = 0;
+  if (swingProgress > 0 && !sitting) {
+    if (swingKind === 'sword') {
+      if (tSwing < 0.22) {
+        const p = tSwing / 0.22;
+        lungeX = -1.5 * p;
+        bodyTilt = -0.10 * p;
+      } else if (tSwing < 0.65) {
+        const p = (tSwing - 0.22) / 0.43;
+        const strike = Math.sin(p * Math.PI);
+        lungeX = 3.2 * strike;
+        bodyTilt = 0.14 * strike;
+      } else {
+        const p = (tSwing - 0.65) / 0.35;
+        bodyTilt = 0.06 * (1 - p);
+      }
+    } else if (swingKind === 'axe' || swingKind === 'pick' || swingKind === 'hoe') {
+      if (tSwing < 0.28) {
+        const p = tSwing / 0.28;
+        const ease = p * p;
+        lungeY = -1.2 * ease;
+        bodyTilt = -0.13 * ease;
+      } else if (tSwing < 0.60) {
+        const p = (tSwing - 0.28) / 0.32;
+        const ease = 1 - Math.pow(1 - p, 3);
+        lungeX = 2.6 * ease;
+        lungeY = 1.1 * ease;
+        bodyTilt = 0.18 * ease;
+      } else {
+        const p = (tSwing - 0.60) / 0.40;
+        const ease = 1 - p;
+        lungeX = 2.6 * ease;
+        bodyTilt = 0.18 * ease;
+      }
+    }
+  }
+  const lungeWorldX = mirrorX ? -lungeX : lungeX;
+  const dirShiftX = isDiag || isSide ? (mirrorX ? -1 : 1) * (lungeX * 0.65) : 0;
+  const dirShiftY = isUp ? -lungeX * 0.55 : isDown ? lungeX * 0.45 : 0;
+
+  const tx = roundPos ? Math.floor(cx + (isSide || isDiag ? lungeWorldX : 0)) : cx + lungeWorldX;
+  const ty =
+    (roundPos ? Math.floor(footY + lungeY + dirShiftY * 0.45) : footY + lungeY + dirShiftY * 0.45) +
+    (sitting ? 2 : swimming ? 7 : 0);
+  ctx.translate(tx + (isSide || isDiag ? 0 : Math.round(dirShiftX)), ty);
   ctx.scale(scale, scale);
 
   const OL = '#241612';
@@ -4682,7 +4864,7 @@ export function drawPlayerSprite(
   const buckle = '#f2cc66';
   const cape = adjustHex(shirt, 0.62);
 
-  // Subtle grounded contact shadow anchored strictly at footY (or tight seat shadow while sitting)
+  // Subtle grounded contact shadow anchored strictly at footY
   if (!swimming && !diving) {
     if (sitting) {
       px(ctx, -6, -9, 12, 3, 'rgba(20, 14, 10, 0.28)');
@@ -4710,74 +4892,92 @@ export function drawPlayerSprite(
     ctx.stroke();
   }
 
-  // Fluid 4-frame cyclic pixel-art walk cycle (contact L, passing, contact R, passing)
-  // Vertical 1px integer bob on passing frames ONLY — zero horizontal body/head jitter.
-  const gaitFrame = moving ? (Math.floor(walkPhase * 8) & 3) : -1;
-  const bob = gaitFrame === 1 || gaitFrame === 3 ? -1 : 0;
-  const leftLegY = gaitFrame === 0 ? -2 : gaitFrame === 1 ? -1 : 0;
-  const rightLegY = gaitFrame === 2 ? -2 : gaitFrame === 3 ? -1 : 0;
-  const leftLegX = gaitFrame === 0 ? 3 : gaitFrame === 2 ? -3 : gaitFrame === 1 ? 1 : gaitFrame === 3 ? -1 : 0;
-  const rightLegX = gaitFrame === 2 ? 3 : gaitFrame === 0 ? -3 : gaitFrame === 3 ? 1 : gaitFrame === 1 ? -1 : 0;
-  const leftArmY = gaitFrame === 0 ? 1 : gaitFrame === 2 ? -1 : 0;
-  const rightArmY = gaitFrame === 2 ? 1 : gaitFrame === 0 ? -1 : 0;
-  const leftArmX = gaitFrame === 0 ? -2 : gaitFrame === 2 ? 2 : 0;
-  const rightArmX = gaitFrame === 0 ? 2 : gaitFrame === 2 ? -2 : 0;
-  const capeLift = gaitFrame === 0 || gaitFrame === 2 ? -1 : 0;
+  // Smooth continuous sinusoidal walk cycle (much smoother than harsh 4-frame step!)
+  const strideAngle = moving ? walkPhase * Math.PI * 4.0 : 0;
+  const sinStride = moving ? Math.sin(strideAngle) : 0;
+  const cosStride = moving ? Math.cos(strideAngle) : 0;
+  const absStride = Math.abs(sinStride);
+  const idleBreath = !moving && !sitting ? Math.sin(worldTime * 2.6) * 0.45 : 0;
+  const bob = moving ? -Math.round(absStride * 1.45) : Math.round(idleBreath);
+  const leftLegY = moving ? Math.round(Math.max(0, sinStride) * -2.6) : 0;
+  const rightLegY = moving ? Math.round(Math.max(0, -sinStride) * -2.6) : 0;
+  const leftLegX = moving ? Math.round(sinStride * (isSide ? 3.5 : 2.3)) : 0;
+  const rightLegX = moving ? Math.round(-sinStride * (isSide ? 3.5 : 2.3)) : 0;
+  const walkLean = moving ? 0.045 : 0;
 
-  const isSide = dir === 'left' || dir === 'right';
+  // Arms swing opposite legs; left arm holds steady/raised if carrying an offhand light!
+  const holdingLight = Boolean(offhandItem);
+  const leftArmY = holdingLight
+    ? Math.round(-2 + cosStride * 0.8)
+    : moving
+      ? Math.round(sinStride * 1.6)
+      : 0;
+  const rightArmY = moving ? Math.round(-sinStride * 1.6) : 0;
+  const leftArmX = holdingLight ? 0 : moving ? Math.round(-sinStride * 2.2) : 0;
+  const rightArmX = moving ? Math.round(sinStride * 2.2) : 0;
+  const capeLift = moving ? Math.round(absStride * 1.8) : 0;
   const yOff = bob;
 
-  // Draw sword slash arc BEHIND body when attacking upward so depth reads naturally
-  const tSwing = swingProgress > 0 ? Math.max(0, Math.min(1, 1 - swingProgress)) : -1;
   const isSwordArcActive = swingProgress > 0 && swingKind === 'sword' && tSwing >= 0.22 && tSwing < 0.80;
 
+  // Mirror horizontally for left / up_left / down_left
   ctx.save();
-  if (dir === 'left') ctx.scale(-1, 1);
+  if (mirrorX) ctx.scale(-1, 1);
 
-  if (isSwordArcActive && dir === 'up') {
+  // Subtle torso lean around hips (for smooth running & heavy strikes)
+  if (!sitting && !swimming && !diving && (bodyTilt !== 0 || (walkLean !== 0 && (isSide || isDiag)))) {
+    ctx.translate(0, -10);
+    ctx.rotate(bodyTilt + (isSide || isDiag ? walkLean : 0));
+    ctx.translate(0, 10);
+  }
+
+  // Upward sword slash arc BEHIND body for depth
+  if (isSwordArcActive && isUp) {
     const arcs = getCachedSlashArcs();
     const arcImg = tSwing < 0.56 ? arcs[0] : arcs[1];
     ctx.save();
-    ctx.translate(0, -18 + yOff);
-    ctx.rotate(-Math.PI / 2);
+    ctx.translate(isDiag ? 4 : 0, -18 + yOff);
+    ctx.rotate(isDiag ? -Math.PI / 4 : -Math.PI / 2);
     ctx.drawImage(arcImg, -10, -22);
     ctx.restore();
   }
 
-  // ---- LEGS & BOOTS (crisp 1px dark outline + shaded leather boots, bent seated pose when sitting!) ----
+  // Held offhand light BEHIND body when facing up / up-diagonal
+  const lightBehind = holdingLight && (isBackView || isDiagUp);
+  if (lightBehind && offhandItem) {
+    const lx = isDiagUp ? -8 : -9;
+    const ly = -16 + yOff + leftArmY;
+    const sway = (moving ? sinStride * 0.14 : 0) - 0.12;
+    drawOffhandLightProp(ctx, offhandItem, lx, ly, sway, worldTime, OL);
+  }
+
+  // ---- LEGS & BOOTS ----
   if (!swimming && !diving) {
     if (sitting) {
-      if (dir === 'up') {
-        // Seated back-view: compact tucked thighs & heels behind hips (no hanging legs below backrest)
+      if (isBackView) {
         px(ctx, -6, -10, 5, 6, OL);
         px(ctx, -5, -9, 3, 3, pants);
         px(ctx, -5, -6, 3, 2, bootDk);
         px(ctx, 1, -10, 5, 6, OL);
         px(ctx, 2, -9, 3, 3, pantsShade);
         px(ctx, 2, -6, 3, 2, bootDk);
-      } else if (!isSide) {
-        // Seated front-view: knees bent forward over seat edge, boots resting neatly at y=-2 (never poking below bench!)
-        // Left bent thigh + knee + boot
+      } else if (!isSide && !isDiag) {
         px(ctx, -6, -10, 5, 5, OL);
         px(ctx, -5, -9, 3, 3, pants);
         px(ctx, -5, -9, 1, 2, adjustHex(pants, 1.18));
         px(ctx, -6, -6, 5, 4, OL);
         px(ctx, -5, -5, 3, 2, boot);
         px(ctx, -5, -5, 3, 1, bootHi);
-        // Right bent thigh + knee + boot
         px(ctx, 1, -10, 5, 5, OL);
         px(ctx, 2, -9, 3, 3, pantsShade);
         px(ctx, 1, -6, 5, 4, OL);
         px(ctx, 2, -5, 3, 2, bootDk);
         px(ctx, 2, -5, 3, 1, boot);
       } else {
-        // Seated side-view: horizontal thigh resting on seat + bent shin dropping to boot at y=-2
-        // Far leg
         px(ctx, -1, -10, 7, 5, OL);
         px(ctx, 0, -9, 5, 3, pantsShade);
         px(ctx, 2, -6, 5, 4, OL);
         px(ctx, 3, -5, 3, 2, bootDk);
-        // Near leg
         px(ctx, -2, -10, 8, 5, OL);
         px(ctx, -1, -9, 6, 3, pants);
         px(ctx, -1, -9, 4, 1, adjustHex(pants, 1.16));
@@ -4785,8 +4985,26 @@ export function drawPlayerSprite(
         px(ctx, 4, -6, 3, 3, boot);
         px(ctx, 4, -6, 3, 1, bootHi);
       }
+    } else if (isDiag) {
+      // ¾ Diagonal stride: depth-sorted back leg + front leg with angled boot toe!
+      const blx = -3 + rightLegX;
+      const bly = -10 + rightLegY;
+      px(ctx, blx - 1, bly, 5, 10, OL);
+      px(ctx, blx, bly, 3, 6, pantsShade);
+      px(ctx, blx, bly + 6, 3, 3, bootDk);
+      px(ctx, blx + 1, bly + 8, 4, 2, OL);
+      px(ctx, blx + 1, bly + 8, 3, 1, bootDk);
+
+      const flx = 1 + leftLegX;
+      const fly = -10 + leftLegY;
+      px(ctx, flx - 1, fly, 5, 10, OL);
+      px(ctx, flx, fly, 3, 6, pants);
+      px(ctx, flx, fly, 1, 5, adjustHex(pants, 1.16));
+      px(ctx, flx, fly + 5, 3, 1, bootHi);
+      px(ctx, flx, fly + 6, 3, 3, boot);
+      px(ctx, flx, fly + 8, 5, 2, OL);
+      px(ctx, flx + 1, fly + 8, 3, 1, bootHi);
     } else if (!isSide) {
-      // Left leg
       const lly = -10 + leftLegY;
       px(ctx, -6, lly, 5, 10, OL);
       px(ctx, -5, lly, 3, 6, pants);
@@ -4795,7 +5013,6 @@ export function drawPlayerSprite(
       px(ctx, -5, lly + 6, 3, 3, boot);
       px(ctx, -6, lly + 8, 4, 2, OL);
       px(ctx, -5, lly + 8, 3, 1, bootDk);
-      // Right leg
       const rly = -10 + rightLegY;
       px(ctx, 1, rly, 5, 10, OL);
       px(ctx, 2, rly, 3, 6, pantsShade);
@@ -4804,7 +5021,6 @@ export function drawPlayerSprite(
       px(ctx, 1, rly + 8, 4, 2, OL);
       px(ctx, 2, rly + 8, 3, 1, bootDk);
     } else {
-      // Far leg (back)
       const rlx = -2 + rightLegX;
       const rly = -10 + rightLegY;
       px(ctx, rlx - 1, rly, 6, 10, OL);
@@ -4812,7 +5028,6 @@ export function drawPlayerSprite(
       px(ctx, rlx, rly + 6, 4, 3, bootDk);
       px(ctx, rlx + 1, rly + 7, 4, 2, OL);
       px(ctx, rlx + 1, rly + 7, 3, 1, bootDk);
-      // Near leg (front)
       const llx = -2 + leftLegX;
       const lly = -10 + leftLegY;
       px(ctx, llx - 1, lly, 6, 10, OL);
@@ -4826,68 +5041,98 @@ export function drawPlayerSprite(
   }
 
   // ---- TORSO, CAPE & ARMS ----
-  if (!isSide) {
-    if (dir === 'up') {
-      // Back cloak/cape hem (subtle lift while striding)
+  const swingingRightArm = swingProgress > 0 && swingKind !== 'hand';
+  if (isDiag) {
+    // ¾ Angled back arm
+    const bax = isDiagUp ? -8 : -7;
+    const bay = -19 + yOff + (isDiagUp ? rightArmY : leftArmY);
+    px(ctx, bax, bay, 4, 8, OL);
+    px(ctx, bax + 1, bay + 1, 2, 4, shirtShade);
+    px(ctx, bax + 1, bay + 5, 2, 2, skinShade);
+    // Small back traveler pack angled along opposite shoulder
+    if (isDiagDown) {
+      px(ctx, -8, -19 + yOff, 3, 7, OL);
+      px(ctx, -7, -18 + yOff, 2, 5, '#7c5130');
+    } else {
+      // Back cloak/cape hem on diagonal-up
+      px(ctx, -6, -19 + yOff, 11, 8 - capeLift, OL);
+      px(ctx, -5, -18 + yOff, 9, 6 - capeLift, cape);
+      px(ctx, -5, -18 + yOff, 4, 5 - capeLift, shirt);
+    }
+    // ¾ Angled torso
+    px(ctx, -5, -21 + yOff, 11, 12, OL);
+    px(ctx, -4, -20 + yOff, 9, 10, shirt);
+    px(ctx, -4, -20 + yOff, 3, 9, shirtShade);
+    px(ctx, 2, -20 + yOff, 3, 9, shirtHi);
+    px(ctx, -4, -20 + yOff, 9, 1, shirtHi);
+    if (isDiagDown) {
+      px(ctx, -1, -20 + yOff, 5, 2, '#efe3c8');
+      px(ctx, 1, -20 + yOff, 2, 2, skinShade);
+      // Angled cross-strap
+      px(ctx, -3, -19 + yOff, 2, 2, '#6b4326');
+      px(ctx, -1, -17 + yOff, 2, 2, '#6b4326');
+      px(ctx, 1, -15 + yOff, 2, 2, '#6b4326');
+      px(ctx, -4, -12 + yOff, 9, 2, belt);
+      px(ctx, 1, -12 + yOff, 3, 2, buckle);
+    } else {
+      px(ctx, -3, -20 + yOff, 7, 1, '#efe3c8');
+      px(ctx, -4, -12 + yOff, 9, 2, belt);
+      px(ctx, -3, -13 + yOff, 4, 3, '#6b4326');
+    }
+    // Front angled arm (raises forward slightly when swinging or holding light)
+    const fax = 4;
+    const fay = -19 + yOff + (swingingRightArm ? -2 : rightArmY);
+    px(ctx, fax, fay, 4, 9, OL);
+    px(ctx, fax + 1, fay + 1, 2, 5, shirt);
+    px(ctx, fax + 1, fay + 6, 2, 2, skin);
+  } else if (!isSide) {
+    if (isBackView) {
       px(ctx, -6, -19 + yOff, 12, 9 - capeLift, OL);
       px(ctx, -5, -18 + yOff, 10, 7 - capeLift, cape);
       px(ctx, -5, -18 + yOff, 4, 6 - capeLift, shirt);
       px(ctx, -4, -12 + yOff - capeLift, 8, 1, shirtShade);
     }
-
-    // Left arm
     const lax = -9;
     const lay = -19 + yOff + leftArmY;
     px(ctx, lax, lay, 4, 9, OL);
     px(ctx, lax + 1, lay + 1, 2, 5, shirtShade);
     px(ctx, lax + 1, lay + 6, 2, 2, skinShade);
-    // Right arm
     const rax = 5;
-    const ray = -19 + yOff + rightArmY;
+    const ray = -19 + yOff + (swingingRightArm ? -2 : rightArmY);
     px(ctx, rax, ray, 4, 9, OL);
     px(ctx, rax + 1, ray + 1, 2, 5, shirt);
     px(ctx, rax + 1, ray + 6, 2, 2, skin);
 
-    // Tunic torso
     px(ctx, -6, -21 + yOff, 12, 12, OL);
     px(ctx, -5, -20 + yOff, 10, 10, shirt);
-    // Left highlight / right shade
     px(ctx, -5, -20 + yOff, 3, 9, shirtHi);
     px(ctx, 2, -20 + yOff, 3, 9, shirtShade);
-    // Shoulder trim
     px(ctx, -5, -20 + yOff, 10, 1, shirtHi);
-    if (dir === 'down') {
-      // Adventurer collar & V-neck
+    if (isDown) {
       px(ctx, -3, -20 + yOff, 6, 2, '#efe3c8');
       px(ctx, -1, -20 + yOff, 2, 2, skinShade);
       px(ctx, -1, -18 + yOff, 2, 4, shirtShade);
-      // Leather satchel cross-strap
       px(ctx, -4, -19 + yOff, 2, 2, '#6b4326');
       px(ctx, -2, -17 + yOff, 2, 2, '#6b4326');
       px(ctx, 0, -15 + yOff, 2, 2, '#6b4326');
       px(ctx, 2, -13 + yOff, 2, 2, '#6b4326');
-      // Belt + golden buckle
       px(ctx, -5, -12 + yOff, 10, 2, belt);
       px(ctx, -1, -12 + yOff, 3, 2, buckle);
       px(ctx, 0, -12 + yOff, 1, 1, '#fff3b8');
-      // Tunic bottom hem split
       px(ctx, -5, -10 + yOff, 4, 1, shirtShade);
       px(ctx, 1, -10 + yOff, 4, 1, shirtShade);
     } else {
-      // Back collar & belt
       px(ctx, -4, -20 + yOff, 8, 1, '#efe3c8');
       px(ctx, -5, -12 + yOff, 10, 2, belt);
-      px(ctx, -2, -13 + yOff, 4, 3, '#6b4326'); // small traveler pouch on back
+      px(ctx, -2, -13 + yOff, 4, 3, '#6b4326');
       px(ctx, -1, -12 + yOff, 2, 1, buckle);
     }
   } else {
-    // Side view far arm
     const fax = -1 + rightArmX;
     const fay = -19 + yOff + rightArmY;
     px(ctx, fax, fay, 4, 8, OL);
     px(ctx, fax + 1, fay + 1, 2, 4, shirtShade);
     px(ctx, fax + 1, fay + 5, 2, 2, skinShade);
-    // Side torso with small back traveler pack
     px(ctx, -7, -19 + yOff, 3, 7, OL);
     px(ctx, -6, -18 + yOff, 2, 5, '#7c5130');
     px(ctx, -6, -15 + yOff, 2, 1, '#54331d');
@@ -4898,57 +5143,65 @@ export function drawPlayerSprite(
     px(ctx, -4, -20 + yOff, 8, 1, '#efe3c8');
     px(ctx, -4, -12 + yOff, 8, 2, belt);
     px(ctx, 2, -12 + yOff, 2, 2, buckle);
-    // Near swinging arm
     const nax = -1 + leftArmX;
-    const nay = -19 + yOff + leftArmY;
+    const nay = -19 + yOff + (swingingRightArm ? -2 : leftArmY);
     px(ctx, nax, nay, 4, 9, OL);
     px(ctx, nax + 1, nay + 1, 2, 5, shirt);
     px(ctx, nax + 1, nay + 6, 2, 2, skin);
   }
 
-  // ---- HEAD (crisp rounded pixel-art silhouette with 1px dark outline) ----
+  // ---- HEAD ----
   const hy = -33 + yOff;
   px(ctx, -6, hy + 1, 12, 11, OL);
   px(ctx, -5, hy, 10, 13, OL);
   px(ctx, -7, hy + 3, 14, 7, OL);
-  // Inner face skin fill
   px(ctx, -5, hy + 1, 10, 10, skin);
   px(ctx, -6, hy + 3, 12, 6, skin);
   px(ctx, -4, hy + 10, 8, 2, skinShade);
   px(ctx, -4, hy + 1, 5, 2, skinHi);
 
-  // Face features
-  if (dir === 'down') {
-    // Expressive pixel eyes with bright catchlight
+  // Face features oriented cleanly across all 8 directions
+  if (f8 === 'down') {
     px(ctx, -4, hy + 6, 2, 3, '#261812');
     px(ctx, 2, hy + 6, 2, 3, '#261812');
     px(ctx, -4, hy + 6, 1, 1, '#ffffff');
     px(ctx, 2, hy + 6, 1, 1, '#ffffff');
-    // Subtle eyebrows
     px(ctx, -4, hy + 5, 2, 1, hairDk);
     px(ctx, 2, hy + 5, 2, 1, hairDk);
-    // Soft cheek blush
     px(ctx, -5, hy + 8, 1, 1, 'rgba(228, 120, 112, 0.55)');
     px(ctx, 4, hy + 8, 1, 1, 'rgba(228, 120, 112, 0.55)');
-    // Subtle mouth pixel
     px(ctx, -1, hy + 10, 2, 1, adjustHex(skin, 0.72));
+  } else if (isDiagDown) {
+    // ¾ front face: both eyes shifted toward facing side!
+    px(ctx, -1, hy + 6, 2, 3, '#261812');
+    px(ctx, 3, hy + 6, 2, 3, '#261812');
+    px(ctx, 0, hy + 6, 1, 1, '#ffffff');
+    px(ctx, 4, hy + 6, 1, 1, '#ffffff');
+    px(ctx, -1, hy + 5, 2, 1, hairDk);
+    px(ctx, 3, hy + 5, 2, 1, hairDk);
+    px(ctx, 2, hy + 9, 1, 1, 'rgba(228, 120, 112, 0.5)');
+    px(ctx, -4, hy + 6, 2, 2, skinShade); // back ear
+    px(ctx, 1, hy + 10, 2, 1, adjustHex(skin, 0.72));
   } else if (isSide) {
-    // Side eye + ear + subtle cheek tint
     px(ctx, 2, hy + 6, 2, 3, '#261812');
     px(ctx, 3, hy + 6, 1, 1, '#ffffff');
     px(ctx, 2, hy + 5, 2, 1, hairDk);
     px(ctx, 1, hy + 9, 1, 1, 'rgba(228, 120, 112, 0.48)');
-    px(ctx, -2, hy + 6, 2, 2, skinShade); // ear
+    px(ctx, -2, hy + 6, 2, 2, skinShade);
+  } else if (isDiagUp) {
+    // ¾ back-side peek of cheek/ear
+    px(ctx, 4, hy + 6, 2, 2, skinShade);
   }
 
-  // ---- HAIR (crisp outlined layered styles) ----
-  if (dir === 'up') {
+  // ---- HAIR ----
+  if (isBackView || isDiagUp) {
     px(ctx, -6, hy - 1, 12, 10, OL);
     px(ctx, -7, hy + 2, 14, 7, OL);
     px(ctx, -5, hy, 10, 8, hair);
     px(ctx, -6, hy + 2, 12, 6, hair);
-    px(ctx, -4, hy, 6, 2, hairHi);
+    px(ctx, isDiagUp ? -5 : -4, hy, 6, 2, hairHi);
     px(ctx, -5, hy + 7, 10, 2, hairDk);
+    if (isDiagUp) px(ctx, 3, hy + 3, 3, 2, hairDk);
     if (appearance.hairStyle === 'long') {
       px(ctx, -6, hy + 8, 12, 6, OL);
       px(ctx, -5, hy + 8, 10, 5, hair);
@@ -4960,14 +5213,12 @@ export function drawPlayerSprite(
       px(ctx, 1, hy - 3, 2, 3, hair);
       px(ctx, 4, hy - 2, 2, 2, hairHi);
     }
-  } else if (dir === 'down') {
-    // Crown + side framing bangs
+  } else if (f8 === 'down') {
     px(ctx, -6, hy - 1, 12, 5, OL);
     px(ctx, -7, hy + 1, 14, 4, OL);
     px(ctx, -5, hy, 10, 4, hair);
     px(ctx, -6, hy + 2, 12, 2, hair);
     px(ctx, -4, hy, 6, 1, hairHi);
-    // Layered front bangs
     px(ctx, -6, hy + 4, 3, 3, OL);
     px(ctx, -5, hy + 4, 2, 2, hair);
     px(ctx, -2, hy + 4, 2, 1, hairDk);
@@ -4993,13 +5244,12 @@ export function drawPlayerSprite(
       px(ctx, 4, hy - 2, 2, 2, hairHi);
     }
   } else {
-    // Side hair mass
     px(ctx, -6, hy - 1, 12, 5, OL);
-    px(ctx, -7, hy + 1, 7, 9, OL);
+    px(ctx, -7, hy + 1, isDiagDown ? 6 : 7, 9, OL);
     px(ctx, -5, hy, 10, 4, hair);
-    px(ctx, -6, hy + 2, 5, 7, hair);
+    px(ctx, -6, hy + 2, isDiagDown ? 4 : 5, 7, hair);
     px(ctx, -4, hy, 5, 1, hairHi);
-    px(ctx, 3, hy + 3, 3, 2, hairDk); // front fringe tip
+    px(ctx, 3, hy + 3, 3, 2, hairDk);
     if (appearance.hairStyle === 'long') {
       px(ctx, -8, hy + 6, 4, 9, OL);
       px(ctx, -7, hy + 6, 3, 8, hair);
@@ -5011,125 +5261,215 @@ export function drawPlayerSprite(
     }
   }
 
-  // ---- TOOLS & 3-PHASE SWORD SLASH ARC ----
+  // ---- HELD OFF-HAND LIGHT (in FRONT when facing down / diag-down / side) ----
+  if (holdingLight && !lightBehind && offhandItem) {
+    const lx = isSide ? 4 : isDiagDown ? -7 : -9;
+    const ly = -14 + yOff + leftArmY;
+    const sway = (moving ? sinStride * 0.14 : 0) + (isSide ? 0.10 : -0.10);
+    drawOffhandLightProp(ctx, offhandItem, lx, ly, sway, worldTime, OL);
+  }
+
+  // ---- ACTIVE RIGHT-HAND TOOL / WEAPON (both animated swings & resting grip!) ----
+  const metal = getToolMetalColors(heldToolItem, swingKind);
   if (swingProgress > 0 && swingKind !== 'hand') {
-    const t = Math.max(0, Math.min(1, 1 - swingProgress));
+    const t = tSwing;
     if (swingKind === 'sword') {
-      // 3-phase slash timing: anticipation (0..0.22) -> snappy slash arc (0.22..0.68) -> recovery (0.68..1.0)
       let angle: number;
       if (t < 0.22) {
         const p = t / 0.22;
-        const ease = p * p;
-        angle = -1.25 - ease * 0.9; // wind back to -2.15 rad
-      } else if (t < 0.68) {
-        const p = (t - 0.22) / 0.46;
+        angle = -1.35 - p * p * 0.95; // windup back
+      } else if (t < 0.66) {
+        const p = (t - 0.22) / 0.44;
         const ease = 1 - Math.pow(1 - p, 3);
-        angle = -2.15 + ease * 3.55; // fast sweeping arc to +1.4 rad
+        angle = -2.3 + ease * 3.85; // sweeping slash
       } else {
-        const p = (t - 0.68) / 0.32;
-        angle = 1.4 - p * 0.45; // smooth settle to +0.95 rad
+        const p = (t - 0.66) / 0.34;
+        angle = 1.55 - p * 0.55; // follow-through settle
       }
-
-      // Draw cached crescent arc in front of character (for down/side)
       const arcs = getCachedSlashArcs();
       if (t < 0.22) {
         ctx.save();
-        ctx.translate(isSide ? -4 : -3, -24 + yOff);
+        ctx.translate(isSide || isDiag ? -4 : -3, -24 + yOff);
         ctx.drawImage(arcs[2], -6, -6);
         ctx.restore();
-      } else if (dir !== 'up' && t < 0.80) {
-        const arcImg = t < 0.56 ? arcs[0] : arcs[1];
+      } else if (!isUp && t < 0.80) {
+        const arcImg = t < 0.54 ? arcs[0] : arcs[1];
         ctx.save();
-        ctx.translate(isSide ? 3 : 0, -16 + yOff);
-        if (dir === 'down') {
+        ctx.translate(isSide || isDiag ? 4 : 0, -16 + yOff);
+        if (f8 === 'down') {
           ctx.rotate(Math.PI / 2);
           ctx.drawImage(arcImg, -10, -22);
+        } else if (isDiagDown) {
+          ctx.rotate(Math.PI / 4);
+          ctx.drawImage(arcImg, -9, -22);
         } else {
           ctx.drawImage(arcImg, -8, -22);
         }
         ctx.restore();
       }
-
-      // Detailed pixel-art sword rotated around hand pivot
       ctx.save();
-      const pivotX = isSide ? 3 : dir === 'down' ? 4 : -2;
+      const pivotX = isSide || isDiag ? 4 : f8 === 'down' ? 5 : -2;
       const pivotY = -16 + yOff;
       ctx.translate(pivotX, pivotY);
       ctx.rotate(angle);
-      // Pommel + grip
       px(ctx, -2, -2, 7, 4, OL);
       px(ctx, -1, -1, 2, 2, '#f2cc66');
-      px(ctx, 1, -1, 4, 2, '#7c4b27');
-      // Crossguard
+      px(ctx, 1, -1, 4, 2, metal.handle);
       px(ctx, 5, -5, 3, 10, OL);
       px(ctx, 6, -4, 1, 8, '#f2cc66');
       px(ctx, 6, -1, 1, 2, '#fff7c2');
-      // Steel blade with dark outline, fuller, and gleaming tip
-      px(ctx, 8, -3, 16, 6, OL);
-      px(ctx, 8, -2, 15, 4, '#a6c4d4');
-      px(ctx, 8, -2, 14, 2, '#e2f4fa');
-      px(ctx, 9, 0, 11, 1, '#7391a3');
-      px(ctx, 21, -2, 4, 4, OL);
-      px(ctx, 21, -1, 3, 2, '#ffffff');
+      px(ctx, 8, -3, 17, 6, OL);
+      px(ctx, 8, -2, 16, 4, metal.main);
+      px(ctx, 8, -2, 15, 2, metal.hi);
+      px(ctx, 9, 0, 12, 1, metal.shade);
+      px(ctx, 22, -2, 4, 4, OL);
+      px(ctx, 22, -1, 3, 2, '#ffffff');
       ctx.restore();
     } else if (swingKind === 'bow') {
-      // Crisp wooden recurve bow draw & string release animation oriented to facing direction
       const drawBack = t < 0.38 ? Math.round((t / 0.38) * 3) : 0;
-      const pivotX = isSide ? 5 : dir === 'down' ? 1 : -1;
-      const pivotY = dir === 'down' ? -13 + yOff : dir === 'up' ? -19 + yOff : -16 + yOff;
+      const pivotX = isSide || isDiag ? 5 : f8 === 'down' ? 1 : -1;
+      const pivotY = isDown ? -13 + yOff : isUp ? -19 + yOff : -16 + yOff;
       ctx.save();
       ctx.translate(pivotX, pivotY);
-      if (dir === 'down') ctx.rotate(Math.PI / 2);
-      else if (dir === 'up') ctx.rotate(-Math.PI / 2);
-      // Curved wooden bow limb
+      if (f8 === 'down') ctx.rotate(Math.PI / 2);
+      else if (f8 === 'up') ctx.rotate(-Math.PI / 2);
+      else if (isDiagDown) ctx.rotate(Math.PI / 4);
+      else if (isDiagUp) ctx.rotate(-Math.PI / 4);
       px(ctx, 2, -8, 2, 16, OL);
       px(ctx, 3, -7, 2, 14, '#8b5a2b');
       px(ctx, 4, -5, 1, 10, '#c89254');
       px(ctx, 1, -9, 2, 2, '#6b4226');
       px(ctx, 1, 7, 2, 2, '#6b4226');
-      // Taut bowstring pulling back during anticipation
       px(ctx, 1 - drawBack, -7, 1, 14, '#e5e7eb');
-      // Nocked arrow briefly visible before release
       if (t < 0.42) {
         px(ctx, -2 - drawBack, -1, 10, 2, '#a16207');
         px(ctx, 7 - drawBack, -1, 3, 2, '#f8fafc');
       }
       ctx.restore();
     } else if (swingKind === 'water') {
-      const angle = -0.9 + t * 1.6;
+      const angle = -0.5 + Math.sin(t * Math.PI) * 0.85;
       ctx.save();
-      ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
+      ctx.translate(isSide || isDiag ? 5 : 4, -15 + yOff);
       ctx.rotate(angle);
-      px(ctx, 2, -4, 10, 9, OL);
-      px(ctx, 3, -3, 8, 7, '#5e88b0');
-      px(ctx, 11, -2, 5, 3, '#9ed9ff');
+      px(ctx, 1, -4, 10, 9, OL);
+      px(ctx, 2, -3, 8, 7, '#5e88b0');
+      px(ctx, 3, -3, 6, 2, '#8cb8de');
+      px(ctx, 10, -2, 5, 3, '#9ed9ff');
+      // Animated water droplets falling from spout
+      const drop = (t * 3) % 1;
+      px(ctx, 14, 1 + Math.round(drop * 6), 2, 2, '#8ad8ff');
+      px(ctx, 17, 2 + Math.round(((drop + 0.5) % 1) * 6), 1, 2, '#d4f1ff');
       ctx.restore();
     } else if (swingKind === 'fish') {
-      const angle = -1.25 + t * 2.2;
+      const angle = t < 0.35 ? -1.45 - (t / 0.35) * 0.5 : -1.95 + ((t - 0.35) / 0.65) * 2.55;
       ctx.save();
-      ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
+      ctx.translate(isSide || isDiag ? 4 : 4, -16 + yOff);
       ctx.rotate(angle);
-      px(ctx, 0, -1, 21, 3, OL);
-      px(ctx, 1, 0, 19, 1, '#9e6b3f');
+      px(ctx, 0, -1, 22, 3, OL);
+      px(ctx, 1, 0, 20, 1, '#9e6b3f');
+      // Thin casting line tip
+      if (t > 0.45) {
+        ctx.fillStyle = 'rgba(235, 248, 255, 0.78)';
+        ctx.fillRect(21, 1, 1, 10);
+      }
       ctx.restore();
     } else {
-      const angle = -1.25 + t * 2.4;
-      ctx.save();
-      ctx.translate(isSide ? 4 : dir === 'down' ? 4 : -2, -16 + yOff);
-      ctx.rotate(angle);
-      px(ctx, -1, -2, 15, 4, OL);
-      px(ctx, 0, -1, 13, 2, '#8a5b35');
-      if (swingKind === 'axe') {
-        px(ctx, 10, -7, 7, 10, OL);
-        px(ctx, 11, -6, 5, 8, '#c2ccd1');
-        px(ctx, 14, -6, 2, 8, '#eef5f7');
-      } else if (swingKind === 'hoe') {
-        px(ctx, 11, -6, 4, 11, OL);
-        px(ctx, 12, -5, 2, 9, '#b8c4c9');
+      // Multi-phase heavy tool swing for AXE (menebang), PICK (menambang), HOE (mencangkul)!
+      let angle: number;
+      if (t < 0.28) {
+        // Phase 1: high overhead wind-up
+        const p = t / 0.28;
+        angle = -0.8 - p * p * 1.45;
+      } else if (t < 0.58) {
+        // Phase 2: fast heavy downward chop/mine strike
+        const p = (t - 0.28) / 0.30;
+        const ease = 1 - Math.pow(1 - p, 3);
+        angle = -2.25 + ease * 3.35;
       } else {
-        px(ctx, 10, -8, 5, 15, OL);
-        px(ctx, 11, -7, 3, 13, '#b8c4c9');
-        px(ctx, 13, -5, 1, 9, '#eef5f7');
+        // Phase 3: bounce recoil & settle
+        const p = (t - 0.58) / 0.42;
+        angle = 1.1 - Math.sin(p * Math.PI) * 0.32 - p * 0.25;
+      }
+
+      // Crisp kinetic swing smear arc during impact frames
+      if (t >= 0.32 && t < 0.62) {
+        ctx.save();
+        ctx.strokeStyle = swingKind === 'pick' ? 'rgba(255, 245, 200, 0.62)' : 'rgba(235, 248, 255, 0.58)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(isSide || isDiag ? 4 : 3, -15 + yOff, 17, -1.15, 0.65);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(isSide || isDiag ? 4 : f8 === 'down' ? 5 : -2, -16 + yOff);
+      ctx.rotate(angle);
+      px(ctx, -2, -2, 17, 4, OL);
+      px(ctx, -1, -1, 15, 2, metal.handle);
+      if (swingKind === 'axe') {
+        px(ctx, 11, -8, 8, 12, OL);
+        px(ctx, 12, -7, 6, 10, metal.main);
+        px(ctx, 15, -7, 3, 10, metal.hi);
+        px(ctx, 12, -7, 2, 10, metal.shade);
+      } else if (swingKind === 'hoe') {
+        px(ctx, 12, -6, 4, 12, OL);
+        px(ctx, 13, -5, 2, 10, metal.main);
+        px(ctx, 14, -5, 1, 10, metal.hi);
+      } else {
+        // Pickaxe curved double-pronged head
+        px(ctx, 11, -9, 5, 17, OL);
+        px(ctx, 12, -8, 3, 15, metal.main);
+        px(ctx, 14, -6, 1, 11, metal.hi);
+        px(ctx, 9, -9, 3, 3, OL);
+        px(ctx, 10, -8, 2, 2, metal.shade);
+        px(ctx, 9, 5, 3, 3, OL);
+        px(ctx, 10, 6, 2, 2, metal.hi);
+      }
+      ctx.restore();
+    }
+  } else if (heldToolItem && !sitting && !swimming && !diving && !isBackView) {
+    // Resting held tool / weapon in right hand while idle or walking!
+    const restDef = ITEMS[heldToolItem];
+    const kind = restDef?.toolKind;
+    if (kind === 'sword' || kind === 'axe' || kind === 'pickaxe' || kind === 'hoe' || kind === 'fishing_rod') {
+      const rx = isSide ? 2 : isDiag ? 6 : 7;
+      const ry = -13 + yOff + rightArmY;
+      ctx.save();
+      ctx.translate(rx, ry);
+      const sway = moving ? sinStride * 0.16 : 0;
+      if (kind === 'sword') {
+        ctx.rotate(-0.55 + sway);
+        px(ctx, -1, -1, 5, 3, OL);
+        px(ctx, 0, 0, 3, 1, metal.handle);
+        px(ctx, 3, -3, 2, 7, '#f2cc66');
+        px(ctx, 5, -2, 12, 4, OL);
+        px(ctx, 5, -1, 11, 2, metal.main);
+        px(ctx, 6, -1, 9, 1, metal.hi);
+      } else if (kind === 'axe') {
+        ctx.rotate(-0.75 + sway);
+        px(ctx, -1, -1, 12, 3, OL);
+        px(ctx, 0, 0, 10, 1, metal.handle);
+        px(ctx, 8, -5, 5, 8, OL);
+        px(ctx, 9, -4, 3, 6, metal.main);
+        px(ctx, 11, -4, 1, 6, metal.hi);
+      } else if (kind === 'pickaxe') {
+        ctx.rotate(-0.75 + sway);
+        px(ctx, -1, -1, 12, 3, OL);
+        px(ctx, 0, 0, 10, 1, metal.handle);
+        px(ctx, 8, -6, 4, 11, OL);
+        px(ctx, 9, -5, 2, 9, metal.main);
+        px(ctx, 10, -4, 1, 7, metal.hi);
+      } else if (kind === 'hoe') {
+        ctx.rotate(-0.65 + sway);
+        px(ctx, -1, -1, 12, 3, OL);
+        px(ctx, 0, 0, 10, 1, metal.handle);
+        px(ctx, 9, -4, 3, 8, OL);
+        px(ctx, 10, -3, 1, 6, metal.main);
+      } else if (kind === 'fishing_rod') {
+        ctx.rotate(-0.4 + sway);
+        px(ctx, -1, -1, 14, 2, OL);
+        px(ctx, 0, 0, 12, 1, '#9e6b3f');
       }
       ctx.restore();
     }

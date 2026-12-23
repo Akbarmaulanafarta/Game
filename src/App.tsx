@@ -69,8 +69,17 @@ import { GameMenuModal } from './components/GameMenuModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { ItemIcon } from './components/PixelSprite';
 import { TouchControls } from './components/TouchControls';
+import { StoryIntroModal } from './components/StoryIntroModal';
 import { useHudSettings } from './hooks/useHudSettings';
 import { DEFAULT_APPEARANCE, HOTBAR_SIZE, ITEMS, QUESTS, formatGameTime } from './game/constants';
+import {
+  ENDING_SLIDES,
+  PROLOGUE_SLIDES,
+  STORY_CHAPTERS,
+  STORY_ENDING_KEY,
+  STORY_PROLOGUE_KEY,
+  type StoryChapter,
+} from './game/storyline';
 import { ElariaEngine, type ModalTab } from './game/engine';
 import type { HudSnapshot } from './game/types';
 
@@ -121,6 +130,7 @@ const INITIAL_HUD: HudSnapshot = {
     watering_can: null,
     fishing_rod: null,
     armor: null,
+    offhand: null,
   },
   selectedSlot: 0,
   selectedTile: null,
@@ -302,6 +312,24 @@ function PhaseIcon({ phase }: { phase: HudSnapshot['phaseLabel'] }) {
   }
 }
 
+const SEASON_LABEL_ID: Record<HudSnapshot['season'], string> = {
+  Spring: 'Semi',
+  Sakura: 'Sakura',
+  Summer: 'Panas',
+  Autumn: 'Gugur',
+  Winter: 'Dingin',
+};
+
+const WEATHER_LABEL_ID: Record<HudSnapshot['weather'], string> = {
+  clear: 'Cerah',
+  cloudy: 'Berawan',
+  rain: 'Hujan',
+  storm: 'Badai',
+  fog: 'Kabut',
+  snow: 'Salju',
+  blizzard: 'Badai Salju',
+};
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
@@ -317,6 +345,21 @@ export default function App() {
   const [showBarnModal, setShowBarnModal] = useState(false);
   const [barnModalTab, setBarnModalTab] = useState<'barn' | 'acquire'>('barn');
   const [barnMinimapExpanded, setBarnMinimapExpanded] = useState(false);
+  const [storyOverlay, setStoryOverlay] = useState<
+    | { kind: 'prologue' }
+    | { kind: 'ending' }
+    | { kind: 'chapter'; chapter: StoryChapter }
+    | null
+  >(null);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('elaria_bgm_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [showStoryPill, setShowStoryPill] = useState(true);
   const [tpX, setTpX] = useState('72');
   const [tpY, setTpY] = useState('72');
   const [contractSkillCooldown, setContractSkillCooldown] = useState(false);
@@ -457,7 +500,8 @@ export default function App() {
     Boolean(hud.activeCapitalShop) ||
     Boolean(hud.activeBlackMarketSiteId) ||
     Boolean(hud.activeNoticeBoardLandmarkId) ||
-    Boolean(hud.pendingTrade);
+    Boolean(hud.pendingTrade) ||
+    storyOverlay !== null;
 
   useEffect(() => {
     engineRef.current?.setModalOpen(anyOverlayOpen);
@@ -519,6 +563,41 @@ export default function App() {
     () => QUESTS.filter((q) => !hud.quests[q.id]?.claimed && (hud.quests[q.id]?.progress ?? 0) >= q.targetCount).length,
     [hud.quests]
   );
+  const activeStoryProgress = useMemo(() => {
+    for (const ch of STORY_CHAPTERS) {
+      const incompleteId = ch.questIds.find(
+        (id) => (hud.quests[id]?.progress ?? 0) < (QUESTS.find((q) => q.id === id)?.targetCount ?? 1)
+      );
+      if (incompleteId) {
+        const q = QUESTS.find((x) => x.id === incompleteId);
+        const prog = hud.quests[incompleteId]?.progress ?? 0;
+        return { chapter: ch, quest: q, progress: prog, allDone: false };
+      }
+    }
+    return {
+      chapter: STORY_CHAPTERS[STORY_CHAPTERS.length - 1],
+      quest: null,
+      progress: 0,
+      allDone: true,
+    };
+  }, [hud.quests]);
+
+  // Trigger the Immortality Revelation ending once when Bab V (q_boss) is cleared
+  useEffect(() => {
+    if (hud.mode !== 'PLAYING') return;
+    const bossDone =
+      (hud.quests.q_boss?.progress ?? 0) >=
+      (QUESTS.find((q) => q.id === 'q_boss')?.targetCount ?? 1);
+    if (!bossDone || storyOverlay !== null) return;
+    try {
+      if (window.localStorage.getItem(STORY_ENDING_KEY) === '1') return;
+      window.localStorage.setItem(STORY_ENDING_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    setStoryOverlay({ kind: 'ending' });
+  }, [hud.mode, hud.quests.q_boss, storyOverlay]);
+
   const hasWorldAlert = Boolean(
     hud.ecosystem?.activeDragonDisasterId ||
       hud.ecosystem?.activeRaidTribeId ||
@@ -559,7 +638,9 @@ export default function App() {
           if (hud.mode !== 'PLAYING') return;
           const isBuildOrManage = hud.interactionMode !== 'normal' || Boolean(hud.buildModeItem);
           const isInteriorNoTarget = Boolean(hud.activeInterior && !hud.canAttack);
-          if (lastPointerTypeRef.current === 'mouse' && !isBuildOrManage && !isInteriorNoTarget) {
+          const clickedBuilding =
+            !hud.canAttack && Boolean(engineRef.current?.hasManageableBuildingAtClient(e.clientX, e.clientY));
+          if (lastPointerTypeRef.current === 'mouse' && !isBuildOrManage && !isInteriorNoTarget && !clickedBuilding) {
             engineRef.current?.triggerAttack();
             return;
           }
@@ -585,8 +666,8 @@ export default function App() {
               >
                 Elaria
               </h1>
-              <p className="font-pixel mt-2 text-xs tracking-wider text-[#e8d29c] drop-shadow-[0_2px_0_#26170c] sm:text-sm">
-                Beyond the Living World
+              <p className="font-pixel mt-2 text-[11px] tracking-wider text-[#e8d29c] drop-shadow-[0_2px_0_#26170c] sm:text-xs">
+                Kisah Mahasiswa di Dunia Asing · Misteri &amp; Keabadian
               </p>
             </div>
 
@@ -604,7 +685,7 @@ export default function App() {
                   className="leaf-button flex min-w-44 items-center justify-center gap-2 rounded-lg px-6 py-3 font-pixel text-sm whitespace-nowrap"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  Continue
+                  Lanjutkan
                 </button>
               )}
               <button
@@ -616,7 +697,7 @@ export default function App() {
                 className="wood-button flex min-w-40 items-center justify-center gap-2 rounded-lg px-5 py-3 font-pixel text-xs whitespace-nowrap sm:text-sm"
               >
                 <Upload className="h-4 w-4" />
-                Load Game
+                Muat Save
               </button>
               <button
                 type="button"
@@ -624,7 +705,16 @@ export default function App() {
                   void runWithLoading(
                     'Membangun dunia baru Elaria...',
                     'Selamat datang di Elaria!',
-                    () => engineRef.current?.startNewGame()
+                    () => {
+                      engineRef.current?.startNewGame();
+                      try {
+                        window.localStorage.removeItem(STORY_PROLOGUE_KEY);
+                        window.localStorage.removeItem(STORY_ENDING_KEY);
+                      } catch {
+                        // ignore
+                      }
+                      setStoryOverlay({ kind: 'prologue' });
+                    }
                   )
                 }
                 className={`${
@@ -632,7 +722,7 @@ export default function App() {
                 } flex min-w-44 items-center justify-center gap-2 rounded-lg px-6 py-3 font-pixel text-sm whitespace-nowrap`}
               >
                 <Compass className="h-4 w-4" />
-                {hud.hasSave ? 'New World' : 'Play'}
+                {hud.hasSave ? 'Mulai Baru' : 'Mulai'}
               </button>
             </div>
 
@@ -704,7 +794,7 @@ export default function App() {
                   </span>
                   <span
                     className="flex items-center text-[#d6e8f8]"
-                    title={`Weather: ${hud.weather}`}
+                    title={`Cuaca: ${WEATHER_LABEL_ID[hud.weather] ?? hud.weather}`}
                   >
                     <WeatherIcon weather={hud.weather} />
                   </span>
@@ -713,14 +803,14 @@ export default function App() {
                       className={`ml-0.5 text-[10px] font-bold ${
                         hud.saveStatus === 'failed' ? 'text-[#ff8a80]' : 'text-[#ffe07d]'
                       }`}
-                      title={hud.saveError || 'Autosave'}
+                      title={hud.saveError || 'Simpan otomatis'}
                     >
                       <Save className="h-3 w-3" />
                     </span>
                   )}
                 </div>
                 <div className="max-w-44 truncate text-[10px] font-medium capitalize text-[#e0c495] tabular-nums sm:max-w-60">
-                  {hud.season} · D{hud.day} · {hud.biome}
+                  {SEASON_LABEL_ID[hud.season] ?? hud.season} · H{hud.day} · {hud.biome}
                 </div>
               </div>
             </div>
@@ -957,8 +1047,8 @@ export default function App() {
                     else updateHudSettings({ showMinimap: false });
                   }}
                   className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded bg-black/60 text-[#fdf3dc] hover:bg-black/80"
-                  title={inBarn ? 'Lipat Minimap' : 'Hide Minimap'}
-                  aria-label={inBarn ? 'Lipat minimap' : 'Hide minimap'}
+                  title={inBarn ? 'Lipat Minimap' : 'Sembunyikan Minimap'}
+                  aria-label={inBarn ? 'Lipat minimap' : 'Sembunyikan minimap'}
                 >
                   <EyeOff className="h-2.5 w-2.5" />
                 </button>
@@ -966,8 +1056,8 @@ export default function App() {
                   type="button"
                   onClick={() => setModal('map')}
                   className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded bg-black/60 text-[#ffe899] hover:bg-black/80"
-                  title="Open World Map (M)"
-                  aria-label="Open full map"
+                  title="Buka Peta Dunia (M)"
+                  aria-label="Buka peta lengkap"
                 >
                   <Maximize2 className="h-2.5 w-2.5" />
                 </button>
@@ -1224,6 +1314,40 @@ export default function App() {
             </button>
           )}
 
+          {/* Compact Story Objective Tracker (hidden when overlays/banners occupy top or dismissed) */}
+          {hud.mode === 'PLAYING' &&
+            showStoryPill &&
+            !anyOverlayOpen &&
+            hud.interactionMode === 'normal' &&
+            !hud.selectedTile &&
+            !hud.activeInterior && (
+              <div className="fixed top-20 left-2 z-10 flex max-w-[66vw] items-center gap-1 rounded-lg border border-[#e8c67c]/35 bg-[#231710]/78 px-2 py-1 text-[10px] text-[#fff4d6] shadow-md backdrop-blur-xs sm:top-24 sm:left-3 sm:max-w-xs">
+                <button
+                  type="button"
+                  onClick={() => setStoryOverlay({ kind: 'chapter', chapter: activeStoryProgress.chapter })}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[#ffe39b]"
+                  title="Buka bab cerita saat ini"
+                >
+                  <BookOpen className="h-3 w-3 shrink-0 text-[#f4c66a]" />
+                  <span className="truncate font-semibold">
+                    {activeStoryProgress.allDone
+                      ? 'Segel Keabadian Utuh'
+                      : `Bab ${activeStoryProgress.chapter.roman}: ${
+                          activeStoryProgress.quest?.title.replace(/^Bab [IVX]+ · /, '') ?? activeStoryProgress.chapter.title
+                        } (${activeStoryProgress.progress}/${activeStoryProgress.quest?.targetCount ?? 1})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStoryPill(false)}
+                  className="ml-0.5 rounded px-1 text-[#d9c398] hover:text-white"
+                  aria-label="Sembunyikan tujuan cerita"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
           {/* Active Move/Demolish Mode Banner */}
           {hud.interactionMode !== 'normal' && (
             <div
@@ -1235,17 +1359,17 @@ export default function App() {
             >
               <span>
                 {hud.interactionMode === 'demolish'
-                  ? 'Demolish · Tap building'
+                  ? 'Hapus · Ketuk bangunan'
                   : hud.movingBuilding
-                    ? `Move ${hud.movingBuilding.label}`
-                    : 'Move · Tap building'}
+                    ? `Pindah ${hud.movingBuilding.label}`
+                    : 'Pindah · Ketuk bangunan'}
               </span>
               <button
                 type="button"
                 onClick={() => engineRef.current?.setInteractionMode('normal')}
                 className="rounded bg-black/35 px-1.5 py-0.5 text-[9px] hover:bg-black/55"
               >
-                Done
+                Selesai
               </button>
             </div>
           )}
@@ -1287,14 +1411,14 @@ export default function App() {
               >
                 <Check className="h-3 w-3" />
                 {hud.selectedTile.isDemolishTarget
-                  ? 'DEMOLISH'
+                  ? 'HAPUS'
                   : hud.selectedTile.isMovePreview
-                    ? 'MOVE'
+                    ? 'PINDAH'
                     : hud.selectedTile.isBuildPreview
-                      ? 'PLACE'
-                      : hud.targetShortLabel ?? 'USE'}
+                      ? 'TARUH'
+                      : hud.targetShortLabel ?? 'PAKAI'}
               </button>
-              {hud.selectedTile.canManageBuilding && hud.interactionMode === 'normal' && (
+              {(hud.selectedTile.canMoveBuilding || hud.selectedTile.canManageBuilding) && hud.interactionMode === 'normal' && (
                 <>
                   <button
                     type="button"
@@ -1302,24 +1426,27 @@ export default function App() {
                       e.stopPropagation();
                       engineRef.current?.startMoveSelected();
                     }}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#2f6f99] text-white"
-                    title="Move building"
-                    aria-label="Move building"
+                    className="flex h-7 shrink-0 items-center gap-1 rounded bg-[#2f6f99] px-2 text-[10px] font-bold whitespace-nowrap text-white hover:bg-[#3a81b0] active:scale-95"
+                    title="Pindah bangunan"
+                    aria-label="Pindah bangunan"
                   >
                     <Move className="h-3.5 w-3.5" />
+                    <span>Pindah</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      engineRef.current?.requestDemolishSelected();
-                    }}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#8f2e28] text-white"
-                    title="Demolish building"
-                    aria-label="Demolish building"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {hud.selectedTile.canManageBuilding && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        engineRef.current?.requestDemolishSelected();
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#8f2e28] text-white hover:bg-[#aa3a33] active:scale-95"
+                      title="Hapus bangunan"
+                      aria-label="Hapus bangunan"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </>
               )}
               <span className="h-5 w-px bg-[#f4d3a1]/25" aria-hidden="true" />
@@ -1345,7 +1472,7 @@ export default function App() {
                 }}
                 onMouseDown={(e) => e.stopPropagation()}
                 className="ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#ff9d9d]/60 bg-[#7a201c]/95 text-white shadow active:scale-95"
-                aria-label="Cancel selection"
+                aria-label="Batal pilihan"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1364,7 +1491,7 @@ export default function App() {
                   <span className="font-pixel rounded bg-[#9e271b] px-1.5 py-0.5 text-[9px] text-[#fff0c4]">
                     Space
                   </span>
-                  <span className="whitespace-nowrap">Attack {hud.attackTargetLabel}</span>
+                  <span className="whitespace-nowrap">Serang {hud.attackTargetLabel}</span>
                 </button>
               )}
               {!hud.selectedTile && hud.targetLabel && (
@@ -1547,8 +1674,8 @@ export default function App() {
                   type="button"
                   onClick={() => setModal('village')}
                   className={`wood-button flex shrink-0 items-center justify-center rounded-lg ${slotSizeCls}`}
-                  title="Villagers (V)"
-                  aria-label="Open village"
+                  title="Warga Desa (V)"
+                  aria-label="Buka panel desa"
                 >
                   <Users className="h-4 w-4" />
                 </button>
@@ -1556,8 +1683,8 @@ export default function App() {
                   type="button"
                   onClick={() => setModal('inventory')}
                   className={`wood-button flex shrink-0 items-center justify-center rounded-lg ${slotSizeCls}`}
-                  title="Bag (I)"
-                  aria-label="Open bag"
+                  title="Tas (I)"
+                  aria-label="Buka tas"
                 >
                   <Backpack className="h-4 w-4" />
                 </button>
@@ -1571,12 +1698,12 @@ export default function App() {
       {hud.mode === 'PAUSED' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
           <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-6 text-center">
-            <h2 className="font-pixel text-lg text-[#3a2415]">Paused</h2>
+            <h2 className="font-pixel text-lg text-[#3a2415]">Dijeda</h2>
             <p className="text-xs font-medium text-[#6e4c30] tabular-nums">
-              {hud.season} · Day {hud.day} · {hud.timeString} · Seed {hud.seed}
+              {SEASON_LABEL_ID[hud.season] ?? hud.season} · Hari {hud.day} · {hud.timeString} · Seed {hud.seed}
             </p>
             <div className="w-full rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5 text-left">
-              <div className="mb-1.5 text-[11px] font-bold text-[#4a311f]">Time Speed</div>
+              <div className="mb-1.5 text-[11px] font-bold text-[#4a311f]">Kecepatan Waktu</div>
               <div className="grid grid-cols-4 gap-1">
                 {[0.5, 1, 1.5, 2].map((sp) => (
                   <button
@@ -1594,7 +1721,7 @@ export default function App() {
                 ))}
               </div>
               <div className="mt-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-[#4a311f]">Low-FX (Android)</span>
+                <span className="text-[11px] font-bold text-[#4a311f]">Mode Ringan (Low-FX)</span>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.setLowFx(!hud.lowFx)}
@@ -1604,13 +1731,13 @@ export default function App() {
                       : 'border-[#4a311f]/25 bg-[#efe0bf] text-[#3a2415]'
                   }`}
                 >
-                  {hud.lowFx ? 'ON' : 'OFF'}
+                  {hud.lowFx ? 'AKTIF' : 'MATI'}
                 </button>
               </div>
               <div className="mt-2.5">
                 <div className="mb-1 flex justify-between text-[11px] font-bold text-[#4a311f]">
-                  <span>Player Aging Speed</span>
-                  <span className="tabular-nums">Age +{Math.floor(hud.civilization.playerAgeDays)}d</span>
+                  <span>Laju Penuaan</span>
+                  <span className="tabular-nums">Usia +{Math.floor(hud.civilization.playerAgeDays)}h</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1">
                   {[0, 0.15, 0.5, 1].map((sp) => (
@@ -1637,7 +1764,7 @@ export default function App() {
                 className="leaf-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Resume
+                Lanjutkan
               </button>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -1649,7 +1776,7 @@ export default function App() {
                   className="leaf-button flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Save Game
+                  Simpan
                 </button>
                 <button
                   type="button"
@@ -1660,7 +1787,7 @@ export default function App() {
                   className="flex items-center justify-center gap-1.5 rounded-lg border-2 border-[#234566] bg-[#3b72a6] py-2 text-xs font-bold text-white"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  Load Game
+                  Muat
                 </button>
               </div>
               <button
@@ -1680,7 +1807,7 @@ export default function App() {
                 className="wood-button flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                HUD &amp; Layout Settings
+                Pengaturan HUD &amp; Suara
               </button>
               <button
                 type="button"
@@ -1691,7 +1818,7 @@ export default function App() {
                 className="flex items-center justify-center gap-2 rounded-lg border border-[#a990f0]/50 bg-[#442e7a] py-2 text-xs font-bold text-white"
               >
                 <Ghost className="h-4 w-4 text-[#7de8ff]" />
-                Magic: Ghost Army ({hud.activeGhosts.length}/{hud.maxActiveGhosts})
+                Sihir: Pasukan Hantu ({hud.activeGhosts.length}/{hud.maxActiveGhosts})
               </button>
               <button
                 type="button"
@@ -1702,7 +1829,7 @@ export default function App() {
                 className="wood-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold"
               >
                 <Shirt className="h-4 w-4" />
-                Customize Traveler
+                Kostum Pengembara
               </button>
               <button
                 type="button"
@@ -1716,7 +1843,7 @@ export default function App() {
                 className="wood-button flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold"
               >
                 <RotateCcw className="h-4 w-4" />
-                New World
+                Dunia Baru
               </button>
             </div>
           </div>
@@ -1781,9 +1908,9 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-5 text-center">
             <BedDouble className="h-8 w-8 text-[#5c3b24]" />
-            <h2 className="font-pixel text-sm text-[#3a2415]">Sleep Until Morning?</h2>
+            <h2 className="font-pixel text-sm text-[#3a2415]">Tidur Sampai Pagi?</h2>
             <div className="text-xs font-semibold text-[#5b3d26]">
-              {hud.sleepPrompt.bedLabel} · Recover {hud.sleepPrompt.hpGainPct}% HP &amp; {hud.sleepPrompt.staminaGainPct}% Stamina
+              {hud.sleepPrompt.bedLabel} · Pulihkan {hud.sleepPrompt.hpGainPct}% HP &amp; {hud.sleepPrompt.staminaGainPct}% Stamina
             </div>
             {hud.sleepPrompt.blockedReason ? (
               <div className="w-full rounded border border-[#b8423c]/60 bg-[#fde8e6] px-3 py-2 text-xs font-bold text-[#8c231c]">
@@ -1791,7 +1918,7 @@ export default function App() {
               </div>
             ) : (
               <p className="text-[11px] text-[#6e4c30]">
-                Saves your progress and advances safely to Dawn (6:30 AM).
+                Menyimpan progres dan mempercepat waktu dengan aman hingga fajar (06:30).
               </p>
             )}
             <div className="flex w-full gap-2">
@@ -1800,7 +1927,7 @@ export default function App() {
                 onClick={() => engineRef.current?.cancelSleep()}
                 className="wood-button flex-1 rounded-lg py-2 text-xs font-bold"
               >
-                Cancel
+                Batal
               </button>
               <button
                 type="button"
@@ -1808,7 +1935,7 @@ export default function App() {
                 onClick={() => engineRef.current?.confirmSleep()}
                 className="leaf-button flex-1 rounded-lg py-2 text-xs font-bold disabled:opacity-50"
               >
-                Sleep
+                Tidur
               </button>
             </div>
           </div>
@@ -1820,13 +1947,13 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="parchment-panel flex w-full max-w-xs flex-col items-center gap-3 rounded-xl p-5 text-center">
             <Trash2 className="h-8 w-8 text-[#a8322c]" />
-            <h2 className="font-pixel text-sm text-[#3a2415]">Demolish {hud.demolishPrompt.label}?</h2>
+            <h2 className="font-pixel text-sm text-[#3a2415]">Hapus {hud.demolishPrompt.label}?</h2>
             <div className="text-xs font-semibold text-[#5b3d26]">
-              Condition: {hud.demolishPrompt.hpPct}% HP
+              Kondisi: {hud.demolishPrompt.hpPct}% HP
             </div>
             {hud.demolishPrompt.refund.length > 0 && (
               <div className="w-full rounded border border-[#4a311f]/20 bg-[#faf0d8] px-3 py-2 text-xs text-[#3a2415]">
-                <div className="mb-1 text-[10px] font-bold uppercase text-[#7a5a3c]">Material Refund</div>
+                <div className="mb-1 text-[10px] font-bold uppercase text-[#7a5a3c]">Pengembalian Bahan</div>
                 <div className="flex flex-wrap justify-center gap-2">
                   {hud.demolishPrompt.refund.map((r) => (
                     <span key={r.item} className="rounded bg-[#e8d7b5] px-2 py-0.5 text-[11px] font-bold">
@@ -1852,7 +1979,7 @@ export default function App() {
                 onClick={() => engineRef.current?.cancelDemolish()}
                 className="wood-button flex-1 rounded-lg py-2 text-xs font-bold"
               >
-                Cancel
+                Batal
               </button>
               <button
                 type="button"
@@ -1860,7 +1987,7 @@ export default function App() {
                 onClick={() => engineRef.current?.confirmDemolish()}
                 className="flex-1 rounded-lg border-2 border-[#3d120f] bg-[#b53a33] py-2 text-xs font-bold text-white disabled:opacity-50"
               >
-                Demolish
+                Hapus
               </button>
             </div>
           </div>
@@ -1916,6 +2043,8 @@ export default function App() {
             if (modal === 'crafting') engineRef.current?.setActiveCraftingStation(null);
             setModal('none');
           }}
+          onOpenStorySlides={(kind) => setStoryOverlay({ kind })}
+          onOpenChapter={(chapter) => setStoryOverlay({ kind: 'chapter', chapter })}
         />
       )}
 
@@ -2581,6 +2710,11 @@ export default function App() {
           onToggleTouch={() => setShowTouch((v) => !v)}
           muted={hud.muted}
           onToggleMute={() => engineRef.current?.toggleMute()}
+          musicEnabled={musicEnabled}
+          onToggleMusic={() => {
+            const next = engineRef.current?.toggleMusic();
+            if (typeof next === 'boolean') setMusicEnabled(next);
+          }}
           lowFx={hud.lowFx}
           onToggleLowFx={() => engineRef.current?.setLowFx(!hud.lowFx)}
           sakuraRainEnabled={hud.sakuraRainEnabled ?? true}
@@ -2618,6 +2752,50 @@ export default function App() {
         progress={bootState.progress}
         status={bootState.status}
       />
+
+      {storyOverlay && (
+        <StoryIntroModal
+          mode={storyOverlay.kind === 'chapter' ? 'chapter' : 'slides'}
+          slides={storyOverlay.kind === 'prologue' ? PROLOGUE_SLIDES : ENDING_SLIDES}
+          headerLabel={
+            storyOverlay.kind === 'prologue'
+              ? 'Prolog · Mahasiswa di Dunia Lain'
+              : 'Epilog · Rahasia Keabadian'
+          }
+          finishLabel={
+            storyOverlay.kind === 'prologue' ? 'Mulai Petualangan' : 'Teruskan Hidup Abadi'
+          }
+          chapter={storyOverlay.kind === 'chapter' ? storyOverlay.chapter : undefined}
+          chapterUnlocked={
+            storyOverlay.kind === 'chapter'
+              ? storyOverlay.chapter.questIds.every(
+                  (id) =>
+                    (hud.quests[id]?.progress ?? 0) >=
+                    (QUESTS.find((q) => q.id === id)?.targetCount ?? 1)
+                )
+              : false
+          }
+          chapterDoneCount={
+            storyOverlay.kind === 'chapter'
+              ? storyOverlay.chapter.questIds.filter(
+                  (id) =>
+                    (hud.quests[id]?.progress ?? 0) >=
+                    (QUESTS.find((q) => q.id === id)?.targetCount ?? 1)
+                ).length
+              : 0
+          }
+          onClose={() => {
+            if (storyOverlay.kind === 'prologue') {
+              try {
+                window.localStorage.setItem(STORY_PROLOGUE_KEY, '1');
+              } catch {
+                // ignore
+              }
+            }
+            setStoryOverlay(null);
+          }}
+        />
+      )}
     </div>
   );
 }

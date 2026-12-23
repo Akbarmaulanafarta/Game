@@ -13,6 +13,7 @@ import type {
   GoblinTribe,
   MythicThreatKind,
   Villager,
+  WorldData,
   WorldLandmark,
 } from './types';
 
@@ -40,7 +41,8 @@ export function createInitialEcosystem(
   worldWidth: number,
   worldHeight: number,
   seed: number,
-  landmarks: WorldLandmark[] = []
+  landmarks: WorldLandmark[] = [],
+  world?: WorldData
 ): EcosystemState {
   const rng = createRng(seed + 4409);
   const cx = Math.floor(worldWidth / 2);
@@ -359,7 +361,7 @@ export function createInitialEcosystem(
     villageDefenseScore: 20,
     elfCiv: createInitialElfCivilization(worldWidth, worldHeight, seed),
     blackMarket: createInitialBlackMarketState(worldWidth, worldHeight, seed, goblinTribes, landmarks),
-    empire: createInitialEmpireState(worldWidth, worldHeight, seed),
+    empire: createInitialEmpireState(worldWidth, worldHeight, seed, world),
   };
 
   pushEcoEvent(eco, {

@@ -1217,20 +1217,66 @@ export function getDynamicPrice(
   return { price, trend };
 }
 
+function isRoadLikeTile(t: TileType): boolean {
+  return (
+    t === TileType.DIRT ||
+    t === TileType.BRIDGE ||
+    t === TileType.STONE_FLOOR ||
+    t === TileType.RUINS_FLOOR
+  );
+}
+
 export function findBuildSite(village: VillageState, world: WorldData): { tx: number; ty: number } | null {
-  for (let r = 4; r <= 12; r++) {
-    for (let attempt = 0; attempt < 18; attempt++) {
-      const ang = (attempt / 18) * Math.PI * 2 + r * 0.4;
+  let bestSite: { tx: number; ty: number } | null = null;
+  let bestScore = -Infinity;
+
+  for (let r = 3; r <= 14; r++) {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const ang = (attempt / 24) * Math.PI * 2 + r * 0.4;
       const tx = Math.round(village.centerTx + Math.cos(ang) * r);
       const ty = Math.round(village.centerTy + Math.sin(ang) * r);
       if (tx < 8 || ty < 8 || tx >= world.width - 8 || ty >= world.height - 8) continue;
-      if (isWaterTile(world.tiles[ty * world.width + tx])) continue;
+
+      // Building 3x3 footprint must stay dry and strictly off any road tile
+      let blocked = false;
+      for (let dy = -1; dy <= 1 && !blocked; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const t = world.tiles[(ty + dy) * world.width + (tx + dx)];
+          if (isWaterTile(t) || t === TileType.LAVA || t === TileType.MOUNTAIN || isRoadLikeTile(t)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) continue;
       if (world.objectGrid[ty * world.width + tx] !== -1) continue;
-      const tooClose = village.buildings.some((b) => Math.hypot(b.tx - tx, b.ty - ty) < 3.4);
-      if (!tooClose) return { tx, ty };
+      if (village.buildings.some((b) => Math.hypot(b.tx - tx, b.ty - ty) < 3.4)) continue;
+
+      // Avoid overlapping village landmarks
+      if (village.landmarks?.some((lm) => Math.abs(lm.tx - tx) <= 2 && Math.abs(lm.ty - ty) <= 2)) continue;
+
+      // Measure distance to nearest road tile so buildings line up neatly near roads!
+      let minRoadDist = 99;
+      for (let dy = -5; dy <= 5; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          const rx = tx + dx;
+          const ry = ty + dy;
+          if (rx < 1 || ry < 1 || rx >= world.width - 1 || ry >= world.height - 1) continue;
+          if (isRoadLikeTile(world.tiles[ry * world.width + rx])) {
+            const d = Math.hypot(dx, dy);
+            if (d < minRoadDist) minRoadDist = d;
+          }
+        }
+      }
+      const roadProximityBonus = minRoadDist <= 2.6 ? 40 : minRoadDist <= 3.8 ? 28 : minRoadDist <= 5 ? 12 : 0;
+      const score = roadProximityBonus - r * 1.6;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSite = { tx, ty };
+      }
     }
   }
-  return null;
+  return bestSite;
 }
 
 export function spawnExtraGuard(village: VillageState): Villager {
@@ -2145,6 +2191,12 @@ export function updateVillageSimulation(
     } else {
       if (v.isIndoors) {
         v.isIndoors = false;
+        const exitX = v.homeX;
+        const exitY = v.homeY + 10;
+        if (!isSolidAt || !isSolidAt(exitX, exitY)) {
+          v.x = exitX;
+          v.y = exitY;
+        }
         const motMorning = getVillagerMotion(v);
         motMorning.nightWalkTimer = 0;
         motMorning.stuckTimer = 0;

@@ -1414,174 +1414,387 @@ function drawCaravanWheel(
   cx: number,
   cy: number,
   angle: number,
-  r = 4
+  r = 5
 ): void {
   const ix = Math.floor(cx);
   const iy = Math.floor(cy);
-  // Dark outer tire ring
+  // Dark iron outer rim / outline
   ctx.fillStyle = '#241612';
   ctx.fillRect(ix - r, iy - r + 1, r * 2 + 1, r * 2 - 1);
   ctx.fillRect(ix - r + 1, iy - r, r * 2 - 1, r * 2 + 1);
-  // Wooden rim
-  ctx.fillStyle = '#6e4522';
+  // Wooden inner felloe ring
+  ctx.fillStyle = '#734824';
   ctx.fillRect(ix - r + 1, iy - r + 2, r * 2 - 1, r * 2 - 3);
   ctx.fillRect(ix - r + 2, iy - r + 1, r * 2 - 3, r * 2 - 1);
-  // Rotating spokes synced strictly to distance rolled (wheelAngle)
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  ctx.fillStyle = '#c4975a';
-  const s1x = Math.round(cos * (r - 1));
-  const s1y = Math.round(sin * (r - 1));
-  ctx.fillRect(ix + s1x, iy + s1y, 1, 1);
-  ctx.fillRect(ix - s1x, iy - s1y, 1, 1);
-  const s2x = Math.round(-sin * (r - 1));
-  const s2y = Math.round(cos * (r - 1));
-  ctx.fillRect(ix + s2x, iy + s2y, 1, 1);
-  ctx.fillRect(ix - s2x, iy - s2y, 1, 1);
+  // Hollow center background so spokes read sharply
+  ctx.fillStyle = '#332014';
+  ctx.fillRect(ix - r + 2, iy - r + 2, r * 2 - 3, r * 2 - 3);
+  // 6 rotating wooden spokes synced strictly to distance rolled (wheelAngle)
+  ctx.fillStyle = '#c89b5e';
+  for (let s = 0; s < 3; s++) {
+    const a = angle + (s * Math.PI) / 3;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ex = Math.round(ca * (r - 1));
+    const ey = Math.round(sa * (r - 1));
+    const mx = Math.round(ca * Math.max(1, r - 2.6));
+    const my = Math.round(sa * Math.max(1, r - 2.6));
+    ctx.fillRect(ix + ex, iy + ey, 1, 1);
+    ctx.fillRect(ix - ex, iy - ey, 1, 1);
+    ctx.fillRect(ix + mx, iy + my, 1, 1);
+    ctx.fillRect(ix - mx, iy - my, 1, 1);
+  }
   // Iron axle hub
-  ctx.fillStyle = '#3a3430';
-  ctx.fillRect(ix, iy, 2, 2);
+  ctx.fillStyle = '#241612';
+  ctx.fillRect(ix - 1, iy - 1, 3, 3);
+  ctx.fillStyle = '#8b8378';
+  ctx.fillRect(ix, iy, 1, 1);
+}
+
+/** Draw an articulated walking/idling draft horse leg (hip at hx, hy). */
+function drawHorseLeg(
+  ctx: CanvasRenderingContext2D,
+  hx: number,
+  hy: number,
+  phase: number,
+  moving: boolean,
+  coatColor: string,
+  kneeColor: string
+): void {
+  const swing = moving ? Math.sin(phase) : 0;
+  const lift = moving ? Math.max(0, Math.cos(phase)) : 0;
+  const footDx = Math.round(swing * 2.8);
+  const kneeDx = Math.round(swing * 1.4);
+  const liftY = Math.round(lift * 2.1);
+
+  const ux = Math.floor(hx);
+  const uy = Math.floor(hy);
+  // Upper leg
+  ctx.fillStyle = coatColor;
+  ctx.fillRect(ux, uy, 2, 4);
+  // Lower shin (swings forward/back & bends slightly up on lift)
+  ctx.fillStyle = kneeColor;
+  ctx.fillRect(ux + kneeDx, uy + 3 - Math.floor(liftY * 0.4), 2, Math.max(2, 4 - Math.floor(liftY * 0.5)));
+  // Dark hoof
+  ctx.fillStyle = '#1f1612';
+  ctx.fillRect(ux + footDx, uy + 6 - liftY, 2, 2);
 }
 
 export function drawCaravanSprite(
   ctx: CanvasRenderingContext2D,
   caravan: RegionalCaravan,
-  animTime: number
+  animTime: number,
+  isNight = false
 ): void {
+  if (caravan.status === 'wrecked' || caravan.wrecked) return;
   const x = Math.floor((caravan.tx + 0.5) * TILE_SIZE);
   const y = Math.floor((caravan.ty + 0.5) * TILE_SIZE);
   const moving = Boolean(caravan.moving && caravan.status === 'traveling');
   const facing = caravan.facing ?? 'right';
   const wheelAng = caravan.wheelAngle ?? 0;
-  const stride = caravan.stridePhase ?? animTime * 6;
+  const stride = caravan.stridePhase ?? 0;
   const suspPhase = caravan.suspensionPhase ?? 0;
-  const bump = moving ? Math.round(Math.sin(suspPhase) * 1.1) : 0;
-  const canopySway = moving ? Math.round(Math.sin(suspPhase - 0.8) * 0.9) : 0;
-  const stepSign = moving ? (Math.sin(stride) > 0.25 ? 1 : Math.sin(stride) < -0.25 ? -1 : 0) : 0;
-  const horseBob = moving && Math.abs(Math.sin(stride)) > 0.5 ? -1 : 0;
+  const idleP = caravan.idlePhase ?? animTime * 1.8;
+
+  // Suspension bounce & canopy roll when moving; gentle breathing when stopped
+  const bump = moving ? Math.round(Math.sin(suspPhase * 1.1) * 1.1) : 0;
+  const canopySway = moving ? Math.round(Math.sin(suspPhase - 0.9) * 0.85) : 0;
+  const breath = moving ? 0 : Math.sin(idleP) > 0.55 ? 1 : 0;
+  const horseBob = moving ? Math.round(-Math.abs(Math.sin(stride)) * 1.6) : 0;
+  const headNod = moving
+    ? Math.round(Math.sin(stride + 0.55) * 1.4)
+    : Math.round(Math.sin(idleP * 0.8) > 0.72 ? 1 : 0);
+  const tailSwish = moving
+    ? Math.round(Math.sin(stride * 0.9) * 1.6)
+    : Math.round(Math.sin(idleP * 1.4) > 0.65 ? 1 : Math.sin(idleP * 1.4) < -0.65 ? -1 : 0);
+  const lanternSwing = moving ? Math.round(Math.sin(suspPhase * 1.3 + 0.4) * 1.3) : 0;
+  const driverBob = moving ? Math.round(Math.sin(suspPhase * 1.1 - 0.4) * 0.9) : 0;
 
   if (facing === 'left' || facing === 'right') {
     const dir = facing === 'right' ? 1 : -1;
-    // Soft ground shadows
-    ctx.fillStyle = 'rgba(0,0,0,0.24)';
-    ctx.fillRect(x - 16, y + 6, 30, 5);
-    ctx.fillRect(x + dir * 18 - 7, y + 5, 14, 4);
+    const wagonX = x - dir * 5;
+    const horseX = x + dir * 21;
+    const horseY = y + horseBob;
 
-    // Harness wooden shaft connecting wagon & horse
-    ctx.fillStyle = '#5c3c22';
-    ctx.fillRect(dir > 0 ? x + 10 : x - 20, y + 1 + bump, 10, 2);
+    // Ground contact shadows under wagon & horse
+    ctx.fillStyle = 'rgba(18,12,8,0.28)';
+    ctx.fillRect(wagonX - 16, y + 6, 32, 5);
+    ctx.fillRect(horseX - 9, y + 5, 18, 4);
 
-    // Draft horse / pack ox in front
-    const hx = x + dir * 21;
-    const hy = y + horseBob;
-    const legA = stepSign * 2;
-    const legB = -stepSign * 2;
-    // Back/front animated stepping legs
-    ctx.fillStyle = '#3b2416';
-    ctx.fillRect(hx - 4 + legA, hy + 2, 2, 6);
-    ctx.fillRect(hx + 2 + legB, hy + 2, 2, 6);
-    ctx.fillStyle = '#5a3922';
-    ctx.fillRect(hx - 3 + legB, hy + 2, 2, 6);
-    ctx.fillRect(hx + 3 + legA, hy + 2, 2, 6);
-    // Body outline + coat
+    // Dual wooden harness shafts connecting wagon frame to horse collar
+    const shaftStart = dir > 0 ? wagonX + 10 : wagonX - 23;
     ctx.fillStyle = '#241612';
-    ctx.fillRect(hx - 6, hy - 5, 12, 8);
-    ctx.fillStyle = '#8b5e3c';
-    ctx.fillRect(hx - 5, hy - 4, 10, 6);
-    // Harness leather strap
-    ctx.fillStyle = '#3a2417';
-    ctx.fillRect(hx - dir * 2, hy - 4, 2, 6);
-    // Tail sway (strictly still when stopped)
-    ctx.fillStyle = '#2e1d13';
-    ctx.fillRect(hx - dir * 7, hy - 3 + (moving ? Math.abs(stepSign) : 0), 2, 5);
-    // Neck, head, ears & mane
-    const headX = hx + dir * 6;
+    ctx.fillRect(shaftStart, y + bump, 13, 3);
+    ctx.fillStyle = '#6c4523';
+    ctx.fillRect(shaftStart, y + 1 + bump, 13, 1);
+
+    // Horse far-side legs (diagonal trot phasing: front-far & back-near pair)
+    drawHorseLeg(ctx, horseX - dir * 5 - 1, horseY + 1, stride + Math.PI, moving, '#472c1b', '#382114');
+    drawHorseLeg(ctx, horseX + dir * 4 - 1, horseY + 1, stride, moving, '#472c1b', '#382114');
+
+    // Swishing horse tail (in back of rump)
+    const tailBaseX = horseX - dir * 8;
     ctx.fillStyle = '#241612';
-    ctx.fillRect(headX - 3, hy - 10, 6, 8);
-    ctx.fillStyle = '#8b5e3c';
-    ctx.fillRect(headX - 2, hy - 9, 4, 6);
-    // Snout
-    ctx.fillStyle = '#a87c56';
-    ctx.fillRect(headX + (dir > 0 ? 1 : -3), hy - 5, 3, 3);
-    // Ear & mane
-    ctx.fillStyle = '#2e1d13';
-    ctx.fillRect(headX - dir * 1, hy - 11, 2, 2);
-    ctx.fillRect(hx + dir * 3, hy - 8, 2, 5);
+    ctx.fillRect(tailBaseX - (dir > 0 ? 1 : 0), horseY - 4, 2, 4);
+    ctx.fillRect(tailBaseX - dir * 1 + (moving ? tailSwish * 0.4 : 0), horseY - 1 + (tailSwish > 0 ? 1 : 0), 2, 5);
 
-    // Wagon cargo boxes peeking behind
-    ctx.fillStyle = '#5c3b20';
-    ctx.fillRect(x - 13, y - 4 + bump, 26, 9);
-    ctx.fillStyle = '#7c512c';
-    ctx.fillRect(x - 12, y - 3 + bump, 24, 6);
-    ctx.fillStyle = '#3c2414';
-    ctx.fillRect(x - 13, y + 3 + bump, 26, 2);
-    // Side iron ribs
-    ctx.fillStyle = '#403833';
-    ctx.fillRect(x - 5, y - 3 + bump, 2, 6);
-    ctx.fillRect(x + 4, y - 3 + bump, 2, 6);
-
-    // Canvas canopy with subtle suspension sway
+    // Horse torso (with crisp outline, chest & rump highlight)
     ctx.fillStyle = '#241612';
-    ctx.fillRect(x - 14 + canopySway, y - 16 + bump, 28, 13);
-    ctx.fillStyle = '#eee3c7';
-    ctx.fillRect(x - 13 + canopySway, y - 15 + bump, 26, 11);
-    ctx.fillStyle = '#d6b98b';
-    ctx.fillRect(x - 13 + canopySway, y - 15 + bump, 26, 3);
-    ctx.fillStyle = '#c4a16f';
-    ctx.fillRect(x - 13 + canopySway, y - 6 + bump, 26, 2);
-    // Canvas hoop creases
-    ctx.fillStyle = 'rgba(84, 60, 36, 0.28)';
-    ctx.fillRect(x - 6 + canopySway, y - 14 + bump, 1, 10);
-    ctx.fillRect(x + 5 + canopySway, y - 14 + bump, 1, 10);
+    ctx.fillRect(horseX - 8, horseY - 6, 16, 9 + breath);
+    ctx.fillStyle = '#8b5b37';
+    ctx.fillRect(horseX - 7, horseY - 5, 14, 7 + breath);
+    // Warm sunlit back ridge & shoulder muscle shading
+    ctx.fillStyle = '#aa764b';
+    ctx.fillRect(horseX - 6, horseY - 5, 12, 2);
+    ctx.fillStyle = '#694126';
+    ctx.fillRect(horseX - 7, horseY + (breath ? 1 : 0), 14, 2);
 
-    // Rotating spoked wheels (stationary axle, wheel rotation strictly synced to movedPx!)
-    drawCaravanWheel(ctx, x - 9, y + 6, wheelAng, 4);
-    drawCaravanWheel(ctx, x + 9, y + 6, wheelAng, 4);
+    // Leather chest collar & girth strap
+    ctx.fillStyle = '#2c1b12';
+    ctx.fillRect(horseX + dir * 3 - 1, horseY - 5, 3, 7);
+    ctx.fillRect(horseX - dir * 1 - 1, horseY - 5, 2, 7);
+    ctx.fillStyle = '#d4a64a';
+    ctx.fillRect(horseX + dir * 3, horseY - 2, 1, 1); // brass buckle
+
+    // Horse near-side legs (opposite diagonal phase)
+    drawHorseLeg(ctx, horseX - dir * 4 - 1, horseY + 1, stride, moving, '#684126', '#52321c');
+    drawHorseLeg(ctx, horseX + dir * 3 - 1, horseY + 1, stride + Math.PI, moving, '#684126', '#52321c');
+
+    // Horse arched neck, head, blaze, twitching ears & flowing mane
+    const neckX = horseX + dir * 6;
+    const headY = horseY - 11 + headNod;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(neckX - 3, headY + 2, 6, 7);
+    ctx.fillStyle = '#8b5b37';
+    ctx.fillRect(neckX - 2, headY + 3, 4, 5);
+    // Dark flowing mane along back of neck
+    ctx.fillStyle = '#291a11';
+    ctx.fillRect(neckX - dir * 2 - 1, headY + 1, 2, 6);
+    // Head + extended muzzle
+    const snoutX = neckX + dir * 3;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(snoutX - 3, headY - 2, 7, 6);
+    ctx.fillStyle = '#8b5b37';
+    ctx.fillRect(snoutX - 2, headY - 1, 5, 4);
+    // Muzzle & cream forehead blaze
+    ctx.fillStyle = '#b98b63';
+    ctx.fillRect(snoutX + (dir > 0 ? 1 : -3), headY + 1, 3, 2);
+    ctx.fillStyle = '#eedec0';
+    ctx.fillRect(snoutX + (dir > 0 ? 0 : -1), headY - 1, 1, 2);
+    // Eye
+    ctx.fillStyle = '#18100c';
+    ctx.fillRect(snoutX + (dir > 0 ? 0 : -1), headY, 1, 1);
+    // Pointed ears (subtle idle twitch)
+    const earTwitch = !moving && Math.sin(idleP * 2.7) > 0.85 ? -1 : 0;
+    ctx.fillStyle = '#291a11';
+    ctx.fillRect(neckX + dir * 1, headY - 4 + earTwitch, 2, 2);
+
+    // Driver seat & coachman in front of wagon canopy holding leather reins
+    const driverX = wagonX + dir * 12;
+    const driverY = y - 8 + bump + driverBob;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(driverX - 3, driverY + 2, 6, 6);
+    ctx.fillStyle = '#4e6378'; // Imperial courier cloak
+    ctx.fillRect(driverX - 2, driverY + 3, 4, 4);
+    ctx.fillStyle = '#e7c196'; // face
+    ctx.fillRect(driverX - 1, driverY, 3, 3);
+    ctx.fillStyle = '#3a2618'; // travel hat
+    ctx.fillRect(driverX - 3, driverY - 2, 6, 2);
+    ctx.fillRect(driverX - 2, driverY - 3, 4, 1);
+
+    // Leather reins connecting coachman's hands to horse bit
+    const reinX1 = driverX + dir * 2;
+    const reinY1 = driverY + 4;
+    const reinX2 = snoutX + dir * 1;
+    const reinY2 = headY + 2;
+    ctx.strokeStyle = '#3a2417';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(reinX1, reinY1);
+    ctx.quadraticCurveTo(
+      Math.round((reinX1 + reinX2) * 0.5),
+      Math.round((reinY1 + reinY2) * 0.5) + 3 + (moving ? Math.abs(horseBob) : 1),
+      reinX2,
+      reinY2
+    );
+    ctx.stroke();
+
+    // Rear cargo rack (crates, barrel & burlap sack peeking out)
+    const rearX = wagonX - dir * 14;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(rearX - 3, y - 8 + bump, 6, 8);
+    ctx.fillStyle = '#9c6838';
+    ctx.fillRect(rearX - 2, y - 7 + bump, 4, 6);
+    ctx.fillStyle = '#c4a672';
+    ctx.fillRect(rearX - 2, y - 4 + bump, 4, 3);
+
+    // Wagon wooden bed & iron side brackets
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(wagonX - 14, y - 5 + bump, 28, 10);
+    ctx.fillStyle = '#7c4f2b';
+    ctx.fillRect(wagonX - 13, y - 4 + bump, 26, 7);
+    ctx.fillStyle = '#4e3019';
+    ctx.fillRect(wagonX - 13, y + 1 + bump, 26, 2);
+    ctx.fillStyle = '#9e6c40';
+    ctx.fillRect(wagonX - 13, y - 4 + bump, 26, 2);
+    // Vertical iron reinforcement ribs
+    ctx.fillStyle = '#3a3430';
+    ctx.fillRect(wagonX - 7, y - 4 + bump, 2, 7);
+    ctx.fillRect(wagonX + 5, y - 4 + bump, 2, 7);
+
+    // Arched ribbed cream canvas canopy with suspension sway
+    const cxCan = wagonX - dir * 1 + canopySway;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(cxCan - 13, y - 16 + bump, 26, 12);
+    ctx.fillRect(cxCan - 11, y - 18 + bump, 22, 3);
+    ctx.fillStyle = '#efe4c8';
+    ctx.fillRect(cxCan - 12, y - 15 + bump, 24, 10);
+    ctx.fillRect(cxCan - 10, y - 17 + bump, 20, 3);
+    // Soft dome highlight & bottom shadow fold
+    ctx.fillStyle = '#faf3e1';
+    ctx.fillRect(cxCan - 10, y - 17 + bump, 20, 2);
+    ctx.fillStyle = '#cfb285';
+    ctx.fillRect(cxCan - 12, y - 7 + bump, 24, 2);
+    // Ribbed canopy hoops
+    ctx.fillStyle = 'rgba(92, 66, 38, 0.34)';
+    ctx.fillRect(cxCan - 6, y - 16 + bump, 1, 11);
+    ctx.fillRect(cxCan, y - 17 + bump, 1, 12);
+    ctx.fillRect(cxCan + 6, y - 16 + bump, 1, 11);
+    // Small imperial crest stripe on canopy flank
+    ctx.fillStyle = '#8b2f2f';
+    ctx.fillRect(cxCan - 2, y - 11 + bump, 4, 2);
+    ctx.fillStyle = '#e5b84b';
+    ctx.fillRect(cxCan - 1, y - 11 + bump, 2, 1);
+
+    // Swinging brass lantern mounted near the driver seat (glows warmly at dusk/night)
+    const lx = wagonX + dir * 11 + lanternSwing;
+    const ly = y - 12 + bump;
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(lx - 1, ly, 3, 4);
+    ctx.fillStyle = isNight ? '#ffdf7e' : '#c9a66b';
+    ctx.fillRect(lx, ly + 1, 1, 2);
+    if (isNight) {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = '#ffb84d';
+      ctx.beginPath();
+      ctx.arc(lx, ly + 2, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = prevAlpha;
+    }
+
+    // Large rotating 6-spoke wheels (rear slightly larger, front slightly smaller)
+    drawCaravanWheel(ctx, wagonX - dir * 8, y + 6, wheelAng, 5);
+    drawCaravanWheel(ctx, wagonX + dir * 8, y + 6, wheelAng * 1.15, 4);
   } else {
     const dir = facing === 'down' ? 1 : -1;
-    // Vertical shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.24)';
-    ctx.fillRect(x - 12, y + 4, 24, 12);
+    const horseY = y + dir * 19 + horseBob;
 
-    const drawHorse = () => {
-      const hy = y + dir * 16 + horseBob;
-      ctx.fillStyle = '#3b2416';
-      ctx.fillRect(x - 4, hy + 2 + stepSign, 2, 5);
-      ctx.fillRect(x + 2, hy + 2 - stepSign, 2, 5);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(18,12,8,0.28)';
+    ctx.fillRect(x - 13, y + 3, 26, 13);
+
+    const drawHorseVert = () => {
+      const stepA = moving ? Math.round(Math.sin(stride) * 2) : 0;
+      const stepB = -stepA;
+      // Legs
+      ctx.fillStyle = '#472c1b';
+      ctx.fillRect(x - 4, horseY + 2 + stepA, 2, 6);
+      ctx.fillRect(x + 2, horseY + 2 + stepB, 2, 6);
+      ctx.fillStyle = '#1f1612';
+      ctx.fillRect(x - 4, horseY + 7 + stepA, 2, 1);
+      ctx.fillRect(x + 2, horseY + 7 + stepB, 2, 1);
+      // Body outline + coat
       ctx.fillStyle = '#241612';
-      ctx.fillRect(x - 5, hy - 5, 10, 9);
-      ctx.fillStyle = '#8b5e3c';
-      ctx.fillRect(x - 4, hy - 4, 8, 7);
-      ctx.fillStyle = '#2e1d13';
-      ctx.fillRect(x - 1, hy - (dir > 0 ? 4 : 6), 2, 4);
-      ctx.fillRect(x - 3, hy - 6, 2, 2);
-      ctx.fillRect(x + 1, hy - 6, 2, 2);
+      ctx.fillRect(x - 6, horseY - 6, 12, 10 + breath);
+      ctx.fillStyle = '#8b5b37';
+      ctx.fillRect(x - 5, horseY - 5, 10, 8 + breath);
+      ctx.fillStyle = '#aa764b';
+      ctx.fillRect(x - 4, horseY - 5, 8, 2);
+      // Harness collar
+      ctx.fillStyle = '#2c1b12';
+      ctx.fillRect(x - 5, horseY + (dir > 0 ? 0 : -4), 10, 2);
+      if (dir > 0) {
+        // Front view: neck, head, blaze, ears
+        ctx.fillStyle = '#241612';
+        ctx.fillRect(x - 3, horseY - 10 + headNod, 6, 8);
+        ctx.fillStyle = '#8b5b37';
+        ctx.fillRect(x - 2, horseY - 9 + headNod, 4, 6);
+        ctx.fillStyle = '#eedec0';
+        ctx.fillRect(x, horseY - 8 + headNod, 1, 3);
+        ctx.fillStyle = '#291a11';
+        ctx.fillRect(x - 3, horseY - 11 + headNod, 2, 2);
+        ctx.fillRect(x + 1, horseY - 11 + headNod, 2, 2);
+      } else {
+        // Rear view: swishing tail
+        ctx.fillStyle = '#291a11';
+        ctx.fillRect(x - 1 + tailSwish, horseY + 1, 2, 5);
+      }
+      // Wooden shafts linking horse to wagon
+      ctx.fillStyle = '#5a3a1e';
+      ctx.fillRect(x - 5, dir > 0 ? y + 6 : y - 14, 1, 8);
+      ctx.fillRect(x + 4, dir > 0 ? y + 6 : y - 14, 1, 8);
     };
 
-    if (dir < 0) drawHorse();
+    if (dir < 0) drawHorseVert();
 
     // Side wheels (vertical orientation)
-    const wheelSpokeY = Math.round(Math.sin(wheelAng) * 2);
+    const wheelSpokeY = Math.round(Math.sin(wheelAng) * 2.4);
     ctx.fillStyle = '#241612';
-    ctx.fillRect(x - 13, y - 1 + bump, 4, 9);
-    ctx.fillRect(x + 9, y - 1 + bump, 4, 9);
-    ctx.fillStyle = '#a87d4b';
-    ctx.fillRect(x - 12, y + 2 + bump + wheelSpokeY, 2, 2);
-    ctx.fillRect(x + 10, y + 2 + bump - wheelSpokeY, 2, 2);
+    ctx.fillRect(x - 13, y - 1 + bump, 4, 10);
+    ctx.fillRect(x + 9, y - 1 + bump, 4, 10);
+    ctx.fillStyle = '#734824';
+    ctx.fillRect(x - 12, y, 2, 8);
+    ctx.fillRect(x + 10, y, 2, 8);
+    ctx.fillStyle = '#c89b5e';
+    ctx.fillRect(x - 12, y + 3 + bump + wheelSpokeY, 2, 1);
+    ctx.fillRect(x + 10, y + 3 + bump - wheelSpokeY, 2, 1);
 
-    // Wooden bed & arched canvas roof
-    ctx.fillStyle = '#5c3b20';
-    ctx.fillRect(x - 10, y - 2 + bump, 20, 10);
+    // Wagon bed
     ctx.fillStyle = '#241612';
-    ctx.fillRect(x - 11 + canopySway, y - 15 + bump, 22, 15);
-    ctx.fillStyle = '#eee3c7';
-    ctx.fillRect(x - 10 + canopySway, y - 14 + bump, 20, 13);
-    ctx.fillStyle = '#d6b98b';
-    ctx.fillRect(x - 10 + canopySway, y - 14 + bump, 20, 4);
-    ctx.fillStyle = '#402819';
-    ctx.fillRect(x - 6 + canopySway, y - 6 + bump, 12, 5);
+    ctx.fillRect(x - 11, y - 2 + bump, 22, 10);
+    ctx.fillStyle = '#7c4f2b';
+    ctx.fillRect(x - 10, y - 1 + bump, 20, 8);
 
-    if (dir > 0) drawHorse();
+    // Arched canvas roof
+    ctx.fillStyle = '#241612';
+    ctx.fillRect(x - 11 + canopySway, y - 16 + bump, 22, 15);
+    ctx.fillStyle = '#efe4c8';
+    ctx.fillRect(x - 10 + canopySway, y - 15 + bump, 20, 13);
+    ctx.fillStyle = '#faf3e1';
+    ctx.fillRect(x - 9 + canopySway, y - 15 + bump, 18, 3);
+    ctx.fillStyle = '#cfb285';
+    ctx.fillRect(x - 10 + canopySway, y - 4 + bump, 20, 2);
+    // Open back/front flap showing dark cargo hold & crates
+    ctx.fillStyle = '#3b2416';
+    ctx.fillRect(x - 6 + canopySway, y - 7 + bump, 12, 6);
+    ctx.fillStyle = '#9c6838';
+    ctx.fillRect(x - 5 + canopySway, y - 5 + bump, 5, 4);
+    ctx.fillStyle = '#c4a672';
+    ctx.fillRect(x + 1 + canopySway, y - 4 + bump, 4, 3);
+
+    // Coachman visible when facing down
+    if (dir > 0) {
+      ctx.fillStyle = '#4e6378';
+      ctx.fillRect(x - 2, y + 1 + bump + driverBob, 4, 4);
+      ctx.fillStyle = '#e7c196';
+      ctx.fillRect(x - 1, y - 1 + bump + driverBob, 3, 2);
+      ctx.fillStyle = '#3a2618';
+      ctx.fillRect(x - 2, y - 2 + bump + driverBob, 4, 1);
+      if (isNight) {
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = 0.24;
+        ctx.fillStyle = '#ffb84d';
+        ctx.beginPath();
+        ctx.arc(x + 6, y + 1 + bump, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = prevAlpha;
+      }
+      ctx.fillStyle = isNight ? '#ffdf7e' : '#c9a66b';
+      ctx.fillRect(x + 5, y + bump, 2, 3);
+    }
+
+    if (dir > 0) drawHorseVert();
   }
 }
 

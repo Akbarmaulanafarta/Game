@@ -276,6 +276,26 @@ const CULTURE_PALETTES: Record<
     winDay: '#6d7a64',
     winNight: '#121a16',
   },
+  witch: {
+    floor: '#3b2d42',
+    wall: '#2b1e33',
+    rugA: '#4c1d57',
+    rugB: '#7a2c8a',
+    trim: '#c084fc',
+    lampGlow: '#d896ff',
+    winDay: '#7f4ca3',
+    winNight: '#28113b',
+  },
+  witch_abandoned: {
+    floor: '#363038',
+    wall: '#252126',
+    rugA: '#352b38',
+    rugB: '#443a47',
+    trim: '#6b656e',
+    lampGlow: '#7ca376',
+    winDay: '#49454f',
+    winNight: '#110f14',
+  },
 };
 
 export function createCulturalInterior(opts: {
@@ -457,6 +477,83 @@ export function createAbandonedHouseInterior(
     isTrespassRestricted: false,
     isAbandoned: true,
   };
+}
+
+export function createWitchHutInterior(
+  id: string,
+  outdoorTx: number,
+  outdoorTy: number,
+  ownerName = 'Penyihir Kutukan',
+  abandoned = false
+): HouseInterior {
+  const roomW = 11;
+  const roomH = 8;
+  const chestId = `wchest_${outdoorTx}_${outdoorTy}`;
+  const furniture: InteriorFurniture[] = [
+    { id: `${id}_rug`, kind: 'rug', tx: 5, ty: 4, ownedByVillage: false, broken: abandoned, tilt: abandoned ? -0.05 : 0 },
+    { id: `${id}_cauldron`, kind: 'cooking_station', tx: 5, ty: 3, ownedByVillage: false, broken: abandoned, tilt: abandoned ? 0.18 : 0 },
+    { id: `${id}_tbl1`, kind: 'table', tx: 3, ty: 4, ownedByVillage: false, broken: abandoned, tilt: abandoned ? -0.14 : 0 },
+    { id: `${id}_tbl2`, kind: 'table', tx: 7, ty: 4, ownedByVillage: false, broken: abandoned, tilt: abandoned ? 0.12 : 0 },
+    { id: `${id}_bs1`, kind: 'bookshelf', tx: 2, ty: 1, ownedByVillage: false, broken: abandoned, tilt: abandoned ? -0.08 : 0 },
+    { id: `${id}_bs2`, kind: 'bookshelf', tx: 8, ty: 1, ownedByVillage: false, broken: abandoned, tilt: abandoned ? 0.1 : 0 },
+    { id: `${id}_rack`, kind: 'tool_rack', tx: 1, ty: 3, ownedByVillage: !abandoned, looted: false },
+    { id: `${id}_ch1`, kind: 'chair', tx: 4, ty: 5, ownedByVillage: false, broken: abandoned, tilt: abandoned ? 0.34 : 0 },
+    { id: `${id}_bed`, kind: 'bed_simple', tx: 9, ty: 5, ownedByVillage: false, bedType: abandoned ? 'abandoned' : 'normal', isAbandonedBed: abandoned },
+    { id: `${id}_chest`, kind: 'chest', tx: 9, ty: 2, ownedByVillage: !abandoned, chestId, locked: !abandoned },
+    { id: `${id}_lamp1`, kind: 'lamp', tx: 4, ty: 1, ownedByVillage: false, lit: !abandoned },
+    { id: `${id}_lamp2`, kind: 'lamp', tx: 6, ty: 1, ownedByVillage: false, lit: !abandoned },
+    { id: `${id}_fp`, kind: 'fireplace', tx: 5, ty: 1, ownedByVillage: false, lit: !abandoned },
+    { id: `${id}_dec`, kind: 'decoration', tx: 2, ty: 5, ownedByVillage: false, broken: abandoned, tilt: abandoned ? -0.22 : 0 },
+  ];
+
+  return {
+    id,
+    name: abandoned ? 'Rumah Penyihir Terbengkalai' : `Pondok Ramuan ${ownerName}`,
+    ownerType: 'npc',
+    ownerId: null,
+    ownerName,
+    houseType: abandoned ? 'witch_hut_abandoned' : 'witch_hut',
+    interiorType: abandoned ? 'witch_abandoned' : 'witch',
+    outdoorTx,
+    outdoorTy,
+    roomW,
+    roomH,
+    level: 1,
+    furniture,
+    floorTint: abandoned ? '#363038' : '#3b2d42',
+    wallTint: abandoned ? '#252126' : '#2b1e33',
+    culture: abandoned ? 'witch_abandoned' : 'witch',
+    socialTier: 'common',
+    lampLit: !abandoned,
+    isTrespassRestricted: false,
+    isAbandoned: abandoned,
+  };
+}
+
+export function convertWitchHutInteriorToAbandoned(intr: HouseInterior): void {
+  intr.name = 'Rumah Penyihir Terbengkalai';
+  intr.houseType = 'witch_hut_abandoned';
+  intr.interiorType = 'witch_abandoned';
+  intr.culture = 'witch_abandoned';
+  intr.floorTint = '#363038';
+  intr.wallTint = '#252126';
+  intr.lampLit = false;
+  intr.isAbandoned = true;
+  for (let i = 0; i < intr.furniture.length; i++) {
+    const f = intr.furniture[i];
+    if (f.kind === 'lamp' || f.kind === 'fireplace') {
+      f.lit = false;
+    } else if (f.kind === 'chest') {
+      f.locked = false;
+      f.ownedByVillage = false;
+    } else if (f.kind === 'bed_simple') {
+      f.bedType = 'abandoned';
+      f.isAbandonedBed = true;
+    } else {
+      f.broken = true;
+      f.tilt = (i % 2 === 0 ? 1 : -1) * (0.08 + ((i * 7) % 16) * 0.012);
+    }
+  }
 }
 
 export function createLivestockBarnInterior(
@@ -1554,6 +1651,60 @@ export function renderHouseInterior(
       0,
       0
     );
+  }
+
+  const isWitchRoom = interior.interiorType === 'witch' || interior.interiorType === 'witch_abandoned';
+  const isWitchAbandoned = interior.interiorType === 'witch_abandoned';
+  if (isWitchRoom) {
+    // Arcane chalk circle under the potion cauldron & ambient alchemy glow or ruined puddles
+    const cx = Math.floor(roomWpx * 0.5);
+    const cy = Math.floor(roomHpx * 0.52);
+    ctx.save();
+    if (isWitchAbandoned) {
+      // Spilled broken potion puddles & cobwebs in corners
+      ctx.fillStyle = 'rgba(72, 130, 78, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(cx - 28, cy + 16, 26, 12, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(110, 62, 126, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 34, cy + 8, 22, 10, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      // Broken glass shards
+      ctx.fillStyle = '#a3b1b8';
+      ctx.fillRect(cx - 38, cy + 12, 3, 2);
+      ctx.fillRect(cx - 18, cy + 20, 2, 2);
+      ctx.fillRect(cx + 26, cy + 10, 3, 2);
+      // Corner cobwebs
+      ctx.strokeStyle = 'rgba(200, 198, 210, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, 18); ctx.lineTo(28, 0);
+      ctx.moveTo(0, 34); ctx.lineTo(44, 0);
+      ctx.moveTo(roomWpx, 18); ctx.lineTo(roomWpx - 28, 0);
+      ctx.moveTo(roomWpx, 34); ctx.lineTo(roomWpx - 44, 0);
+      ctx.stroke();
+    } else {
+      // Active glowing arcane alchemy circle on wooden floor
+      ctx.strokeStyle = `rgba(192, 132, 252, ${(0.34 + Math.sin(animTime * 2.5) * 0.1).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 46, 24, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(168, 85, 247, 0.12)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 44, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Floating toxic/arcane potion bubbles above the cauldron
+      for (let b = 0; b < 3; b++) {
+        const bt = (animTime * 0.9 + b * 0.33) % 1;
+        const bx = cx + Math.sin(animTime * 3 + b * 2.1) * 7;
+        const by = cy - 18 - bt * 26;
+        ctx.fillStyle = b % 2 === 0 ? `rgba(125,255,179,${(1 - bt).toFixed(2)})` : `rgba(216,140,255,${(1 - bt).toFixed(2)})`;
+        ctx.fillRect(Math.floor(bx), Math.floor(by), 3, 3);
+      }
+    }
+    ctx.restore();
   }
 
   // Exit doorway & mat
