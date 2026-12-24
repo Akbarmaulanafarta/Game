@@ -10,6 +10,15 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
 }
 
+export interface ElfSpriteDrawOpts {
+  attackProg?: number; // 0..1 (1 = start of lunge, 0 = end)
+  isStealthRaider?: boolean;
+  carryingCaptive?: boolean;
+  captiveSkin?: string;
+  captiveHair?: string;
+  captiveShirt?: string;
+}
+
 export function drawElfSprite(
   ctx: CanvasRenderingContext2D,
   faction: ElfFaction,
@@ -20,16 +29,35 @@ export function drawElfSprite(
   hurt: boolean,
   facingLeft: boolean,
   facing?: Direction,
-  moving = false
+  moving = false,
+  opts?: ElfSpriteDrawOpts
 ): void {
   const dir: Direction = facing ?? (facingLeft ? 'left' : 'right');
-  const pose = computeWalkPose(dir, phase, moving, { strideAmp: 2, legLift: 1, bobAmp: 1, armAmp: 1, capeAmp: 1 }, _elfPose);
+  const isRaider = Boolean(opts?.isStealthRaider);
+  const carrying = Boolean(opts?.carryingCaptive);
+  const atkProg = opts?.attackProg ?? 0;
+  const lungePhase = atkProg > 0 ? Math.sin(atkProg * Math.PI) : 0;
+  const pose = computeWalkPose(
+    dir,
+    phase,
+    moving,
+    {
+      strideAmp: isRaider ? 3 : 2,
+      legLift: isRaider ? 2 : 1,
+      bobAmp: isRaider ? 1.5 : 1,
+      armAmp: isRaider ? 2 : 1,
+      capeAmp: isRaider ? 2 : 1,
+    },
+    _elfPose
+  );
 
   ctx.save();
-  ctx.translate(Math.floor(cx), Math.floor(footY));
+  const lungeX = lungePhase > 0 ? (pose.facingLeft ? -lungePhase * 7 : lungePhase * 7) : 0;
+  ctx.translate(Math.floor(cx + lungeX), Math.floor(footY));
   if (pose.facingLeft) ctx.scale(-1, 1);
 
-  const bob = pose.bob;
+  const stealthCrouch = isRaider && !carrying ? 2 : 0;
+  const bob = pose.bob + stealthCrouch;
   const isDark = faction === 'dark_elf';
 
   const skin = hurt ? '#ffffff' : isDark ? '#706385' : '#f2d9c2';
@@ -50,13 +78,18 @@ export function drawElfSprite(
           ? '#2e7d63'
           : '#d6eadc';
   const trim = isDark ? '#c75eff' : '#f0c85c';
-  const eyeCol = isDark ? (role === 'assassin' || role === 'slaver' ? '#ff4a6b' : '#d28aff') : '#52d6b6';
+  const eyeCol = isDark ? (role === 'assassin' || role === 'slaver' || isRaider ? '#ff3358' : '#d28aff') : '#52d6b6';
   const bootCol = isDark ? '#1a1224' : '#59422f';
-  const sashFlutter = pose.moving ? (pose.capeSway > 0 ? 2 : 1) : 0;
-  const accentCol = isDark ? 'rgba(199, 94, 255, 0.72)' : 'rgba(148, 240, 178, 0.78)';
+  const sashFlutter = pose.moving ? (pose.capeSway > 0 ? 3 : 1) : 0;
+  const accentCol = isDark ? 'rgba(199, 94, 255, 0.78)' : 'rgba(148, 240, 178, 0.78)';
 
   // Ground shadow
-  px(ctx, -7, -3, 14, 5, 'rgba(10, 8, 18, 0.36)');
+  px(ctx, -7, -3, carrying ? 18 : 14, 5, 'rgba(10, 8, 18, 0.38)');
+  // Stealth shadow veil trailing behind raiding dark elves
+  if (isRaider && pose.moving) {
+    ctx.fillStyle = 'rgba(26, 12, 38, 0.36)';
+    ctx.fillRect(-14 - sashFlutter, -18 + bob, 8, 14);
+  }
   // Legs / boots with 4-way walk stride / strictly still idle
   px(ctx, -4 + pose.leftLegX, -8 + pose.leftLegY, 3, 7, bootCol);
   px(ctx, 1 + pose.rightLegX, -8 + pose.rightLegY, 3, 7, bootCol);
@@ -64,18 +97,18 @@ export function drawElfSprite(
   if (pose.facingSide) {
     // Side-view silhouette (facing +X; flipped cleanly for 'left')
     // Flowing cloak tail + thin sash ribbon trailing behind movement
-    px(ctx, -7 - pose.capeSway, -17 + bob, 4, 9, cloak);
+    px(ctx, -7 - pose.capeSway - (isRaider ? 1 : 0), -17 + bob, 4 + (isRaider ? 2 : 0), 9, cloak);
     px(ctx, -8 - sashFlutter, -12 + bob, 2 + sashFlutter, 2, trim);
-    // Tiny trailing leaf / twilight spark strictly while moving
     if (pose.moving) {
       px(ctx, -11 - sashFlutter, -14 + bob + (pose.bob === 0 ? 1 : 0), 2, 2, accentCol);
     }
-    // Torso + trim
+    // Torso + trim (slightly leaned forward when stealth raiding)
+    if (isRaider) ctx.translate(1, 0);
     px(ctx, -5, -19 + bob, 10, 12, '#140f1c');
     px(ctx, -4, -18 + bob, 8, 10, cloak);
     px(ctx, -4, -10 + bob, 8, 2, trim);
     // Arm swing
-    px(ctx, -1 + pose.armSwing, -16 + bob, 3, 6, skin);
+    px(ctx, -1 + pose.armSwing + (lungePhase * 3), -16 + bob, 3, 6, skin);
     if (role === 'merchant') {
       px(ctx, -8, -18 + bob, 4, 7, '#a87c32');
       px(ctx, -7, -16 + bob, 2, 3, '#ffe066');
@@ -86,8 +119,9 @@ export function drawElfSprite(
     px(ctx, -6, -29 + bob, 11, 3, hair);
     px(ctx, -6 - (pose.moving ? pose.capeSway : 0), -26 + bob, 3, 6, hair);
     px(ctx, -9, -26 + bob, 4, 2, skin);
-    // Profile eye
+    // Profile eye (+ glint if stealth raider)
     px(ctx, 2, -24 + bob, 2, 2, eyeCol);
+    if (isRaider) px(ctx, 4, -24 + bob, 2, 1, 'rgba(255, 74, 107, 0.7)');
     // Side role gear
     if (role === 'leader') {
       px(ctx, -4, -33 + bob, 9, 3, trim);
@@ -96,14 +130,18 @@ export function drawElfSprite(
       px(ctx, 3, -29 + bob + pose.armSwing, 4, 4, trim);
     } else if (role === 'assassin' || role === 'slaver') {
       px(ctx, -1, -22 + bob, 6, 3, '#1b1124');
-      px(ctx, 4, -20 + bob + pose.armSwing, 2, 14, isDark ? '#c0c7d1' : '#f5e6c8');
+      px(ctx, 4 + lungePhase * 5, -20 + bob + pose.armSwing - lungePhase * 4, 2, 14, isDark ? '#d8dee9' : '#f5e6c8');
+      if (isRaider && role === 'slaver') {
+        // Coiled rope/chain dangling from slaver's hand
+        px(ctx, 2, -13 + bob, 5, 2, '#d4b483');
+        px(ctx, 5, -11 + bob, 2, 4, '#a68250');
+      }
     } else if (role === 'warrior' || role === 'guard') {
-      px(ctx, 4, -24 + bob + pose.armSwing, 2, 20, '#9aa5b5');
-      px(ctx, 3, -27 + bob + pose.armSwing, 4, 4, trim);
+      px(ctx, 4 + lungePhase * 4, -24 + bob + pose.armSwing, 2, 20, '#9aa5b5');
+      px(ctx, 3 + lungePhase * 4, -27 + bob + pose.armSwing, 4, 4, trim);
     }
   } else {
     // Front ('down') or Back ('up') view
-    // Subtle moving leaf / twilight spark drifting gently behind shoulder
     if (pose.moving) {
       const swayX = pose.stride > 0 ? -9 : 7;
       px(ctx, swayX, -15 + bob + (pose.facingUp ? 2 : 0), 2, 2, accentCol);
@@ -118,13 +156,11 @@ export function drawElfSprite(
     // Head + pointed Elf ears
     px(ctx, -5, -29 + bob, 10, 10, '#140f1c');
     px(ctx, -4, -28 + bob, 8, 8, pose.facingUp ? hair : skin);
-    // Long hair & pointed ears
     px(ctx, -6, -29 + bob, 12, 3, hair);
     px(ctx, -9, -26 + bob, 5, 2, skin);
     px(ctx, 4, -26 + bob, 5, 2, skin);
 
     if (pose.facingUp) {
-      // Back cloak hair drapery + flowing thin sash tail + merchant pack
       px(ctx, -4, -26 + bob, 8, 8, hair);
       px(ctx, -4, -18 + bob, 8, 8 + pose.capeSway, cloak);
       px(ctx, -4, -10 + bob, 8, 2, trim);
@@ -136,7 +172,6 @@ export function drawElfSprite(
     } else {
       px(ctx, -2, -24 + bob, 2, 2, eyeCol);
       px(ctx, 2, -24 + bob, 2, 2, eyeCol);
-      // Thin front sash accent
       if (pose.moving) {
         px(ctx, pose.stride > 0 ? -2 : 1, -9 + bob, 2, 2, trim);
       }
@@ -149,7 +184,7 @@ export function drawElfSprite(
       px(ctx, 5, -29 + bob - pose.armSwing, 4, 4, trim);
     } else if (role === 'assassin' || role === 'slaver') {
       if (!pose.facingUp) px(ctx, -6, -22 + bob, 12, 3, '#1b1124'); // mask
-      px(ctx, 6, -20 + bob - pose.armSwing, 2, 14, isDark ? '#c0c7d1' : '#f5e6c8'); // dagger / chain blade
+      px(ctx, 6 + lungePhase * 3, -20 + bob - pose.armSwing - lungePhase * 4, 2, 14, isDark ? '#d8dee9' : '#f5e6c8');
     } else if (role === 'warrior' || role === 'guard') {
       px(ctx, 6, -24 + bob - pose.armSwing, 2, 20, '#9aa5b5');
       px(ctx, 5, -27 + bob - pose.armSwing, 4, 4, trim);
@@ -159,7 +194,60 @@ export function drawElfSprite(
     }
   }
 
+  // Crisp attack slash arc when dark/high elf attacks
+  if (lungePhase > 0.15) {
+    ctx.save();
+    ctx.strokeStyle = isDark ? '#ff4a8d' : '#a8fff0';
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = Math.min(1, lungePhase * 1.15);
+    ctx.beginPath();
+    ctx.arc(8, -16 + bob, 15, -Math.PI * 0.65, Math.PI * 0.45);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(9, -16 + bob, 13, -Math.PI * 0.52, Math.PI * 0.35);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Rope-bound struggling villager carried over the abductor's shoulder!
+  if (carrying) {
+    const kick = Math.sin(phase * 14) * 2;
+    const cSkin = opts?.captiveSkin ?? '#e6c29f';
+    const cHair = opts?.captiveHair ?? '#5b3a24';
+    const cShirt = opts?.captiveShirt ?? '#4f82b5';
+    // Body slung sideways behind/over shoulder
+    px(ctx, -14, -27 + bob + Math.round(kick * 0.4), 14, 7, '#1b110d');
+    px(ctx, -13, -26 + bob + Math.round(kick * 0.4), 12, 5, cShirt);
+    // Bound rope loops across torso
+    px(ctx, -9, -27 + bob, 2, 7, '#e2c391');
+    px(ctx, -4, -27 + bob, 2, 7, '#e2c391');
+    // Head + terrified eye
+    px(ctx, -19, -29 + bob + Math.round(kick * 0.6), 7, 7, '#1b110d');
+    px(ctx, -18, -28 + bob + Math.round(kick * 0.6), 5, 5, cSkin);
+    px(ctx, -19, -29 + bob + Math.round(kick * 0.6), 7, 2, cHair);
+    // Kicking legs
+    px(ctx, -2, -26 + bob + Math.round(kick), 5, 2, '#3d342d');
+    px(ctx, -2, -23 + bob - Math.round(kick), 5, 2, '#3d342d');
+  }
+
   ctx.restore();
+
+  // Micro distress icon above carried villager (unflipped so text reads cleanly!)
+  if (carrying) {
+    const pulse = Math.sin(phase * 10) > 0;
+    ctx.save();
+    ctx.font = 'bold 6px "Silkscreen", monospace';
+    ctx.textAlign = 'center';
+    const bx = Math.floor(cx);
+    const by = Math.floor(footY - 38 + bob);
+    ctx.fillStyle = pulse ? '#ff3358' : '#ffe066';
+    ctx.fillRect(bx - 16, by - 7, 32, 9);
+    ctx.fillStyle = '#1b0d14';
+    ctx.fillText('TOLONG!', bx, by);
+    ctx.restore();
+  }
 }
 
 function drawElfStructure(

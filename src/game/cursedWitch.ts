@@ -1,16 +1,32 @@
-import { TILE_SIZE } from './constants';
+import { BIOME_LIST, TILE_SIZE } from './constants';
 import type {
   CivilizationState,
   Direction,
-  EmpirePatrol,
   EmpireState,
+  ImperialPatrolUnit,
   ItemId,
   TileType,
   VillageState,
   WorldData,
 } from './types';
 import { isWaterTile } from './worldGen';
-import { NPC_WALK_PHASE_SPEED, moveSmoothWithSteering, resolveFacing4 } from './walkAnim';
+import {
+  NPC_WALK_PHASE_SPEED,
+  moveSmoothWithSteering,
+  resolveFacing4,
+  sampleNpcWalkBob,
+  sampleNpcWalkStep,
+} from './walkAnim';
+import { drawSingleNameLabel } from './npcIdentity';
+
+function shadeHex(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+  const r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * factor)));
+  const g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * factor)));
+  const b = Math.min(255, Math.max(0, Math.round((n & 255) * factor)));
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
 
 export type CursedWitchStage = 'child' | 'adult' | 'elder' | 'dead';
 export type CursedWitchMode =
@@ -150,7 +166,7 @@ export interface CursedWitchState {
   nextSeq: number;
 }
 
-const WITCH_NAMES = [
+const LEGACY_WITCH_NAMES = new Set([
   'Morganna',
   'Vespera',
   'Selene',
@@ -161,19 +177,49 @@ const WITCH_NAMES = [
   'Zephira',
   'Drusilla',
   'Lyraia',
+]);
+
+// Ordinary random village names — blends naturally with regular villagers
+const WITCH_NAMES = [
+  'Sari',
+  'Wulan',
+  'Rani',
+  'Dewi',
+  'Nadia',
+  'Tari',
+  'Mila',
+  'Laras',
+  'Sinta',
+  'Intan',
+  'Ayu',
+  'Rima',
+  'Tia',
+  'Nisa',
+  'Lestari',
+  'Putri',
+  'Klara',
+  'Vina',
+  'Elin',
+  'Sasa',
 ];
 
 const DISGUISE_NAMES = [
-  'Rani',
-  'Siti',
-  'Wulan',
-  'Tari',
-  'Nadia',
-  'Dewi',
-  'Intan',
-  'Laras',
-  'Bintang',
-  'Kirana',
+  'Ani',
+  'Rina',
+  'Dina',
+  'Lia',
+  'Nina',
+  'Maya',
+  'Mira',
+  'Vera',
+  'Citra',
+  'Tania',
+  'Cinta',
+  'Alya',
+  'Nela',
+  'Zara',
+  'Ina',
+  'Caca',
 ];
 
 export function createInitialCursedWitchState(): CursedWitchState {
@@ -192,8 +238,19 @@ export function createInitialCursedWitchState(): CursedWitchState {
 export function normalizeCursedWitchState(raw?: Partial<CursedWitchState> | null): CursedWitchState {
   const base = createInitialCursedWitchState();
   if (!raw || typeof raw !== 'object') return base;
+  const witches = Array.isArray(raw.witches)
+    ? raw.witches.map((w, idx) => {
+        if (!w || !LEGACY_WITCH_NAMES.has(w.name)) return w;
+        const hash = idx + w.id.length * 7;
+        return {
+          ...w,
+          name: WITCH_NAMES[hash % WITCH_NAMES.length],
+          disguiseName: DISGUISE_NAMES[(hash + 3) % DISGUISE_NAMES.length],
+        };
+      })
+    : [];
   return {
-    witches: Array.isArray(raw.witches) ? raw.witches : [],
+    witches,
     huts: Array.isArray(raw.huts) ? raw.huts : [],
     projectiles: Array.isArray(raw.projectiles) ? raw.projectiles : [],
     emperorKilledDay: raw.emperorKilledDay ?? null,
@@ -209,8 +266,15 @@ function isForestBiome(world: WorldData, tx: number, ty: number): boolean {
   const idx = ty * world.width + tx;
   const tile = world.tiles[idx];
   if (isWaterTile(tile) || tile === (12 as TileType) || tile === (11 as TileType)) return false;
-  const biome = world.biomes?.[idx];
-  return biome === 'forest';
+  const biomeCode = world.biomes?.[idx];
+  const biome = typeof biomeCode === 'number' ? BIOME_LIST[biomeCode] : undefined;
+  return (
+    biome === 'forest' ||
+    biome === 'dense_forest' ||
+    biome === 'ancient_forest' ||
+    biome === 'dark_forest' ||
+    biome === 'crystal_forest'
+  );
 }
 
 export function pickDeepForestHutSite(
@@ -280,7 +344,7 @@ export function buildWitchAvoidCenters(
   ];
   for (let i = 0; i < civ.settlements.length; i++) {
     const s = civ.settlements[i];
-    out.push({ tx: s.tx, ty: s.ty, minDist: 22 });
+    out.push({ tx: s.mapTx, ty: s.mapTy, minDist: 22 });
   }
   if (empire) {
     for (let i = 0; i < empire.locations.length; i++) {
@@ -645,7 +709,7 @@ export interface WitchStepCallbacks {
   onHitPlayer: (dmg: number, w: CursedWitch) => void;
   onHeroKilled: (w: CursedWitch) => void;
   onEmperorKilled: (w: CursedWitch) => void;
-  onPatrolKilled: (w: CursedWitch, patrol: EmpirePatrol) => void;
+  onPatrolKilled: (w: CursedWitch, patrol: ImperialPatrolUnit) => void;
   onWitchDied: (w: CursedWitch) => void;
   blackMarketPos?: { x: number; y: number } | null;
 }
@@ -683,7 +747,7 @@ export function stepCursedWitches(
         if (Math.hypot(hero.x - p.targetX, hero.y - p.targetY) <= 46) {
           hero.hp = Math.max(0, (hero.hp ?? 140) - p.damage);
           if (hero.hp <= 0) {
-            civ.npcHero.active = undefined;
+            civ.npcHero.active = null;
             owner.empowered = true;
             owner.maxHp = 380;
             owner.hp = owner.maxHp;
@@ -794,7 +858,7 @@ export function stepCursedWitches(
         w.targetY = hero.y;
         if (heroDist < 195 && canThrow) {
           w.attackCd = w.empowered ? 1.5 : 2.6;
-          w.throwAnimTimer = 0.45;
+          w.throwAnimTimer = 0.62;
           w.facing = resolveFacing4(hero.x - w.x, hero.y - w.y, w.facing);
           cb.onThrowPotion(w, hero.x, hero.y);
           state.projectiles.push({
@@ -819,7 +883,7 @@ export function stepCursedWitches(
         }
         if (distPlayer < 220 && canThrow) {
           w.attackCd = w.empowered ? 1.6 : 2.8;
-          w.throwAnimTimer = 0.45;
+          w.throwAnimTimer = 0.62;
           w.facing = resolveFacing4(playerX - w.x, playerY - w.y, w.facing);
           cb.onThrowPotion(w, playerX, playerY);
           state.projectiles.push({
@@ -839,7 +903,7 @@ export function stepCursedWitches(
         }
       } else if (empire && !w.disguised && empire.patrols.length > 0) {
         // Imperial patrols hate cursed witches; empowered witches fight back and kill patrols!
-        let nearPat: EmpirePatrol | null = null;
+        let nearPat: ImperialPatrolUnit | null = null;
         let bestPd = 155;
         for (let pi = 0; pi < empire.patrols.length; pi++) {
           const p = empire.patrols[pi];
@@ -854,7 +918,7 @@ export function stepCursedWitches(
           const py = (nearPat.ty + 0.5) * TILE_SIZE;
           if (canThrow) {
             w.attackCd = w.empowered ? 1.3 : 2.6;
-            w.throwAnimTimer = 0.45;
+            w.throwAnimTimer = 0.62;
             w.facing = resolveFacing4(px - w.x, py - w.y, w.facing);
             cb.onThrowPotion(w, px, py);
             state.projectiles.push({
@@ -961,145 +1025,494 @@ export function drawCursedWitchSprite(
   const y = Math.floor(ry);
   const isChild = w.stage === 'child';
   const isElder = w.stage === 'elder';
-  const scale = isChild ? 0.78 : 1.0;
-  const stride = w.isMoving ? Math.sin(w.walkPhase * 1.4) : 0;
-  const legA = Math.round(stride * 2.2);
-  const bob = w.isMoving ? Math.round(-Math.abs(Math.sin(w.walkPhase * 1.4)) * 1.1) : Math.round(Math.sin(animTime * 2.2) > 0.7 ? -1 : 0);
+  const facingLeft = w.facing === 'left';
+  const facingUp = w.facing === 'up';
+  const facingSide = w.facing === 'left' || w.facing === 'right';
+  const faceDir = facingLeft ? -1 : 1;
 
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
+  // Deterministic id phase offset so witches don't breathe/blink in lockstep
+  const phaseOff = (w.id.charCodeAt(w.id.length - 1) || 0) * 1.17;
+  const phase = w.walkPhase + phaseOff;
+  const step = sampleNpcWalkStep(phase, w.isMoving);
+  const baseBob = sampleNpcWalkBob(phase, w.isMoving);
 
-  if (w.smokeTimer > 0) {
-    ctx.globalAlpha = Math.max(0.25, 1 - w.smokeTimer * 1.2);
+  // Subtle realistic idle / motion nuances per life stage
+  const breathe = !w.isMoving && Math.sin(animTime * 2.1 + phaseOff) > 0.65 ? -1 : 0;
+  const childHop = isChild && !w.isMoving && Math.sin(animTime * 2.7 + phaseOff) > 0.9 ? -1 : 0;
+  const childBounce = isChild && w.isMoving && step !== 0 ? -1 : 0;
+
+  // Multi-phase potion throwing animation (wind-up -> whip forward release -> follow-through)
+  const isThrowing = w.throwAnimTimer > 0 && !w.disguised && !isElder && !isChild;
+  const throwDuration = 0.62;
+  const throwProgress = isThrowing ? 1 - Math.max(0, Math.min(1, w.throwAnimTimer / throwDuration)) : 0;
+  let throwLeanX = 0;
+  let throwBodyDip = 0;
+  if (isThrowing) {
+    if (throwProgress < 0.34) {
+      // Wind-up: lean slightly back and coil
+      throwLeanX = -faceDir;
+      throwBodyDip = 1;
+    } else if (throwProgress < 0.62) {
+      // Release whip: lunge forward
+      throwLeanX = faceDir;
+      throwBodyDip = 0;
+    } else {
+      // Follow-through
+      throwLeanX = 0;
+      throwBodyDip = 0;
+    }
   }
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(15,8,20,0.34)';
-  ctx.fillRect(-6, -1, 12, 4);
+  // Calm idle flask-inspecting animation for adult witch (not throwing, not moving, not disguised)
+  const swirlCycle = (animTime * 0.32 + phaseOff) % 1;
+  const isBrewIdle = !w.isMoving && !isThrowing && !w.disguised && !isChild && !isElder && swirlCycle > 0.62 && swirlCycle < 0.92;
 
-  // Dark violet aura when empowered after killing a Hero!
-  if (w.empowered && !w.disguised) {
-    const pulse = 0.24 + Math.sin(animTime * 6) * 0.08;
+  // Exact villager pixel dimensions & palette (matches drawUnifiedVillagerSprite 1:1!)
+  const outline = '#3b281d';
+  const bodyW = isChild ? 9 : 11;
+  const halfBW = bodyW >> 1;
+  const bodyH = isChild ? 9 : 11;
+  const headW = isChild ? 9 : 11;
+  const headH = isChild ? 8 : 9;
+  const halfHW = headW >> 1;
+
+  // Slight natural stoop for peaceful elder (keeps exact footY anchor)
+  const elderStoop = isElder ? 1 : 0;
+  const bob = baseBob + childBounce + childHop + (w.smokeTimer > 0 ? 1 : 0);
+  const legTop = y - 5 + bob;
+  const bodyTop = legTop - bodyH + 1 + throwBodyDip + (isElder ? 0 : 0);
+  const headTopPx = bodyTop - headH + 1 + breathe + elderStoop;
+  const torsoX = x + throwLeanX;
+
+  ctx.save();
+  if (w.smokeTimer > 0) {
+    const fade = Math.max(0.28, 1 - w.smokeTimer * 1.15);
+    ctx.globalAlpha = fade;
+  }
+
+  // Subtle violet power aura when empowered after defeating a Hero
+  if (w.empowered && !w.disguised && !isElder) {
+    const pulse = 0.20 + Math.sin(animTime * 5.2 + phaseOff) * 0.08;
     ctx.fillStyle = `rgba(168, 85, 247, ${pulse.toFixed(2)})`;
     ctx.beginPath();
-    ctx.arc(0, -10, 15, 0, Math.PI * 2);
+    ctx.ellipse(x, y - 10, 12, 13, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Legs
-  ctx.fillStyle = '#24161a';
-  ctx.fillRect(-3, -5 + Math.max(0, legA), 2, 5);
-  ctx.fillRect(1, -5 + Math.max(0, -legA), 2, 5);
+  // 1. Exact villager chamfered contact shadow (planted cleanly at footY)
+  ctx.fillStyle = 'rgba(24, 30, 26, 0.30)';
+  const shW = isChild ? 11 : 13;
+  const shX = x - (shW >> 1);
+  ctx.fillRect(shX + 1, y - 2, shW - 2, 4);
+  ctx.fillRect(shX, y - 1, shW, 2);
+
+  // Subtle purple smoke rings under feet when vanishing
+  if (w.smokeTimer > 0) {
+    const s = (1 - w.smokeTimer / 0.55) * 9;
+    ctx.fillStyle = 'rgba(182, 114, 245, 0.45)';
+    ctx.fillRect(x - Math.round(6 + s), y - 5, 4, 4);
+    ctx.fillRect(x + Math.round(2 + s * 0.8), y - 8, 4, 4);
+    ctx.fillRect(x - 3, y - 14 - Math.round(s * 0.6), 5, 4);
+  }
+
+  // 2. Animated villager legs & shaded leather boots
+  const pantsCol = w.disguised ? '#4f3b2e' : isElder ? '#4a434f' : '#35263d';
+  const pantsDk = shadeHex(pantsCol, 0.76);
+  const lOff = step > 0 ? -1 : 0;
+  const rOff = step < 0 ? -1 : 0;
+  ctx.fillStyle = outline;
+  ctx.fillRect(x - 4, legTop + lOff, 4, 5);
+  ctx.fillRect(x + 0, legTop + rOff, 4, 5);
+  ctx.fillStyle = pantsCol;
+  ctx.fillRect(x - 3, legTop + lOff, 2, 3);
+  ctx.fillStyle = pantsDk;
+  ctx.fillRect(x + 1, legTop + rOff, 2, 3);
+  ctx.fillStyle = '#5e3d24';
+  ctx.fillRect(x - 3, legTop + 3 + lOff, 3, 2);
+  ctx.fillStyle = '#472d1a';
+  ctx.fillRect(x + 1, legTop + 3 + rOff, 3, 2);
+
+  // Color palette per stage (warm, cohesive with Elaria villagers!)
+  const skinColor = w.disguised
+    ? '#e8c4a0'
+    : isElder
+      ? '#d9b89c' // warm natural elder skin
+      : isChild
+        ? '#edd0b6'
+        : '#e2c2b2'; // subtle fair-rosy villager skin
+  const tunicColor = w.disguised
+    ? '#4c7a5f'
+    : isElder
+      ? '#6b5a73' // soft muted plum-slate dress
+      : isChild
+        ? '#7d4a6e' // warm berry-plum tunic for child
+        : '#4e2d5e'; // deep tailored plum cloak/dress
+  const accentColor = w.disguised
+    ? '#d9b86c'
+    : isElder
+      ? '#e2d6c3' // warm cream shawl trim
+      : isChild
+        ? '#e5b887'
+        : '#b789d4';
+  const hairColor = w.disguised
+    ? '#4a3022'
+    : isElder
+      ? '#cfd4dc' // soft silver-grey elder hair
+      : isChild
+        ? '#3f2930'
+        : '#2b1e2e';
+
+  // Soft rear hem / cloak sway when walking
+  if (!w.disguised && !isChild && w.isMoving && step !== 0) {
+    const swayX = step > 0 ? 1 : -1;
+    ctx.fillStyle = shadeHex(tunicColor, 0.72);
+    ctx.fillRect(torsoX - halfBW + swayX, bodyTop + bodyH - 2, bodyW, 2);
+  }
+
+  // 3. Arms swinging naturally beside torso (or clasped/swirling/throwing!)
+  const armCol = shadeHex(tunicColor, 0.88);
+  if (!facingSide && !isThrowing && !isBrewIdle) {
+    if (isElder) {
+      // Peaceful elder: relaxed warm posture with hands resting softly near waist (NO staff!)
+      const claspBob = breathe;
+      ctx.fillStyle = outline;
+      ctx.fillRect(torsoX - halfBW - 2, bodyTop + 2 + claspBob, 2, 6);
+      ctx.fillRect(torsoX + halfBW, bodyTop + 2 + claspBob, 2, 6);
+      ctx.fillStyle = armCol;
+      ctx.fillRect(torsoX - halfBW - 1, bodyTop + 2 + claspBob, 1, 4);
+      ctx.fillRect(torsoX + halfBW, bodyTop + 2 + claspBob, 1, 4);
+    } else {
+      ctx.fillStyle = outline;
+      ctx.fillRect(torsoX - halfBW - 3, bodyTop + 1 + rOff, 3, 7);
+      ctx.fillRect(torsoX + halfBW, bodyTop + 1 + lOff, 3, 7);
+      ctx.fillStyle = armCol;
+      ctx.fillRect(torsoX - halfBW - 2, bodyTop + 2 + rOff, 2, 4);
+      ctx.fillRect(torsoX + halfBW, bodyTop + 2 + lOff, 2, 4);
+      ctx.fillStyle = skinColor;
+      ctx.fillRect(torsoX - halfBW - 2, bodyTop + 5 + rOff, 2, 2);
+      ctx.fillRect(torsoX + halfBW, bodyTop + 5 + lOff, 2, 2);
+    }
+  } else if (isThrowing && !facingSide) {
+    // Non-throwing arm extends down-outward for balance
+    ctx.fillStyle = outline;
+    ctx.fillRect(torsoX - faceDir * (halfBW + 2), bodyTop + 2, 2, 6);
+    ctx.fillStyle = skinColor;
+    ctx.fillRect(torsoX - faceDir * (halfBW + 2), bodyTop + 6, 2, 2);
+  }
+
+  // 4. Outlined tunic / dress with chamfered rounded silhouette & cel shading
+  const tunicHi = shadeHex(tunicColor, 1.18);
+  const tunicDk = shadeHex(tunicColor, 0.78);
+  ctx.fillStyle = outline;
+  ctx.fillRect(torsoX - halfBW, bodyTop - 1, bodyW, bodyH + 2);
+  ctx.fillRect(torsoX - halfBW - 1, bodyTop, bodyW + 2, bodyH);
+  ctx.fillStyle = tunicColor;
+  ctx.fillRect(torsoX - halfBW, bodyTop, bodyW, bodyH);
+
+  // Left sunlit highlight & right cel shadow fold (matches ordinary villager shading)
+  ctx.fillStyle = tunicHi;
+  ctx.fillRect(torsoX - halfBW + 1, bodyTop + 1, 3, Math.max(2, bodyH - 4));
+  ctx.fillStyle = tunicDk;
+  ctx.fillRect(torsoX + halfBW - 3, bodyTop + 1, 2, Math.max(2, bodyH - 4));
 
   if (w.disguised) {
-    // Normal villager disguise!
-    ctx.fillStyle = '#241612';
-    ctx.fillRect(-5, -14 + bob, 10, 10);
-    ctx.fillStyle = '#4c7a5f'; // ordinary green-sage tunic
-    ctx.fillRect(-4, -13 + bob, 8, 8);
-    ctx.fillStyle = '#e8c4a0'; // warm skin
-    ctx.fillRect(-3, -20 + bob, 6, 7);
-    ctx.fillStyle = '#4a3022'; // brown hair
-    ctx.fillRect(-4, -22 + bob, 8, 4);
-    ctx.fillStyle = '#1e1612';
-    ctx.fillRect(-2, -18 + bob, 1, 1);
-    ctx.fillRect(1, -18 + bob, 1, 1);
+    // Ordinary villager apron & belt
+    ctx.fillStyle = '#54351f';
+    ctx.fillRect(torsoX - halfBW, bodyTop + bodyH - 4, bodyW, 2);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(torsoX - 1, bodyTop + bodyH - 4, 2, 2);
+  } else if (isElder) {
+    // Cozy woven shawl draped over shoulders + cream apron fold + clasped hands in front (NO staff!)
+    ctx.fillStyle = '#e2d6c3';
+    ctx.fillRect(torsoX - halfBW, bodyTop, bodyW, 3);
+    ctx.fillRect(torsoX - 4, bodyTop + 2, 2, 3);
+    ctx.fillRect(torsoX + 2, bodyTop + 2, 2, 3);
+    ctx.fillStyle = '#c4b49c';
+    ctx.fillRect(torsoX - halfBW, bodyTop + 2, bodyW, 1);
+    ctx.fillStyle = '#4e3f54';
+    ctx.fillRect(torsoX - halfBW, bodyTop + bodyH - 4, bodyW, 2);
+    // Warm cream apron panel
+    ctx.fillStyle = '#ede3d2';
+    ctx.fillRect(torsoX - 2, bodyTop + 5, 4, bodyH - 5);
+    if (!facingUp) {
+      // Clasped peaceful hands gently resting at waist
+      ctx.fillStyle = skinColor;
+      ctx.fillRect(torsoX - 2, bodyTop + 4 + breathe, 4, 2);
+    }
+  } else if (isChild) {
+    // Child cute cream pinafore apron & soft collar
+    ctx.fillStyle = '#eadfd0';
+    ctx.fillRect(torsoX - 2, bodyTop + 2, 4, bodyH - 3);
+    ctx.fillRect(torsoX - 3, bodyTop, 6, 1);
+    ctx.fillStyle = '#54351f';
+    ctx.fillRect(torsoX - halfBW, bodyTop + bodyH - 3, bodyW, 1);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(torsoX - 1, bodyTop + bodyH - 3, 2, 1);
   } else {
-    // True Cursed Witch appearance: plum cloak, lavender skin, glowing violet eyes, pointed hat
-    const robeMain = isElder ? '#4a3b52' : '#3c1e4a';
-    const robeTrim = isElder ? '#a393ad' : '#9c4dc9';
-    ctx.fillStyle = '#1b0f21';
-    ctx.fillRect(-6, -15 + bob, 12, 11);
-    ctx.fillStyle = robeMain;
-    ctx.fillRect(-5, -14 + bob, 10, 9);
-    ctx.fillStyle = robeTrim;
-    ctx.fillRect(-1, -14 + bob, 2, 9);
-    ctx.fillRect(-5, -6 + bob, 10, 1);
+    // Adult witch layered dress bodice, belt & tiny hip potion pouch
+    ctx.fillStyle = '#331d3d';
+    ctx.fillRect(torsoX - 2, bodyTop + 1, 4, bodyH - 1);
+    ctx.fillStyle = '#54351f';
+    ctx.fillRect(torsoX - halfBW, bodyTop + bodyH - 4, bodyW, 2);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(torsoX - 1, bodyTop + bodyH - 4, 2, 2);
+    // Small glowing corked vial hanging from belt
+    const vialSide = facingLeft ? -halfBW + 1 : halfBW - 3;
+    ctx.fillStyle = '#2d1c36';
+    ctx.fillRect(torsoX + vialSide, bodyTop + bodyH - 3, 2, 3);
+    ctx.fillStyle = w.empowered ? '#ff6bff' : '#95f5b0';
+    ctx.fillRect(torsoX + vialSide, bodyTop + bodyH - 2, 2, 2);
+  }
 
-    // Pale lavender face
-    ctx.fillStyle = '#1b0f21';
-    ctx.fillRect(-4, -21 + bob, 8, 7);
-    ctx.fillStyle = isElder ? '#cfc1d4' : '#d6c3df';
-    ctx.fillRect(-3, -20 + bob, 6, 5);
-    // Glowing violet eyes
-    ctx.fillStyle = w.empowered ? '#ff6bff' : isElder ? '#c9a6f0' : '#b74dff';
-    ctx.fillRect(-2, -18 + bob, 1, 1);
-    ctx.fillRect(1, -18 + bob, 1, 1);
+  // 5. Chamfered rounded pixel-art head + warm jaw shade (EXACT villager face!)
+  const headX = torsoX;
+  ctx.fillStyle = outline;
+  ctx.fillRect(headX - halfHW, headTopPx - 1, headW, headH + 2);
+  ctx.fillRect(headX - halfHW - 1, headTopPx, headW + 2, headH);
+  ctx.fillStyle = skinColor;
+  ctx.fillRect(headX - halfHW, headTopPx, headW, headH);
+  ctx.fillStyle = shadeHex(skinColor, 0.87);
+  ctx.fillRect(headX - halfHW + 1, headTopPx + headH - 2, headW - 2, 2);
 
-    if (!isChild) {
-      // Iconic wide-brimmed pointed witch hat
-      ctx.fillStyle = '#1b0f21';
-      ctx.fillRect(-8, -22 + bob, 16, 3);
-      ctx.fillStyle = '#2d1638';
-      ctx.fillRect(-7, -21 + bob, 14, 2);
-      ctx.fillRect(-4, -25 + bob, 8, 4);
-      ctx.fillRect(-2, -28 + bob, 5, 3);
-      ctx.fillRect(0, -30 + bob, 3, 2);
-      // Amethyst hat band
-      ctx.fillStyle = isElder ? '#d8b4fe' : '#a855f7';
-      ctx.fillRect(-4, -23 + bob, 8, 1);
+  // 6. Hair & tasteful headwear per age stage (same crisp villager style!)
+  const hairHi = shadeHex(hairColor, 1.24);
+  const hairDk = shadeHex(hairColor, 0.72);
+
+  if (facingUp) {
+    ctx.fillStyle = outline;
+    ctx.fillRect(headX - halfHW, headTopPx - 2, headW, headH + 1);
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW, headTopPx - 1, headW, headH - 1);
+    ctx.fillStyle = hairDk;
+    ctx.fillRect(headX - halfHW, headTopPx + headH - 3, headW, 2);
+    if (!w.disguised && isElder) {
+      // Soft headscarf tied back with silver bun peeking below
+      ctx.fillStyle = '#dfd4c4';
+      ctx.fillRect(headX - halfHW, headTopPx - 1, headW, 5);
+      ctx.fillStyle = '#b9bdc7';
+      ctx.fillRect(headX - 2, headTopPx + 4, 4, 3);
+    } else if (!w.disguised && isChild) {
+      ctx.fillStyle = '#5c3452';
+      ctx.fillRect(headX - halfHW, headTopPx - 1, headW, 5);
+    } else if (!isChild) {
+      ctx.fillStyle = hairColor;
+      ctx.fillRect(headX - halfHW, headTopPx + headH - 2, headW, 4);
+    }
+  } else if (w.disguised) {
+    // Ordinary brown villager hair
+    ctx.fillStyle = outline;
+    ctx.fillRect(headX - halfHW, headTopPx - 2, headW, 5);
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW, headTopPx - 1, headW, 4);
+    ctx.fillStyle = hairHi;
+    ctx.fillRect(headX - halfHW + 1, headTopPx - 1, 4, 2);
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW - 1, headTopPx + 2, 2, 5);
+    ctx.fillRect(headX + halfHW - 1, headTopPx + 2, 2, 5);
+  } else if (isElder) {
+    // Peaceful elder: silver hair with warm braided bun + modest cream kerchief (NO witch hat, NO staff!)
+    ctx.fillStyle = outline;
+    ctx.fillRect(headX - halfHW, headTopPx - 2, headW, 4);
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW, headTopPx - 1, headW, 3);
+    ctx.fillStyle = '#eef1f6';
+    ctx.fillRect(headX - halfHW + 1, headTopPx - 1, 4, 1);
+    // Soft side hair framing face
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW - 1, headTopPx + 2, 2, 4);
+    ctx.fillRect(headX + halfHW - 1, headTopPx + 2, 2, 4);
+    // Modest folded elder headscarf resting neatly across crown
+    ctx.fillStyle = '#6c5a70';
+    ctx.fillRect(headX - halfHW - 1, headTopPx - 2, headW + 2, 2);
+    ctx.fillStyle = '#e5dac7';
+    ctx.fillRect(headX - halfHW, headTopPx - 2, headW, 1);
+    // Small silver hair bun at back/top side
+    ctx.fillStyle = '#b9bfc9';
+    ctx.fillRect(headX + (facingLeft ? 4 : -6), headTopPx + 1, 2, 3);
+  } else if (isChild) {
+    // Child witch: neat bob hair + cozy berry-plum hood framing head
+    ctx.fillStyle = outline;
+    ctx.fillRect(headX - halfHW, headTopPx - 2, headW, 4);
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW, headTopPx - 1, headW, 3);
+    ctx.fillStyle = '#5c3452';
+    ctx.fillRect(headX - halfHW - 1, headTopPx - 2, headW + 2, 3);
+    ctx.fillRect(headX - halfHW - 1, headTopPx + 1, 2, 4);
+    ctx.fillRect(headX + halfHW - 1, headTopPx + 1, 2, 4);
+    ctx.fillStyle = '#995c85';
+    ctx.fillRect(headX - halfHW + 1, headTopPx - 2, 4, 1);
+  } else {
+    // Adult witch: flowing dark hair + tasteful fitted villager-width pointed hat
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(headX - halfHW - 1, headTopPx + 2, 2, 8);
+    ctx.fillRect(headX + halfHW - 1, headTopPx + 2, 2, 8);
+    // Brim matches farmer straw hat width nicely (16px wide) so silhouette feels native
+    ctx.fillStyle = outline;
+    ctx.fillRect(headX - 8, headTopPx, 16, 3);
+    ctx.fillStyle = '#382045';
+    ctx.fillRect(headX - 7, headTopPx + 1, 14, 1);
+    // Crown & curved tip swaying softly with movement
+    const tipSway = w.isMoving ? (step > 0 ? 1 : step < 0 ? -1 : 0) : 0;
+    ctx.fillStyle = outline;
+    ctx.fillRect(headX - 5, headTopPx - 3, 10, 4);
+    ctx.fillRect(headX - 3 + tipSway, headTopPx - 6, 6, 3);
+    ctx.fillStyle = '#472859';
+    ctx.fillRect(headX - 4, headTopPx - 2, 8, 3);
+    ctx.fillRect(headX - 2 + tipSway, headTopPx - 5, 4, 3);
+    ctx.fillStyle = w.empowered ? '#e879f9' : '#9c6bc2';
+    ctx.fillRect(headX - 4, headTopPx - 1, 8, 1);
+  }
+
+  // 7. Expressive villager eyes, blink & rosy cheeks (EXACT villager face layout!)
+  if (!facingUp) {
+    const eyeY = headTopPx + Math.floor(headH * 0.52);
+    const blinkCycle = (animTime * 0.28 + phaseOff) % 1;
+    const isBlinking = !isThrowing && blinkCycle > 0.96;
+    const eyeCol =
+      !w.disguised && w.empowered && !isElder && !isChild
+        ? '#7e22ce'
+        : '#2c1e16';
+
+    if (facingSide) {
+      const ex = facingLeft ? headX - 3 : headX + 2;
+      if (isBlinking) {
+        ctx.fillStyle = '#4a3022';
+        ctx.fillRect(ex, eyeY + 1, 2, 1);
+      } else {
+        ctx.fillStyle = eyeCol;
+        ctx.fillRect(ex, eyeY, 2, 2);
+        ctx.fillStyle = !w.disguised && w.empowered ? '#f5d0fe' : '#fffdf5';
+        ctx.fillRect(facingLeft ? ex : ex + 1, eyeY, 1, 1);
+      }
+      ctx.fillStyle = 'rgba(224, 128, 122, 0.30)';
+      ctx.fillRect(facingLeft ? ex - 1 : ex + 2, eyeY + 2, 1, 1);
     } else {
-      // Child witch small dark hood
-      ctx.fillStyle = '#2d1638';
-      ctx.fillRect(-4, -22 + bob, 8, 3);
+      if (isBlinking) {
+        ctx.fillStyle = '#4a3022';
+        ctx.fillRect(headX - 3, eyeY + 1, 2, 1);
+        ctx.fillRect(headX + 2, eyeY + 1, 2, 1);
+      } else {
+        ctx.fillStyle = eyeCol;
+        ctx.fillRect(headX - 3, eyeY, 2, 2);
+        ctx.fillRect(headX + 2, eyeY, 2, 2);
+        ctx.fillStyle = !w.disguised && w.empowered ? '#f5d0fe' : '#fffdf5';
+        ctx.fillRect(headX - 3, eyeY, 1, 1);
+        ctx.fillRect(headX + 2, eyeY, 1, 1);
+      }
+      // Rosy cheeks (matches regular villagers!)
+      ctx.fillStyle = 'rgba(224, 128, 122, 0.34)';
+      ctx.fillRect(headX - 4, eyeY + 2, 2, 1);
+      ctx.fillRect(headX + 3, eyeY + 2, 2, 1);
+      // Warm soft smile/glasses wrinkle hint for peaceful elder
+      if (isElder && !w.disguised) {
+        ctx.fillStyle = '#9e7c66';
+        ctx.fillRect(headX - 1, eyeY + 3, 2, 1);
+      }
+    }
+  }
+
+  // 8. Multi-phase potion throwing arm & glowing swirling flask!
+  if (isThrowing) {
+    let handX = torsoX + faceDir * 6;
+    let handY = bodyTop + 2;
+    let showFlask = true;
+    if (throwProgress < 0.34) {
+      // Wind-up: raise flask behind/above shoulder
+      const t = throwProgress / 0.34;
+      handX = torsoX - faceDir * Math.round(4 + t * 2);
+      handY = bodyTop + 1 - Math.round(t * 7);
+    } else if (throwProgress < 0.62) {
+      // Whip overhead & forward
+      const t = (throwProgress - 0.34) / 0.28;
+      handX = torsoX + Math.round((-faceDir * 6 + faceDir * 14) * t);
+      handY = bodyTop - 6 + Math.round(Math.sin(t * Math.PI) * -4 + t * 6);
+      showFlask = t < 0.55;
+    } else {
+      // Follow-through arm return
+      const t = (throwProgress - 0.62) / 0.38;
+      handX = torsoX + Math.round(faceDir * (8 - t * 3));
+      handY = bodyTop + Math.round(t * 4);
+      showFlask = false;
     }
 
-    // Throwing potion arm animation!
-    if (w.throwAnimTimer > 0) {
-      const p = 1 - Math.max(0, Math.min(1, w.throwAnimTimer / 0.45));
-      const armDir = w.facing === 'left' ? -1 : 1;
-      const armY = -17 + bob - Math.round(Math.sin(p * Math.PI) * 5);
-      ctx.fillStyle = '#d6c3df';
-      ctx.fillRect(armDir * 5, armY, 2, 4);
-      // Glowing violet/green flask raised in hand
-      ctx.fillStyle = w.empowered ? '#ff55ff' : '#a855f7';
-      ctx.fillRect(armDir * 6 - 1, armY - 3, 4, 4);
-      ctx.fillStyle = '#7dffb3';
-      ctx.fillRect(armDir * 6, armY - 2, 2, 2);
-    } else if (isElder) {
-      // Peaceful elder carries a gnarled wooden herb staff with tiny lantern crystal
-      ctx.fillStyle = '#5a3a22';
-      ctx.fillRect(6, -19 + bob, 2, 18);
-      ctx.fillStyle = '#d8b4fe';
-      ctx.fillRect(5, -21 + bob, 4, 3);
+    // Arm sleeve & hand
+    ctx.fillStyle = outline;
+    ctx.fillRect(handX - 1, handY, 3, 4);
+    ctx.fillStyle = armCol;
+    ctx.fillRect(handX, handY + 1, 2, 2);
+    ctx.fillStyle = skinColor;
+    ctx.fillRect(handX - 1, handY - 1, 2, 2);
+
+    if (showFlask) {
+      // Corked glowing flask held in hand
+      ctx.fillStyle = outline;
+      ctx.fillRect(handX - 2, handY - 5, 5, 5);
+      ctx.fillStyle = w.empowered ? '#ff6bff' : '#a855f7';
+      ctx.fillRect(handX - 1, handY - 4, 3, 3);
+      ctx.fillStyle = '#9ef0a9';
+      ctx.fillRect(handX - 1, handY - 4, 2, 1);
+      ctx.fillStyle = '#c49a6c';
+      ctx.fillRect(handX, handY - 6, 1, 1);
+    } else if (throwProgress < 0.78) {
+      // Release burst sparkle droplets
+      const sp = Math.round((throwProgress - 0.45) * 14);
+      ctx.fillStyle = '#e9d5ff';
+      ctx.fillRect(handX + faceDir * sp, handY - 3 - Math.floor(sp * 0.4), 2, 2);
+      ctx.fillStyle = '#86efac';
+      ctx.fillRect(handX + faceDir * (sp - 2), handY - 1, 1, 1);
     }
+  } else if (isBrewIdle) {
+    // Calm idle animation: gently swirling a small potion vial at chest height with rising bubble!
+    const sway = Math.round(Math.sin(animTime * 9) * 1);
+    const vx = torsoX + faceDir * 5 + sway;
+    const vy = bodyTop + 2;
+    ctx.fillStyle = outline;
+    ctx.fillRect(vx - 1, vy, 3, 4);
+    ctx.fillStyle = '#b76ef5';
+    ctx.fillRect(vx, vy + 1, 1, 2);
+    ctx.fillStyle = '#9ef0a9';
+    ctx.fillRect(vx, vy + 1, 1, 1);
+    // Tiny rising vapor bubble
+    const bRise = Math.floor(((animTime * 10) % 5));
+    ctx.fillStyle = 'rgba(216, 180, 254, 0.75)';
+    ctx.fillRect(vx, vy - 1 - bRise, 1, 1);
   }
 
   ctx.restore();
 
-  // Compact floating label when near player
-  if (showLabel) {
-    const label = w.disguised
-      ? w.disguiseName
-      : w.stage === 'child'
-        ? `${w.name} (Anak Penyihir)`
-        : w.stage === 'elder'
-          ? `${w.name} (Penyihir Sepuh · Dagang)`
-          : w.empowered
-            ? `${w.name} (Terkutuk Perkasa)`
-            : `${w.name} (Penyihir)`;
+  // Optional subtle speech bubble (same style as regular villagers)
+  if (w.speechText && w.speechTimer && w.speechTimer > 0) {
+    const text = w.speechText.length > 28 ? w.speechText.slice(0, 28) : w.speechText;
     ctx.save();
-    ctx.font = 'bold 9px monospace';
+    ctx.font = '6px sans-serif';
+    const bw = Math.min(116, Math.ceil(ctx.measureText(text).width) + 8);
+    const bx = Math.floor(x - bw / 2);
+    const by = headTopPx - 18;
+    ctx.fillStyle = 'rgba(255, 250, 235, 0.94)';
+    ctx.fillRect(bx, by, bw, 11);
+    ctx.strokeStyle = '#4a311f';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, bw, 11);
+    ctx.fillStyle = '#24140d';
     ctx.textAlign = 'center';
-    const tw = Math.ceil(ctx.measureText(label).width) + 6;
-    const ly = y - (isChild ? 26 : 36);
-    ctx.fillStyle = 'rgba(18, 10, 22, 0.78)';
-    ctx.fillRect(x - Math.floor(tw / 2), ly - 8, tw, 11);
-    ctx.fillStyle = w.disguised ? '#e2e8f0' : w.stage === 'elder' ? '#f5d0fe' : w.empowered ? '#ff80ff' : '#c084fc';
-    ctx.fillText(label, x, ly);
+    ctx.fillText(text, x, by + 8);
     ctx.restore();
+  } else if (showLabel) {
+    // Ordinary crisp 6px villager name label (same size & look as regular villagers!)
+    const displayName = w.disguised ? w.disguiseName : w.name;
+    const labelY = y - (isChild ? 26 : 30);
+    drawSingleNameLabel(ctx, displayName, x, labelY, '#f0f8ff', 6);
   }
 
-  // HP bar for damaged adult witch
+  // Subtle compact HP bar only when damaged adult witch is fighting
   if (w.stage === 'adult' && w.hp < w.maxHp && !w.disguised) {
-    const bw = 24;
+    const bw = 20;
     const bx = x - Math.floor(bw / 2);
-    const by = y - 34;
-    ctx.fillStyle = '#1b0f21';
-    ctx.fillRect(bx, by, bw, 4);
-    ctx.fillStyle = w.empowered ? '#ff55ff' : '#a855f7';
-    ctx.fillRect(bx + 1, by + 1, Math.max(1, Math.round((bw - 2) * (w.hp / w.maxHp))), 2);
+    const by = headTopPx - 9;
+    ctx.fillStyle = '#2a1829';
+    ctx.fillRect(bx, by, bw, 3);
+    ctx.fillStyle = w.empowered ? '#e879f9' : '#a855f7';
+    ctx.fillRect(bx + 1, by + 1, Math.max(1, Math.round((bw - 2) * (w.hp / w.maxHp))), 1);
   }
 }
 
@@ -1112,23 +1525,48 @@ export function drawWitchProjectiles(
     const p = state.projectiles[i];
     const x = Math.floor(p.x);
     const y = Math.floor(p.y);
-    // Ground shadow
-    const sx = Math.floor(p.startX + (p.targetX - p.startX) * Math.min(1, p.t));
-    const sy = Math.floor(p.startY + (p.targetY - p.startY) * Math.min(1, p.t) + 12);
+    const f = Math.min(1, p.t);
+
+    // Ground shadow following arc
+    const sx = Math.floor(p.startX + (p.targetX - p.startX) * f);
+    const sy = Math.floor(p.startY + (p.targetY - p.startY) * f + 14);
     ctx.fillStyle = 'rgba(20,8,28,0.28)';
     ctx.fillRect(sx - 3, sy, 6, 2);
 
-    // Spinning glowing potion flask
-    ctx.fillStyle = p.kind === 'empower_curse' ? 'rgba(232,121,249,0.45)' : 'rgba(168,85,247,0.38)';
+    // Trailing glowing potion droplets along the curved throw path
+    for (let tr = 1; tr <= 3; tr++) {
+      const tf = Math.max(0, f - tr * 0.08);
+      const tArc = Math.sin(tf * Math.PI) * 28;
+      const tx = Math.floor(p.startX + (p.targetX - p.startX) * tf);
+      const ty = Math.floor(p.startY + (p.targetY - p.startY) * tf - tArc);
+      ctx.fillStyle =
+        tr === 1
+          ? p.kind === 'empower_curse'
+            ? 'rgba(240,171,252,0.65)'
+            : 'rgba(192,132,252,0.62)'
+          : 'rgba(134,239,172,0.38)';
+      ctx.fillRect(tx - 1, ty - 1, tr === 1 ? 3 : 2, tr === 1 ? 3 : 2);
+    }
+
+    // Soft outer glow
+    ctx.fillStyle = p.kind === 'empower_curse' ? 'rgba(232,121,249,0.36)' : 'rgba(168,85,247,0.30)';
     ctx.beginPath();
-    ctx.arc(x, y, 7 + Math.sin(animTime * 18) * 1.2, 0, Math.PI * 2);
+    ctx.arc(x, y, 6 + Math.sin(animTime * 18) * 1.1, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#1b0f21';
-    ctx.fillRect(x - 3, y - 3, 6, 6);
+
+    // Rotating corked glass potion flask
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(p.t * Math.PI * 5);
+    ctx.fillStyle = '#3b281d';
+    ctx.fillRect(-3, -2, 6, 5);
     ctx.fillStyle = p.kind === 'empower_curse' ? '#ff6bff' : '#a855f7';
-    ctx.fillRect(x - 2, y - 2, 4, 4);
+    ctx.fillRect(-2, -1, 4, 3);
     ctx.fillStyle = '#9ef0a9';
-    ctx.fillRect(x - 1, y - 4, 2, 2);
+    ctx.fillRect(-1, -1, 2, 1);
+    ctx.fillStyle = '#d4a373';
+    ctx.fillRect(-1, -4, 2, 2);
+    ctx.restore();
   }
 }
 

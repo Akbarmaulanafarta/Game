@@ -254,8 +254,16 @@ export function getShortActionLabel(action: TargetInfo['actionType'], fullLabel?
             : 'Papan';
     case 'white_mythic':
       return 'Terima';
+    case 'cursed_witch_trade':
+      return 'Dagang';
+    case 'cursed_witch_hut':
+      return 'Masuk';
+    case 'swamp_trap_pickup':
+      return 'Angkat';
     case 'toggle_lamp':
       return fullLabel?.toLowerCase().includes('nyalakan') || fullLabel?.toLowerCase().includes('light') ? 'Nyalakan' : 'Redupkan';
+    default:
+      return 'Pakai';
   }
 }
 
@@ -274,6 +282,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'capital_shop':
     case 'black_market':
     case 'white_mythic':
+    case 'cursed_witch_trade':
       return 1;
     case 'chest':
     case 'treasure':
@@ -288,6 +297,8 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'read':
     case 'repair':
     case 'enter_door':
+    case 'cursed_witch_hut':
+    case 'swamp_trap_pickup':
     case 'loot_tool_rack':
     case 'toggle_lamp':
       return 2;
@@ -317,11 +328,12 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
       return 2;
     case 'eat':
       return 10;
-    case 'enter_door':
     case 'exit_door':
     case 'sleep_bed':
     case 'interior_chest':
     case 'repair_building':
       return 2;
+    default:
+      return 9;
   }
 }

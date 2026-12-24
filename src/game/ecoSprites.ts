@@ -545,27 +545,158 @@ export function drawDragonSprite(
   px(ctx, 32, -40, 2, 2, '#ff3b30');
   px(ctx, 28, -34, 12, 4, accCol);
 
-  if (dragon.activeAbility === 'fire_breath' || dragon.activeAbility === 'ice_breath') {
-    const isIce = dragon.activeAbility === 'ice_breath';
-    const pulse = 0.7 + Math.sin(animTime * 24) * 0.25;
-    ctx.globalAlpha = pulse;
-    ctx.fillStyle = isIce ? '#7ce8ff' : '#ff6b1c';
+  const isBreathing =
+    dragon.activeAbility === 'fire_breath' ||
+    dragon.activeAbility === 'ice_breath' ||
+    (dragon.activeAbility === 'wing_gust' && (dragon.kind === 'forest' || dragon.kind === 'shadow')) ||
+    (dragon.activeAbility === 'ground_slam' && dragon.kind === 'mountain') ||
+    (dragon.activeAbility === 'aerial_attack' && (dragon.kind === 'ancient' || dragon.kind === 'shadow' || dragon.kind === 'ice' || dragon.kind === 'fire'));
+
+  if (isBreathing) {
+    const kind = dragon.kind;
+    const pulse = 0.78 + Math.sin(animTime * 28) * 0.2;
+    const wave = Math.sin(animTime * 22) * 5;
+    const wave2 = Math.cos(animTime * 19) * 4;
+    const reach = kind === 'ancient' ? 128 : kind === 'fire' || kind === 'ice' ? 118 : 108;
+
+    let outerCol = 'rgba(220, 48, 24, 0.52)';
+    let midCol = '#ff6b1c';
+    let coreCol = '#fff078';
+    let sparkCol = '#ffdf6b';
+    let smokeCol = 'rgba(46, 36, 34, 0.42)';
+
+    if (kind === 'ice') {
+      outerCol = 'rgba(56, 189, 248, 0.45)';
+      midCol = '#7ce8ff';
+      coreCol = '#f0fbff';
+      sparkCol = '#e0f7ff';
+      smokeCol = 'rgba(186, 230, 253, 0.4)';
+    } else if (kind === 'ancient') {
+      // Intense blue-cyan arcane dragonfire (api biru)
+      outerCol = 'rgba(37, 99, 235, 0.52)';
+      midCol = '#38bdf8';
+      coreCol = '#f8fdff';
+      sparkCol = '#fde047';
+      smokeCol = 'rgba(30, 58, 138, 0.36)';
+    } else if (kind === 'shadow') {
+      outerCol = 'rgba(88, 28, 135, 0.58)';
+      midCol = '#a855f7';
+      coreCol = '#f3e8ff';
+      sparkCol = '#e879f9';
+      smokeCol = 'rgba(24, 12, 38, 0.52)';
+    } else if (kind === 'forest') {
+      outerCol = 'rgba(22, 101, 52, 0.52)';
+      midCol = '#34d399';
+      coreCol = '#d9f99d';
+      sparkCol = '#a3e635';
+      smokeCol = 'rgba(20, 83, 45, 0.38)';
+    } else if (kind === 'mountain') {
+      outerCol = 'rgba(154, 52, 18, 0.55)';
+      midCol = '#f97316';
+      coreCol = '#fef08a';
+      sparkCol = '#fb923c';
+      smokeCol = 'rgba(68, 64, 60, 0.52)';
+    }
+
+    ctx.save();
+    // Muzzle flash glow
+    ctx.globalAlpha = 0.72 * pulse;
+    ctx.fillStyle = coreCol;
+    ctx.beginPath();
+    ctx.arc(38, -34, 8 + Math.sin(animTime * 34) * 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer billowing plume / mist cone
+    ctx.globalAlpha = 0.7 * pulse;
+    ctx.fillStyle = outerCol;
     ctx.beginPath();
     ctx.moveTo(38, -34);
-    ctx.lineTo(106, -54);
-    ctx.lineTo(106, -10);
+    ctx.quadraticCurveTo(38 + reach * 0.45, -52 + wave, 38 + reach, -62 + wave2);
+    ctx.lineTo(38 + reach + 8, -30 + wave * 0.4);
+    ctx.lineTo(38 + reach, -2 + wave2);
+    ctx.quadraticCurveTo(38 + reach * 0.45, -16 - wave, 38, -32);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = isIce ? '#e8fbff' : '#ffe866';
+
+    // Mid-layer roaring stream
+    ctx.globalAlpha = 0.88 * pulse;
+    ctx.fillStyle = midCol;
     ctx.beginPath();
     ctx.moveTo(38, -34);
-    ctx.lineTo(82, -43);
-    ctx.lineTo(82, -23);
+    ctx.quadraticCurveTo(38 + reach * 0.4, -46 - wave * 0.6, 38 + reach * 0.86, -48 + wave * 0.5);
+    ctx.lineTo(38 + reach * 0.9, -20 + wave2 * 0.5);
+    ctx.quadraticCurveTo(38 + reach * 0.4, -22 + wave * 0.6, 38, -32);
     ctx.closePath();
     ctx.fill();
-    ctx.globalAlpha = 1;
+
+    // White-hot inner core beam
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = coreCol;
+    ctx.beginPath();
+    ctx.moveTo(39, -34);
+    ctx.lineTo(38 + reach * 0.62, -40 + wave * 0.25);
+    ctx.lineTo(38 + reach * 0.62, -28 + wave * 0.25);
+    ctx.closePath();
+    ctx.fill();
+
+    // Animated elemental particles inside cone (shards / flames / spores / magma rocks)
+    for (let k = 0; k < 10; k++) {
+      const t = ((animTime * (kind === 'ice' ? 4.2 : 3.4) + k * 0.13) % 1);
+      const pxK = 40 + t * (reach + 10);
+      const spread = (k % 2 === 0 ? 1 : -1) * (6 + t * 24) * Math.sin(k * 2.1 + animTime * 11);
+      const pyK = -34 + spread;
+      if (kind === 'ice') {
+        // Sharp ice crystal diamonds
+        ctx.fillStyle = k % 3 === 0 ? '#ffffff' : sparkCol;
+        ctx.globalAlpha = (1 - t * 0.65) * 0.92;
+        ctx.beginPath();
+        ctx.moveTo(pxK, pyK - 3);
+        ctx.lineTo(pxK + 5, pyK);
+        ctx.lineTo(pxK, pyK + 3);
+        ctx.lineTo(pxK - 3, pyK);
+        ctx.closePath();
+        ctx.fill();
+      } else if (kind === 'mountain') {
+        // Magma rock chunks + glowing core
+        ctx.fillStyle = k % 2 === 0 ? '#44403c' : sparkCol;
+        ctx.globalAlpha = (1 - t * 0.5) * 0.95;
+        ctx.fillRect(Math.floor(pxK), Math.floor(pyK - 2), k % 2 === 0 ? 5 : 3, k % 2 === 0 ? 5 : 3);
+      } else if (kind === 'forest') {
+        // Bubbling emerald venom spores
+        ctx.fillStyle = k % 2 === 0 ? sparkCol : midCol;
+        ctx.globalAlpha = (1 - t * 0.55) * 0.85;
+        ctx.beginPath();
+        ctx.arc(pxK, pyK, 2 + (1 - t) * 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Flame licks / blue arcane sparks / shadow wisps
+        ctx.fillStyle = k % 3 === 0 ? coreCol : sparkCol;
+        ctx.globalAlpha = (1 - t * 0.6) * 0.9;
+        ctx.fillRect(Math.floor(pxK), Math.floor(pyK - 2), 4 + (k % 3), 3 + (k % 2));
+      }
+      // Trailing billowing smoke puffs near outer cone edge
+      if (k % 3 === 1 && t > 0.35) {
+        ctx.fillStyle = smokeCol;
+        ctx.globalAlpha = (1 - t) * 0.55;
+        ctx.beginPath();
+        ctx.arc(pxK + 4, pyK - 6 * t, 4 + t * 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
   } else if (dragon.activeAbility === 'ground_slam' || dragon.activeAbility === 'wing_gust') {
-    ctx.strokeStyle = dragon.activeAbility === 'ground_slam' ? '#ffb74d' : '#c7f9ff';
+    const ringCol =
+      dragon.kind === 'ice'
+        ? '#a5f3fc'
+        : dragon.kind === 'shadow'
+          ? '#d8b4fe'
+          : dragon.kind === 'ancient'
+            ? '#60a5fa'
+            : dragon.kind === 'forest'
+              ? '#6ee7b7'
+              : '#ffb74d';
+    ctx.strokeStyle = ringCol;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.ellipse(0, -6, 48 + Math.sin(animTime * 18) * 14, 16, 0, 0, Math.PI * 2);
@@ -584,6 +715,17 @@ export function drawDragonSprite(
   const bw = 54;
   ctx.fillStyle = '#1f0d0d';
   ctx.fillRect(x - bw / 2, barY - 2, bw, 5);
-  ctx.fillStyle = dragon.kind === 'ice' ? '#5ce1e6' : dragon.kind === 'shadow' ? '#c77dff' : '#e84838';
+  ctx.fillStyle =
+    dragon.kind === 'ice'
+      ? '#5ce1e6'
+      : dragon.kind === 'ancient'
+        ? '#38bdf8'
+        : dragon.kind === 'shadow'
+          ? '#c77dff'
+          : dragon.kind === 'forest'
+            ? '#34d399'
+            : dragon.kind === 'mountain'
+              ? '#f59e0b'
+              : '#e84838';
   ctx.fillRect(x - bw / 2 + 1, barY - 1, Math.max(0, (bw - 2) * (dragon.hp / dragon.maxHp)), 3);
 }

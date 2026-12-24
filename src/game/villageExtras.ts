@@ -36,6 +36,8 @@ export interface VillagePetState {
   lastAlertAt: number;
 }
 
+export type TrapCatchKind = 'fish' | 'rare_fish' | 'crab' | 'shell' | 'herb' | 'mushroom';
+
 export interface SwampTrap {
   id: string;
   tx: number;
@@ -46,6 +48,8 @@ export interface SwampTrap {
   ready: boolean;
   rewardItem: ItemId;
   rewardQty: number;
+  catchKind?: TrapCatchKind;
+  strikeAnimTimer?: number; // brief intense splash burst right when something strikes
 }
 
 export interface TradeCaravanState {
@@ -103,11 +107,15 @@ export const FESTIVAL_OFFERS: FestivalShopOffer[] = [
   { id: 'fest_bread', name: 'Paket Bekal Pesta (x4)', item: 'cooked_fish', qty: 4, price: 20, desc: 'Bekal segar untuk perjalanan.' },
 ];
 
-export const TRAP_REWARD_POOL: { item: ItemId; qty: number; label: string }[] = [
-  { item: 'raw_fish', qty: 2, label: 'Ikan Rawa Segar' },
-  { item: 'berry', qty: 3, label: 'Buah Rawa Liar' },
-  { item: 'medicinal_herb', qty: 2, label: 'Herbal Rawa Tropis' },
-  { item: 'mushroom', qty: 2, label: 'Jamur Lembap' },
+export const TRAP_REWARD_POOL: { item: ItemId; qty: number; label: string; kind: TrapCatchKind }[] = [
+  { item: 'raw_fish', qty: 2, label: 'Ikan Rawa Segar', kind: 'fish' },
+  { item: 'swamp_crab', qty: 2, label: 'Kepiting Rawa', kind: 'crab' },
+  { item: 'raw_fish', qty: 1, label: 'Ikan Rawa', kind: 'fish' },
+  { item: 'swamp_crab', qty: 1, label: 'Kepiting Capit', kind: 'crab' },
+  { item: 'shell', qty: 2, label: 'Kerang Rawa', kind: 'shell' },
+  { item: 'rare_fish', qty: 1, label: 'Golden Koi', kind: 'rare_fish' },
+  { item: 'medicinal_herb', qty: 2, label: 'Herbal Rawa Tropis', kind: 'herb' },
+  { item: 'mushroom', qty: 2, label: 'Jamur Lembap', kind: 'mushroom' },
 ];
 
 export function createDefaultVillageExtras(villageCenterTx = 128, villageCenterTy = 128): VillageExtrasState {
@@ -189,11 +197,26 @@ export function normalizeVillageExtras(
           .map((t) => {
             const isReady = Boolean(t.ready);
             const hasRemaining = typeof t.remainingSec === 'number' && Number.isFinite(t.remainingSec);
+            const inferredKind: TrapCatchKind =
+              t.catchKind ??
+              (t.rewardItem === 'swamp_crab'
+                ? 'crab'
+                : t.rewardItem === 'rare_fish'
+                  ? 'rare_fish'
+                  : t.rewardItem === 'shell'
+                    ? 'shell'
+                    : t.rewardItem === 'medicinal_herb'
+                      ? 'herb'
+                      : t.rewardItem === 'mushroom'
+                        ? 'mushroom'
+                        : 'fish');
             return {
               ...t,
               ready: isReady,
-              remainingSec: hasRemaining ? Math.max(0, t.remainingSec as number) : isReady ? 0 : 12,
+              catchKind: inferredKind,
+              remainingSec: hasRemaining ? Math.max(0, t.remainingSec as number) : isReady ? 0 : 18,
               readyAt: Number.isFinite(t.readyAt) ? t.readyAt : 0,
+              strikeAnimTimer: 0,
             };
           })
       : [],
@@ -328,9 +351,20 @@ export function findNearbyWaterOrSwampTile(
   return null;
 }
 
-export function pickTrapReward(day: number, trapIdx: number): { item: ItemId; qty: number } {
-  const entry = TRAP_REWARD_POOL[(day * 7 + trapIdx * 3) % TRAP_REWARD_POOL.length];
-  return { item: entry.item, qty: entry.qty };
+export function pickTrapReward(day: number, trapIdx: number): { item: ItemId; qty: number; kind: TrapCatchKind } {
+  const r = Math.random();
+  // Weighted natural tropical swamp catch odds (fish & crab most common!)
+  let entry = TRAP_REWARD_POOL[0];
+  if (r < 0.34) entry = TRAP_REWARD_POOL[Math.random() < 0.6 ? 0 : 2]; // fish
+  else if (r < 0.64) entry = TRAP_REWARD_POOL[Math.random() < 0.55 ? 1 : 3]; // crab
+  else if (r < 0.78) entry = TRAP_REWARD_POOL[4]; // shell
+  else if (r < 0.87) entry = TRAP_REWARD_POOL[6]; // herb
+  else if (r < 0.94) entry = TRAP_REWARD_POOL[7]; // mushroom
+  else entry = TRAP_REWARD_POOL[5]; // rare golden koi
+  if (!entry) {
+    entry = TRAP_REWARD_POOL[(day * 7 + trapIdx * 3) % TRAP_REWARD_POOL.length];
+  }
+  return { item: entry.item, qty: entry.qty, kind: entry.kind };
 }
 
 /** Draw hanging festival pennant/lantern strings framing the village square (integer coords, zero allocs). */
@@ -452,32 +486,252 @@ export function drawVillagePetSprite(
   }
 }
 
-/** Draw a small floating bamboo swamp fish trap (`bubu rawa`). */
+/** Draw a realistic woven bamboo tropical swamp fish trap (`bubu rawa`) with distinct idle & caught animations. */
 export function drawSwampTrapSprite(
   ctx: CanvasRenderingContext2D,
   trap: SwampTrap,
   animTime: number
 ): void {
-  const x = Math.floor((trap.tx + 0.5) * TILE_SIZE);
-  const y = Math.floor((trap.ty + 0.5) * TILE_SIZE) + Math.round(Math.sin(animTime * 2.5 + trap.tx) * 1);
-  // Water ripple ring
-  ctx.fillStyle = 'rgba(200, 238, 255, 0.35)';
-  ctx.fillRect(x - 7, y + 2, 14, 2);
-  // Bamboo basket trap
+  const seed = trap.tx * 1.7 + trap.ty * 2.9;
+  const cx = Math.floor((trap.tx + 0.5) * TILE_SIZE);
+  const cy = Math.floor((trap.ty + 0.5) * TILE_SIZE);
+  const catchKind: TrapCatchKind =
+    trap.catchKind ??
+    (trap.rewardItem === 'swamp_crab'
+      ? 'crab'
+      : trap.rewardItem === 'rare_fish'
+        ? 'rare_fish'
+        : trap.rewardItem === 'shell'
+          ? 'shell'
+          : trap.rewardItem === 'medicinal_herb'
+            ? 'herb'
+            : trap.rewardItem === 'mushroom'
+              ? 'mushroom'
+              : 'fish');
+
+  // Anchor bamboo stake driven into waterbed beside trap
+  const stakeX = cx - 10;
+  const stakeY = cy - 1;
+  ctx.fillStyle = 'rgba(18, 42, 48, 0.35)';
+  ctx.fillRect(stakeX - 1, stakeY + 3, 5, 2);
   ctx.fillStyle = '#3b2816';
-  ctx.fillRect(x - 5, y - 3, 10, 6);
-  ctx.fillStyle = '#b38b4d';
-  ctx.fillRect(x - 4, y - 2, 8, 4);
-  ctx.fillStyle = '#75562c';
-  ctx.fillRect(x - 1, y - 2, 1, 4);
-  ctx.fillRect(x + 2, y - 2, 1, 4);
-  // Ready bobber sparkle
-  if (trap.ready) {
-    const bob = Math.round(Math.sin(animTime * 5) * 1);
-    ctx.fillStyle = '#ffe066';
-    ctx.fillRect(x - 1, y - 7 + bob, 3, 3);
+  ctx.fillRect(stakeX, stakeY - 6, 3, 10);
+  ctx.fillStyle = '#9c733d';
+  ctx.fillRect(stakeX + 1, stakeY - 5, 1, 8);
+  ctx.fillStyle = '#d4b274';
+  ctx.fillRect(stakeX + 1, stakeY - 6, 1, 1);
+
+  if (!trap.ready) {
+    // --- IDLE (BELUM TERSAMBAR): gentle drift, slow concentric ripple & subtle rising bubbles ---
+    const bob = Math.round(Math.sin(animTime * 2.0 + seed) * 1.0);
+    const sway = Math.round(Math.sin(animTime * 1.15 + seed * 0.7) * 0.8);
+    const x = cx + sway;
+    const y = cy + bob;
+
+    // Gentle expanding concentric ripple ring
+    const rip = (animTime * 0.55 + seed * 0.19) % 1;
+    const rw = Math.round(8 + rip * 9);
+    const rh = Math.round(4 + rip * 4);
+    ctx.strokeStyle = `rgba(210, 244, 255, ${(1 - rip) * 0.42})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(x, cy + 2, rw, rh, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Soft rope connecting anchor stake -> trap neck
+    ctx.strokeStyle = '#6b4c28';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(stakeX + 2, stakeY - 3);
+    ctx.quadraticCurveTo(Math.round((stakeX + x - 5) * 0.5), stakeY + 1 + bob, x - 6, y);
+    ctx.stroke();
+
+    // Subtle underwater dark shadow
+    ctx.fillStyle = 'rgba(12, 30, 36, 0.34)';
+    ctx.fillRect(x - 7, y + 2, 15, 3);
+
+    // Woven cylindrical bamboo bubu body
+    ctx.fillStyle = '#3b2816';
+    ctx.fillRect(x - 7, y - 3, 14, 7);
+    ctx.fillStyle = '#b88b48';
+    ctx.fillRect(x - 6, y - 2, 12, 5);
+    // Darker weave ribs + highlight edge
+    ctx.fillStyle = '#d1a862';
+    ctx.fillRect(x - 6, y - 2, 12, 1);
+    ctx.fillStyle = '#755326';
+    ctx.fillRect(x - 3, y - 2, 1, 5);
+    ctx.fillRect(x, y - 2, 1, 5);
+    ctx.fillRect(x + 3, y - 2, 1, 5);
+    ctx.fillRect(x - 6, y + 1, 12, 1);
+    // Funnel mouth on right
+    ctx.fillStyle = '#2a1a0e';
+    ctx.fillRect(x + 5, y - 1, 2, 3);
+
+    // Resting surface waterline glint
+    ctx.fillStyle = 'rgba(220, 248, 255, 0.55)';
+    ctx.fillRect(x - 7, y + 2, 6, 1);
+    ctx.fillRect(x + 2, y + 2, 5, 1);
+
+    // Calm cork bobber float resting on water
+    const flY = y - 6 + Math.round(Math.sin(animTime * 2.4 + seed) * 0.6);
+    ctx.fillStyle = '#6b4c28';
+    ctx.fillRect(x, y - 5, 1, 3);
+    ctx.fillStyle = '#3b2816';
+    ctx.fillRect(x - 1, flY - 2, 3, 3);
     ctx.fillStyle = '#d93829';
-    ctx.fillRect(x, y - 9 + bob, 1, 2);
+    ctx.fillRect(x, flY - 1, 1, 1);
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillRect(x - 1, flY - 2, 2, 1);
+
+    // Occasional tiny ambient air bubble rising from inside the bamboo weave
+    const bubCycle = (animTime * 0.45 + seed * 0.31) % 1;
+    if (bubCycle < 0.42) {
+      const bt = bubCycle / 0.42;
+      const bx = x + (Math.sin(seed * 3) > 0 ? 2 : -2) + Math.round(Math.sin(bt * 6) * 0.8);
+      const by = Math.round(y - 2 - bt * 8);
+      ctx.fillStyle = `rgba(224, 249, 255, ${0.75 * (1 - bt)})`;
+      ctx.fillRect(bx, by, bt < 0.5 ? 2 : 1, bt < 0.5 ? 2 : 1);
+    }
+    return;
+  }
+
+  // --- CAUGHT / TERSAMBAR: vigorous shaking bursts, double splash rings, water droplets & peeking creature ---
+  const burstPhase = (animTime * 1.15 + seed * 0.25) % 1;
+  const freshBoost = Math.max(0, trap.strikeAnimTimer ?? 0) > 0 ? 1.55 : 1;
+  const activeBurst = burstPhase < 0.68 || freshBoost > 1;
+  const shakeFreq = activeBurst ? 26 : 12;
+  const shakeAmp = (activeBurst ? 1.9 : 0.75) * freshBoost;
+  const shakeX = Math.round(Math.sin(animTime * shakeFreq + seed) * shakeAmp);
+  const shakeY = Math.round(Math.cos(animTime * (shakeFreq * 0.8) + seed) * (activeBurst ? 1.3 : 0.6));
+  const tilt = activeBurst ? Math.sin(animTime * 18 + seed) * 0.14 * freshBoost : Math.sin(animTime * 6 + seed) * 0.04;
+  const x = cx + shakeX;
+  const y = cy + shakeY;
+
+  // Double expanding splash rings
+  for (let r = 0; r < 2; r++) {
+    const rip = (animTime * 1.35 + seed * 0.13 + r * 0.5) % 1;
+    const rw = Math.round(7 + rip * 13);
+    const rh = Math.round(4 + rip * 6);
+    ctx.strokeStyle = `rgba(232, 250, 255, ${(1 - rip) * 0.78})`;
+    ctx.lineWidth = r === 0 ? 1.3 : 1;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 2, rw, rh, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Taut jittering rope connecting stake -> shaking trap
+  ctx.strokeStyle = '#6b4c28';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(stakeX + 2, stakeY - 3);
+  ctx.lineTo(x - 6, y);
+  ctx.stroke();
+
+  // Underwater churn shadow
+  ctx.fillStyle = 'rgba(10, 28, 34, 0.42)';
+  ctx.fillRect(x - 8, cy + 2, 16, 4);
+
+  // Tilting woven bamboo trap body
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+
+  ctx.fillStyle = '#3b2816';
+  ctx.fillRect(-7, -3, 14, 7);
+  ctx.fillStyle = '#c49650';
+  ctx.fillRect(-6, -2, 12, 5);
+  ctx.fillStyle = '#e0be78';
+  ctx.fillRect(-6, -2, 12, 1);
+  ctx.fillStyle = '#755326';
+  ctx.fillRect(-3, -2, 1, 5);
+  ctx.fillRect(0, -2, 1, 5);
+  ctx.fillRect(3, -2, 1, 5);
+  ctx.fillRect(-6, 1, 12, 1);
+  ctx.fillStyle = '#2a1a0e';
+  ctx.fillRect(5, -1, 2, 3);
+
+  // Peeking trapped creature animation!
+  if (catchKind === 'fish' || catchKind === 'rare_fish') {
+    const isRare = catchKind === 'rare_fish';
+    const tailCol = isRare ? '#f5b82e' : '#58b4e8';
+    const tailHi = isRare ? '#fff0a6' : '#c9edff';
+    const flap = Math.round(Math.sin(animTime * 22 + seed) * 1.6);
+    // Flashing fish tail flopping right out the trap funnel!
+    ctx.fillStyle = '#1f2933';
+    ctx.fillRect(6, -2 + flap, 5, 4);
+    ctx.fillStyle = tailCol;
+    ctx.fillRect(6, -1 + flap, 4, 2);
+    ctx.fillRect(9, -3 + flap, 2, 6);
+    ctx.fillStyle = tailHi;
+    ctx.fillRect(7, -1 + flap, 2, 1);
+  } else if (catchKind === 'crab') {
+    // Red-orange crab claw waving & snapping out through the top/side weave!
+    const snap = Math.sin(animTime * 16 + seed) > 0 ? 1 : 0;
+    const wave = Math.round(Math.sin(animTime * 10 + seed) * 1.2);
+    ctx.fillStyle = '#3b1810';
+    ctx.fillRect(4 + wave, -6, 5, 5);
+    ctx.fillStyle = '#d94d24';
+    ctx.fillRect(5 + wave, -5, 3, 3);
+    ctx.fillStyle = '#ff9461';
+    ctx.fillRect(5 + wave, -6 + snap, 3, 1);
+    ctx.fillRect(7 + wave, -4 - snap, 2, 1);
+  } else if (catchKind === 'shell') {
+    const glint = Math.sin(animTime * 8 + seed) > 0.35;
+    ctx.fillStyle = '#f5e4d6';
+    ctx.fillRect(4, -4, 4, 3);
+    if (glint) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(5, -5, 2, 1);
+      ctx.fillRect(6, -4, 1, 2);
+    }
+  } else if (catchKind === 'herb') {
+    const swayLeaf = Math.round(Math.sin(animTime * 9 + seed) * 1);
+    ctx.fillStyle = '#2d6e3a';
+    ctx.fillRect(4 + swayLeaf, -5, 4, 3);
+    ctx.fillStyle = '#6fe086';
+    ctx.fillRect(5 + swayLeaf, -6, 2, 2);
+  } else {
+    // mushroom
+    ctx.fillStyle = '#efe0c8';
+    ctx.fillRect(5, -3, 2, 2);
+    ctx.fillStyle = '#cf5242';
+    ctx.fillRect(4, -5, 4, 2);
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillRect(5, -5, 1, 1);
+  }
+
+  ctx.restore();
+
+  // Animated splash droplets popping upward around the trap
+  if (activeBurst) {
+    for (let i = 0; i < 4; i++) {
+      const dtPhase = (animTime * 2.6 + i * 0.27 + seed * 0.1) % 1;
+      const side = i % 2 === 0 ? -1 : 1;
+      const spread = 4 + i * 2 + dtPhase * 6;
+      const arc = Math.sin(dtPhase * Math.PI) * (7 + (i % 2) * 3);
+      const dx = Math.round(cx + side * spread * (0.4 + dtPhase * 0.6));
+      const dy = Math.round(cy - arc);
+      ctx.fillStyle = dtPhase < 0.5 ? '#f0fbff' : '#a8e6ff';
+      ctx.fillRect(dx, dy, 2, 2);
+    }
+  }
+
+  // Excited bobbing red-white float above the struck trap
+  const bobDip = Math.round(Math.sin(animTime * 12 + seed) * 2);
+  const fY = y - 10 + bobDip;
+  ctx.fillStyle = '#6b4c28';
+  ctx.fillRect(x, fY + 2, 1, Math.max(2, y - fY - 4));
+  ctx.fillStyle = '#241612';
+  ctx.fillRect(x - 2, fY - 2, 5, 5);
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(x - 1, fY - 1, 3, 2);
+  ctx.fillStyle = '#fffbeb';
+  ctx.fillRect(x - 1, fY + 1, 3, 1);
+  // Subtle golden pulse dot when ready to lift
+  if (Math.sin(animTime * 8 + seed) > -0.25) {
+    ctx.fillStyle = '#ffe066';
+    ctx.fillRect(x - 1, fY - 6, 2, 3);
+    ctx.fillRect(x - 1, fY - 2, 2, 1);
   }
 }
 

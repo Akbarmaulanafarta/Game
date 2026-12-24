@@ -64,6 +64,7 @@ import { WorldNpcModal } from './components/WorldNpcModal';
 import { CapitalShopModal } from './components/CapitalShopModal';
 import { BlackMarketPanel } from './components/BlackMarketPanel';
 import { NoticeBoardModal } from './components/NoticeBoardModal';
+import { WitchTradeModal } from './components/WitchTradeModal';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -499,6 +500,7 @@ export default function App() {
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.activeCapitalShop) ||
     Boolean(hud.activeBlackMarketSiteId) ||
+    Boolean(hud.activeWitchTrade) ||
     Boolean(hud.activeNoticeBoardLandmarkId) ||
     Boolean(hud.pendingTrade) ||
     storyOverlay !== null;
@@ -2671,6 +2673,17 @@ export default function App() {
           engine={engineRef.current}
           landmarkId={hud.activeNoticeBoardLandmarkId}
           onClose={() => engineRef.current?.closeNoticeBoard()}
+        />
+      )}
+
+      {/* Elder Cursed Witch Potion Trade Modal */}
+      {hud.activeWitchTrade && hud.mode !== 'TITLE' && (
+        <WitchTradeModal
+          open={true}
+          witchName={hud.activeWitchTrade.witchName}
+          playerCoins={hud.coins}
+          onBuy={(offer) => engineRef.current?.buyWitchOffer(offer)}
+          onClose={() => engineRef.current?.closeWitchTrade()}
         />
       )}
 

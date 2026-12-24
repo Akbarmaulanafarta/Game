@@ -215,7 +215,7 @@ function drawGrassTile(variant: number, palette: string[], seedOffset: number): 
   // Tiny soft flowers on Spring meadow tiles
   if (variant >= 2 && seedOffset === 200) {
     const isSpring = palette[0].startsWith('#7') || palette[0].startsWith('#8');
-    const isAutumn = palette[0].startsWith('#b') || palette[0].startsWith('#c');
+    const isAutumn = palette[0].startsWith('#b3') || palette[0].startsWith('#bd') || palette[0].startsWith('#c5');
     const fx = 7 + rng() * 18;
     const fy = 7 + rng() * 18;
     if (isSpring) {
@@ -245,6 +245,167 @@ function drawTexturedTile(base: string, hi: string, lo: string, seed: number, sp
   const count = Math.min(20, Math.round(speck * 0.45));
   for (let i = 0; i < count; i++) {
     drawOval(ctx, rng() * 30 + 1, rng() * 30 + 1, 1 + rng() * 1.4, 0.8 + rng() * 0.9, rng() > 0.45 ? hi : lo);
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+
+/** Realistic wind-sculpted Winter snowpack tile (soft drifts, cool shaded hollows, dormant tufts, exposed forest earth). */
+function drawWinterSnowTile(variant: number, kind: 'grass' | 'meadow' | 'forest', seedOffset: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(32, 32);
+  const rng = createRng(5200 + variant * 97 + seedOffset);
+
+  const base = kind === 'meadow' ? '#c2d5e5' : kind === 'forest' ? '#a6bdd1' : '#b7cce0';
+  const shade = kind === 'meadow' ? '#9cb5cb' : kind === 'forest' ? '#819cb5' : '#93adc4';
+  const deepShade = kind === 'meadow' ? '#8ca7c0' : kind === 'forest' ? '#6d88a2' : '#7f9cb5';
+  const hi = kind === 'meadow' ? '#dceaf5' : kind === 'forest' ? '#c7daea' : '#d2e3f1';
+  const crest = kind === 'meadow' ? '#e7f2fa' : kind === 'forest' ? '#d6e6f3' : '#e0eef8';
+
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 32, 32);
+
+  // Broad soft wind-swept undulating snow dunes (sastrugi ridges angled gently NW -> SE)
+  ctx.globalAlpha = 0.65;
+  for (let i = 0; i < 4; i++) {
+    const dx = 4 + rng() * 24;
+    const dy = 4 + rng() * 24;
+    const rx = 7 + rng() * 6;
+    const ry = 3.2 + rng() * 2.8;
+    // Soft blue-slate hollow underside
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.ellipse(dx + 1.1, dy + 1.5, rx, ry, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    // Sunlit soft snow mound body
+    ctx.fillStyle = i % 2 === 0 ? hi : base;
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, rx * 0.92, ry * 0.85, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle sculpted ridge crest curves for tactile depth
+  ctx.globalAlpha = 0.55;
+  for (let i = 0; i < 2; i++) {
+    const sx = 3 + rng() * 14;
+    const sy = 7 + rng() * 18;
+    const len = 9 + rng() * 8;
+    ctx.strokeStyle = deepShade;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + 1.4);
+    ctx.quadraticCurveTo(sx + len * 0.5, sy + 3.0, sx + len, sy + 1.2);
+    ctx.stroke();
+
+    ctx.strokeStyle = crest;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(sx + 0.5, sy);
+    ctx.quadraticCurveTo(sx + len * 0.5, sy + 1.5, sx + len - 0.5, sy - 0.2);
+    ctx.stroke();
+  }
+
+  // Fine granular matte snow texture (soft low-contrast stipple, zero glare sparkles)
+  ctx.globalAlpha = 0.36;
+  for (let i = 0; i < 14; i++) {
+    const px = Math.floor(rng() * 30) + 1;
+    const py = Math.floor(rng() * 30) + 1;
+    ctx.fillStyle = i % 3 === 0 ? crest : shade;
+    ctx.fillRect(px, py, i % 4 === 0 ? 2 : 1, 1);
+  }
+  ctx.globalAlpha = 1;
+
+  // Exposed frozen forest earth / pine-duff hollow peeks on forest floor
+  if (kind === 'forest' && variant >= 1) {
+    const ex = 7 + rng() * 18;
+    const ey = 8 + rng() * 16;
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = '#5c5550';
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 3.8 + rng() * 2.2, 2.1 + rng() * 1.1, rng() * 0.6 - 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#756d66';
+    ctx.beginPath();
+    ctx.ellipse(ex - 0.7, ey - 0.4, 2.1, 1.1, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    // Frosty snow rim hugging the exposed earth patch
+    ctx.globalAlpha = 0.62;
+    ctx.strokeStyle = hi;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey - 0.5, 4.1, 2.2, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Occasional dormant dry grass blades / sedge tips peeking out of thinner snow patches
+  if ((kind === 'grass' && variant >= 1) || (kind === 'forest' && variant % 2 === 0)) {
+    const tufts = kind === 'forest' ? 2 : 1 + (variant % 2);
+    for (let i = 0; i < tufts; i++) {
+      const tx = 6 + rng() * 20;
+      const ty = 8 + rng() * 17;
+      ctx.fillStyle = 'rgba(104, 124, 146, 0.35)';
+      ctx.fillRect(Math.floor(tx - 2), Math.floor(ty + 1), 5, 2);
+      ctx.strokeStyle = kind === 'forest' ? '#5e564a' : '#736d5d';
+      ctx.lineWidth = 1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(tx, ty + 1.5);
+      ctx.lineTo(tx - 1.8, ty - 2.2);
+      ctx.moveTo(tx, ty + 1.5);
+      ctx.lineTo(tx + 0.4, ty - 2.8);
+      ctx.moveTo(tx, ty + 1.5);
+      ctx.lineTo(tx + 2.1, ty - 1.6);
+      ctx.stroke();
+      // Tiny dusting of snow on base of dry grass
+      ctx.fillStyle = 'rgba(230, 242, 252, 0.85)';
+      ctx.fillRect(Math.floor(tx - 1), Math.floor(ty + 0.5), 3, 1);
+    }
+  }
+
+  return c;
+}
+
+/** Realistic frozen packed-earth & patchy snow-slush Winter dirt tile. */
+function drawWinterDirtTile(variant: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(32, 32);
+  const rng = createRng(6300 + variant * 67);
+
+  // Damp frozen brown-slate soil base
+  ctx.fillStyle = '#7e766f';
+  ctx.fillRect(0, 0, 32, 32);
+
+  // Uneven compacted dark soil & frosted grey-brown patches
+  ctx.globalAlpha = 0.65;
+  for (let i = 0; i < 6; i++) {
+    drawOval(ctx, rng() * 32, rng() * 32, 4.5 + rng() * 4.5, 2.8 + rng() * 2.5, i % 2 === 0 ? '#69615a' : '#908880');
+  }
+
+  // Organic patchy drifted snow lingering across the frozen dirt edges & hollows
+  ctx.globalAlpha = 0.84;
+  const snowPatches = 3 + (variant % 2);
+  for (let i = 0; i < snowPatches; i++) {
+    const sx = 3 + rng() * 26;
+    const sy = 3 + rng() * 26;
+    const rx = 4.6 + rng() * 4.2;
+    const ry = 2.6 + rng() * 2.4;
+    ctx.fillStyle = '#a4bacd';
+    ctx.beginPath();
+    ctx.ellipse(sx + 0.6, sy + 0.8, rx, ry, rng() * 0.6 - 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#cde0ef';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, rx * 0.86, ry * 0.8, rng() * 0.6 - 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Tiny frosted gravel pebbles for grounded realism
+  ctx.globalAlpha = 0.72;
+  for (let i = 0; i < 8; i++) {
+    const px = Math.floor(rng() * 28) + 2;
+    const py = Math.floor(rng() * 28) + 2;
+    ctx.fillStyle = i % 3 === 0 ? '#c3d3e2' : '#57504a';
+    ctx.fillRect(px, py, i % 2 === 0 ? 2 : 1, 1);
   }
   ctx.globalAlpha = 1;
   return c;
@@ -1435,6 +1596,25 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 10, 9, 5, 2, hi);
       break;
     }
+    case 'swamp_crab': {
+      // Legs
+      px(ctx, 4, 12, 3, 2, '#b83c1b');
+      px(ctx, 5, 15, 3, 2, '#b83c1b');
+      px(ctx, 17, 12, 3, 2, '#b83c1b');
+      px(ctx, 16, 15, 3, 2, '#b83c1b');
+      // Pincers
+      px(ctx, 4, 7, 4, 4, '#d94d24');
+      px(ctx, 5, 6, 2, 2, '#ff8e59');
+      px(ctx, 16, 7, 4, 4, '#d94d24');
+      px(ctx, 17, 6, 2, 2, '#ff8e59');
+      // Carapace shell
+      drawOval(ctx, 12, 13, 6.2, 4.6, '#cf4520');
+      drawOval(ctx, 12, 12, 4.2, 2.5, '#f0713f');
+      // Eyes
+      px(ctx, 9, 8, 2, 2, '#1f1512');
+      px(ctx, 13, 8, 2, 2, '#1f1512');
+      break;
+    }
     case 'cooked_fish':
       drawOval(ctx, 12, 12, 8, 5, '#b86c32');
       px(ctx, 4, 9, 4, 6, '#965122');
@@ -2384,6 +2564,22 @@ function drawItemIcon(item: ItemId): HTMLCanvasElement {
       px(ctx, 11, 6, 2, 12, '#d97706');
       px(ctx, 16, 15, 4, 2, '#fbbf24');
       break;
+    case 'swamp_trap':
+      // Cord & wooden float bobber
+      px(ctx, 11, 4, 2, 4, '#7a5832');
+      px(ctx, 10, 3, 4, 3, '#d93829');
+      px(ctx, 11, 3, 2, 1, '#fff3d6');
+      // Woven cylindrical bamboo fish trap (bubu)
+      drawOval(ctx, 12, 13, 8, 5.5, '#3b2816');
+      drawOval(ctx, 12, 13, 6.8, 4.4, '#c49650');
+      // Cross bamboo weave bands
+      px(ctx, 8, 9, 1, 8, '#755326');
+      px(ctx, 12, 8, 1, 10, '#755326');
+      px(ctx, 16, 9, 1, 8, '#755326');
+      px(ctx, 6, 12, 12, 1, '#8c6430');
+      // Funnel entrance hole on right side
+      drawOval(ctx, 17, 13, 2.2, 3, '#2c1b0e');
+      break;
     case 'repair_shovel':
       px(ctx, 6, 17, 3, 3, '#784824');
       px(ctx, 8, 14, 3, 3, '#8f5931');
@@ -2953,9 +3149,6 @@ export function createSpriteAtlas(): SpriteAtlas {
   const autumnGrass = ['#b38e56', '#c5a064', '#977443', '#d6b475'];
   const autumnMeadow = ['#bd975a', '#cfa968', '#9f7b45', '#dfc07c'];
   const autumnForest = ['#896541', '#9f764b', '#6e4e31', '#bc925e'];
-  const winterGrass = ['#b8c8d6', '#c9d7e3', '#9eb1c2', '#d7e2ec'];
-  const winterMeadow = ['#c2d1de', '#d2dfe9', '#a9bbca', '#e0eaf2'];
-  const winterForest = ['#a5b7c6', '#b8c8d6', '#8d9fb0', '#ccd8e3'];
 
   const sakuraGrass = ['#7ea971', '#92ba82', '#68925e', '#f2bed0'];
   const sakuraMeadow = ['#8cb47a', '#9fc58d', '#739a65', '#f7d2df'];
@@ -2986,10 +3179,10 @@ export function createSpriteAtlas(): SpriteAtlas {
       [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#ad865f', '#be9870', '#906c4a', 4200 + v * 41)),
     },
     Winter: {
-      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterGrass, 100)),
-      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterMeadow, 200)),
-      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawGrassTile(v, winterForest, 300)),
-      [TileType.DIRT]: [0, 1, 2].map((v) => drawTexturedTile('#b0c0ce', '#c6d4e0', '#94a7b8', 4300 + v * 41)),
+      [TileType.GRASS]: [0, 1, 2, 3].map((v) => drawWinterSnowTile(v, 'grass', 100)),
+      [TileType.MEADOW_GRASS]: [0, 1, 2, 3].map((v) => drawWinterSnowTile(v, 'meadow', 200)),
+      [TileType.FOREST_FLOOR]: [0, 1, 2, 3].map((v) => drawWinterSnowTile(v, 'forest', 300)),
+      [TileType.DIRT]: [0, 1, 2].map((v) => drawWinterDirtTile(v)),
     },
   };
 

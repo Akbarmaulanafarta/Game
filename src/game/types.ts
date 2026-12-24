@@ -218,6 +218,7 @@ export type ItemId =
   | 'mushroom'
   | 'raw_fish'
   | 'rare_fish'
+  | 'swamp_crab'
   | 'cooked_fish'
   | 'cooked_meat'
   | 'berry_juice'
@@ -405,6 +406,7 @@ export type ItemId =
   // Swamp, Arson & Utility Items
   | 'inferno_flask'
   | 'swamp_boots'
+  | 'swamp_trap'
   | 'crowbar'
   | 'swamp_moss'
   | 'sulfur_tar'
@@ -854,6 +856,10 @@ export interface VillageBuilding {
   woodDelivered: number;
   stoneDelivered: number;
   planksDelivered: number;
+  dragonDestroyed?: boolean;
+  destroyedByDragonKind?: DragonKind;
+  dragonRepairEligibleDay?: number;
+  dragonRepairProgress?: number;
 }
 
 export interface VillageGuardian {
@@ -2981,7 +2987,10 @@ export interface TargetInfo {
     | 'village_landmark'
     | 'scholar_npc'
     | 'cursed_witch_trade'
-    | 'cursed_witch_hut';
+    | 'cursed_witch_hut'
+    | 'swamp_trap_pickup'
+    | 'free_elf_captive'
+    | 'ask_patrol_help';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
@@ -2994,12 +3003,15 @@ export interface TargetInfo {
   villageLandmarkId?: string;
   witchId?: string;
   witchHutId?: string;
+  trapId?: string;
+  elfSettlementId?: string;
+  patrolIndex?: number;
   exitWorldX?: number;
   exitWorldY?: number;
 }
 
 export interface AttackTargetInfo {
-  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf' | 'guard' | 'divine' | 'witch';
+  kind: 'stalker' | 'monster' | 'goblin' | 'dragon' | 'elf' | 'guard' | 'divine' | 'witch' | 'official';
   id: string | number;
   label: string;
   x: number;
@@ -3173,6 +3185,7 @@ export interface HudSnapshot {
   activeVillager: Villager | null;
   activeWorldNpc: ActiveWorldNpcSnapshot | null;
   activeBlackMarketSiteId?: string | null;
+  activeWitchTrade?: { witchId: string; witchName: string } | null;
   activeNoticeBoardLandmarkId?: string | null;
   noticeBoardContractDoneToday?: boolean;
   noticeBoardContract?: { item: ItemId; qty: number; rewardGold: number };
@@ -3659,8 +3672,8 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   livestockStock?: BarnLivestockStock;
   barnCapacityBonus?: number;
   roadSegments?: { id: string; status: 'intact' | 'damaged' | 'buried'; repairProgress: number }[];
-  /** Optional sparse road tile conditions: [tileIdx, 1=damaged | 2=snow_drift] */
-  roadTileConditions?: [number, 1 | 2][];
+  /** Optional sparse road tile conditions: [tileIdx, 1=damaged | 2=snow_drift | 3=leaf_pile] */
+  roadTileConditions?: [number, 1 | 2 | 3][];
   floodIntensity?: number;
   tornadoCooldown?: number;
   worldId?: 'overworld' | 'spirit_realm';
@@ -3675,6 +3688,8 @@ export interface SaveDataV5 extends Omit<SaveDataV4, 'version'> {
   fiveGodsTitle?: string | null;
   /** Optional village extras (daily contracts, festival, guard pet, swamp traps, caravan escort) */
   villageExtras?: VillageExtrasState;
+  /** Optional cursed witch villager lifecycle, huts & emperor crisis state */
+  cursedWitchState?: Record<string, unknown>;
 }
 
 export interface BanditLootEntry {

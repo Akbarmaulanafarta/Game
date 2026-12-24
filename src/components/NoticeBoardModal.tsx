@@ -44,13 +44,7 @@ export function NoticeBoardModal({
   const raidTribe = eco?.activeRaidTribeId
     ? eco.goblinTribes.find((t) => t.id === eco.activeRaidTribeId)
     : undefined;
-  const elfRaid = eco?.elfCiv?.activeRaidSettlementId
-    ? eco.elfCiv.settlements.find((s) => s.id === eco.elfCiv?.activeRaidSettlementId)
-    : undefined;
   const activeCaptives = eco?.captives.filter((c) => !c.rescued).length ?? 0;
-  const activeElfCaptives = (eco?.elfCiv?.captives ?? []).filter(
-    (c) => c.status === 'imprisoned' || c.status === 'for_sale'
-  ).length;
 
   // Notice board daily supply contract (synced with engine guard_post landmark)
   const reqItem = hud.noticeBoardContract?.item ?? 'wood';
@@ -261,15 +255,11 @@ export function NoticeBoardModal({
                     {raidTribe && (
                       <div className="font-bold text-[#b82520]">Serangan Goblin: {raidTribe.name}!</div>
                     )}
-                    {elfRaid && (
-                      <div className="font-bold text-[#6e1f85]">Serangan Dark Elf: {elfRaid.name}!</div>
-                    )}
                     {hud.ogreVillageState?.warActive && (
                       <div className="font-bold text-[#9c2a1b]">Perang Desa Ogre sedang berlangsung!</div>
                     )}
                     <div>
-                      Tahanan Goblin: <strong>{activeCaptives}</strong> · Tahanan Dark Elf:{' '}
-                      <strong>{activeElfCaptives}</strong>
+                      Tahanan Goblin: <strong>{activeCaptives}</strong>
                     </div>
                     {eco?.activeMythicKinds && eco.activeMythicKinds.length > 0 && (
                       <div className="rounded bg-white/55 px-1.5 py-1 text-[9.5px]">
@@ -585,8 +575,8 @@ export function NoticeBoardModal({
                 )}
               </div>
 
-              {/* Pet, Bubu Rawa & Karavan */}
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              {/* Pet & Karavan */}
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                 {/* Hewan Pendamping */}
                 <div className="rounded-lg border border-[#4a311f]/30 bg-[#f6f1e6] p-3 text-[10px]">
                   <div className="mb-1 text-[11px] font-bold text-[#3a2415]">Hewan Pendamping</div>
@@ -639,34 +629,6 @@ export function NoticeBoardModal({
                       </div>
                     </div>
                   )}
-                </div>
-
-                {/* Bubu Rawa Tropis */}
-                <div className="rounded-lg border border-[#2d7a72]/40 bg-[#eef8f7] p-3 text-[10px]">
-                  <div className="mb-1 text-[11px] font-bold text-[#1c4f4a]">Bubu Rawa Tropis</div>
-                  <div className="space-y-1.5 text-[#27544f]">
-                    <div>
-                      Terpasang: <strong>{hud.villageExtras?.traps.length ?? 0}/4</strong> · Siap panen:{' '}
-                      <strong>{(hud.villageExtras?.traps ?? []).filter((t) => t.ready).length}</strong>
-                    </div>
-                    <p>Perangkap bambu di air/rawa terdekat untuk menangkap ikan, buah rawa, & herbal.</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => engine?.placeSwampTrap()}
-                        className="rounded bg-[#2b7a73] px-2 py-1 font-bold text-white hover:bg-[#21615b]"
-                      >
-                        Pasang (4 Kayu)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => engine?.harvestSwampTrap()}
-                        className="rounded bg-[#4f8c46] px-2 py-1 font-bold text-white hover:bg-[#3f7537]"
-                      >
-                        Panen Siap
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Karavan Dagang */}

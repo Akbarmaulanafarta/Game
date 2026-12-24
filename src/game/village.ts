@@ -1460,7 +1460,10 @@ export function updateVillageSimulation(
   isSolidAt?: (x: number, y: number) => boolean,
   isStormWeather = false,
   getObjectById?: (id: number) => WorldObject | undefined,
-  onVillagerHarvestHit?: (obj: WorldObject, villager: Villager) => void
+  onVillagerHarvestHit?: (obj: WorldObject, villager: Villager) => void,
+  currentDay = 0,
+  onBuildingRepaired?: (b: VillageBuilding) => void,
+  isWinterSeason = false
 ): void {
   // Plan a new building when stockpile is healthy
   const activeBuild = village.buildings.find((b) => b.stage < 4);
@@ -1533,9 +1536,12 @@ export function updateVillageSimulation(
   for (let i = 0; i < village.buildings.length; i++) {
     const b = village.buildings[i];
     if (b.stage >= 4) {
-      completeBuildingCount++;
-      if (b.type === 'guard_house') guardHouseDone = true;
-      if (!damagedBuilding && b.hp < b.maxHp) damagedBuilding = b;
+      if (!b.dragonDestroyed) completeBuildingCount++;
+      if (b.type === 'guard_house' && !b.dragonDestroyed) guardHouseDone = true;
+      const canRepair = b.dragonDestroyed
+        ? b.dragonRepairEligibleDay !== undefined && currentDay >= b.dragonRepairEligibleDay
+        : b.hp < b.maxHp;
+      if (!damagedBuilding && canRepair) damagedBuilding = b;
     } else if (!buildTarget) {
       buildTarget = b;
     }
@@ -1818,8 +1824,57 @@ export function updateVillageSimulation(
       if (village.food > 4 && Math.random() < 0.25) village.food -= 1;
     }
 
-    // Far villagers pause detailed movement/AI until player returns (building progress still advances lightly)
+    // Far villagers pause detailed movement/AI until player returns (economy + indoor/outdoor sync still runs offscreen so they never pop-in when player approaches!)
     if (!midRange && !village.raidActive && !panicMode) {
+      // Keep indoor/outdoor visibility cleanly synced offscreen to avoid sudden mass pop-in on approach
+      const staysInForWinterOff =
+        isWinterSeason &&
+        v.profession !== 'guard' &&
+        v.profession !== 'merchant' &&
+        !v.marriedToPlayer &&
+        !v.enslavedByPlayer &&
+        (v.lifeStage === 'child' ||
+          v.lifeStage === 'infant' ||
+          v.lifeStage === 'elder' ||
+          ((vi * 17 + (v.id.charCodeAt(v.id.length - 1) || 0)) % 10 < 5));
+      if ((isStormWeather || staysInForWinterOff) && v.profession !== 'guard') {
+        if (!v.isIndoors) {
+          v.sheltered = true;
+          v.shelterExitDelay = undefined;
+          v.isIndoors = true;
+          v.activity = 'sheltered';
+          v.x = v.homeX;
+          v.y = v.homeY;
+          v.targetX = v.homeX;
+          v.targetY = v.homeY;
+        }
+      } else if (isNight && v.profession !== 'guard') {
+        if (!v.isIndoors) {
+          v.isIndoors = true;
+          v.activity = 'sleeping';
+          v.x = v.homeX;
+          v.y = v.homeY;
+          v.targetX = v.homeX;
+          v.targetY = v.homeY;
+        }
+      } else if (v.isIndoors) {
+        // Wake smoothly offscreen right outside their home so approaching players see a living village already active
+        v.sheltered = false;
+        v.shelterExitDelay = undefined;
+        v.isIndoors = false;
+        v.activity = v.profession === 'guard' ? 'patrolling' : 'working';
+        const exitX = v.homeX + ((vi % 3) - 1) * 10;
+        const exitY = v.homeY + 12;
+        if (!isSolidAt || !isSolidAt(exitX, exitY)) {
+          v.x = exitX;
+          v.y = exitY;
+        }
+        v.targetX = v.workX;
+        v.targetY = v.workY;
+        motPre.nightWalkTimer = 0;
+        motPre.stuckTimer = 0;
+      }
+
       if ((v.profession === 'builder' || v.profession === 'carpenter') && buildTarget && !isNight) {
         const matTotal = Math.max(1, buildTarget.needsWood + buildTarget.needsStone + buildTarget.needsPlanks);
         const delivered = buildTarget.woodDelivered + buildTarget.stoneDelivered + buildTarget.planksDelivered;
@@ -1890,8 +1945,21 @@ export function updateVillageSimulation(
       if (v.activity === 'sheltered') v.activity = v.profession === 'guard' ? 'patrolling' : 'fleeing';
     }
 
-    // Storm/Blizzard sheltering exit stagger (outside Raid/PANIC)
-    if (!isStormWeather && !panicMode && !village.raidActive && v.sheltered) {
+    // Deterministic cold-weather sheltering: elders, children, infants & ~50% of regular villagers stay indoors during Winter
+    const staysInForWinter =
+      isWinterSeason &&
+      v.profession !== 'guard' &&
+      v.profession !== 'merchant' &&
+      !v.marriedToPlayer &&
+      !v.enslavedByPlayer &&
+      (v.lifeStage === 'child' ||
+        v.lifeStage === 'infant' ||
+        v.lifeStage === 'elder' ||
+        ((vi * 17 + (v.id.charCodeAt(v.id.length - 1) || 0)) % 10 < 5));
+    const shouldShelterCold = isStormWeather || staysInForWinter;
+
+    // Storm/Blizzard/Winter sheltering exit stagger (outside Raid/PANIC)
+    if (!shouldShelterCold && !panicMode && !village.raidActive && v.sheltered) {
       if (v.shelterExitDelay === undefined || v.shelterExitDelay < 0) {
         v.shelterExitDelay = 0.6 + (vi % 7) * 0.55 + Math.random() * 1.6;
       }
@@ -2089,8 +2157,8 @@ export function updateVillageSimulation(
       v.panicTimer = Math.max(v.panicTimer ?? 0, 1.5);
       v.targetX = v.homeX;
       v.targetY = v.homeY;
-    } else if (isStormWeather && v.profession !== 'guard' && v.profession !== 'merchant') {
-      // Storm/Blizzard sheltering: ordinary villagers head to own home (or Teahouse/Hall/center) and pause outdoor updates
+    } else if (shouldShelterCold && v.profession !== 'guard' && v.profession !== 'merchant') {
+      // Storm/Blizzard/Winter cold sheltering: head to own home (or Teahouse/Hall/center) and pause outdoor updates
       const motStorm = getVillagerMotion(v);
       let sx = v.homeX;
       let sy = v.homeY;
@@ -2205,19 +2273,49 @@ export function updateVillageSimulation(
         v.targetY = v.workY;
         v.aiTimer = 0.6;
       }
-      // Daytime: Builder & Carpenter repair damaged buildings FIRST, then build new ones (using hoisted references!)
-      if ((v.profession === 'builder' || v.profession === 'carpenter') && damagedBuilding) {
+      // Daytime: Builder, Carpenter, Mason (or ordinary adult villager if house is dragon-ruined) repair damaged buildings FIRST!
+      const isRepairCrew =
+        v.profession === 'builder' ||
+        v.profession === 'carpenter' ||
+        (Boolean(damagedBuilding?.dragonDestroyed) &&
+          (v.profession === 'mason' || v.profession === 'farmer') &&
+          v.lifeStage !== 'child' &&
+          v.lifeStage !== 'infant');
+      if (isRepairCrew && damagedBuilding) {
         v.activity = 'repairing';
         const bx = (damagedBuilding.tx + 0.5) * TILE_SIZE;
         const by = (damagedBuilding.ty + 0.9) * TILE_SIZE;
-        v.targetX = bx;
-        v.targetY = by;
-        const dxb = bx - v.x;
-        const dyb = by - v.y;
-        if (dxb * dxb + dyb * dyb < 40 * 40) {
-          damagedBuilding.hp = Math.min(damagedBuilding.maxHp, damagedBuilding.hp + dt * 7);
+        const offsetX = v.profession === 'builder' ? -14 : v.profession === 'mason' ? 14 : 0;
+        v.targetX = bx + offsetX;
+        v.targetY = by + 6;
+        const dxb = v.targetX - v.x;
+        const dyb = v.targetY - v.y;
+        if (dxb * dxb + dyb * dyb < 42 * 42) {
+          v.dir = Math.abs(bx - v.x) > Math.abs(by - v.y) ? (bx < v.x ? 'left' : 'right') : 'up';
+          if ((v.swingTimer ?? 0) <= 0) {
+            v.swingDuration = 0.34;
+            v.swingTimer = 0.34;
+            v.swingKind = 'axe';
+          }
+          if (damagedBuilding.dragonDestroyed) {
+            damagedBuilding.dragonRepairProgress = Math.min(100, (damagedBuilding.dragonRepairProgress ?? 0) + dt * 6.5);
+            damagedBuilding.hp = Math.max(1, Math.round((damagedBuilding.dragonRepairProgress / 100) * damagedBuilding.maxHp));
+            if (damagedBuilding.dragonRepairProgress >= 100) {
+              damagedBuilding.dragonDestroyed = false;
+              damagedBuilding.destroyedByDragonKind = undefined;
+              damagedBuilding.dragonRepairEligibleDay = undefined;
+              damagedBuilding.dragonRepairProgress = undefined;
+              damagedBuilding.hp = damagedBuilding.maxHp;
+              onBuildingRepaired?.(damagedBuilding);
+            }
+          } else {
+            damagedBuilding.hp = Math.min(damagedBuilding.maxHp, damagedBuilding.hp + dt * 7);
+            if (damagedBuilding.hp >= damagedBuilding.maxHp) {
+              onBuildingRepaired?.(damagedBuilding);
+            }
+          }
           if (v.aiTimer <= 0 && nearCamera) {
-            v.aiTimer = 1.5;
+            v.aiTimer = 0.72;
             onHammerSound(bx, by);
           }
         }

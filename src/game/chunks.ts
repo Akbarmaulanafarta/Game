@@ -20,9 +20,9 @@ function tileHash(tx: number, ty: number, salt: number): number {
 function getOrganicEdgePalette(season: Season, tile: TileType): { fill: string; hi: string; shade: string; accent: string } | null {
   if (tile === TileType.GRASS || tile === TileType.MEADOW_GRASS || tile === TileType.FOREST_FLOOR) {
     if (season === 'Winter') {
-      if (tile === TileType.FOREST_FLOOR) return { fill: '#a5b7c6', hi: '#c2d1de', shade: '#8d9fb0', accent: '#d2dee8' };
-      if (tile === TileType.MEADOW_GRASS) return { fill: '#c2d1de', hi: '#d6e1eb', shade: '#a7b9c8', accent: '#dce6ef' };
-      return { fill: '#b8c8d6', hi: '#cddae5', shade: '#9db0c0', accent: '#d6e2ec' };
+      if (tile === TileType.FOREST_FLOOR) return { fill: '#9db4c8', hi: '#c0d6e8', shade: '#829bb2', accent: '#d8eaf7' };
+      if (tile === TileType.MEADOW_GRASS) return { fill: '#bcd2e3', hi: '#d6e7f4', shade: '#9eb8cd', accent: '#e4f1fb' };
+      return { fill: '#b1c8dc', hi: '#cce0ef', shade: '#93aec4', accent: '#deedf8' };
     }
     if (season === 'Autumn') {
       if (tile === TileType.FOREST_FLOOR) return { fill: '#896541', hi: '#a3794e', shade: '#6d4d30', accent: '#c97236' };
@@ -45,7 +45,7 @@ function getOrganicEdgePalette(season: Season, tile: TileType): { fill: string; 
     return { fill: '#78a66c', hi: '#8db87d', shade: '#628b58', accent: '#a5cc8f' };
   }
   if (tile === TileType.DIRT) {
-    if (season === 'Winter') return { fill: '#a6b7c6', hi: '#bccbd8', shade: '#899db0', accent: '#d2dee8' };
+    if (season === 'Winter') return { fill: '#8f8b85', hi: '#c7dced', shade: '#666059', accent: '#dcecf8' };
     if (season === 'Autumn') return { fill: '#a87f58', hi: '#bc936b', shade: '#8a6544', accent: '#c99b6a' };
     if (season === 'Summer') return { fill: '#cfb080', hi: '#dcc094', shade: '#b29264', accent: '#e3cba0' };
     if (season === 'Sakura') return { fill: '#c89b79', hi: '#d9b193', shade: '#a77c5c', accent: '#f4cdd9' };
@@ -58,7 +58,7 @@ function getOrganicEdgePalette(season: Season, tile: TileType): { fill: string; 
     return { fill: '#4e5b47', hi: '#627057', shade: '#3c4836', accent: '#758568' };
   }
   if (tile === TileType.SNOW) {
-    return { fill: '#bdcedb', hi: '#d2dfe9', shade: '#a1b4c4', accent: '#dce7ef' };
+    return { fill: '#b9cfe0', hi: '#d3e5f2', shade: '#9bb4c9', accent: '#e5f2fb' };
   }
   return null;
 }
@@ -544,14 +544,14 @@ export class ChunkManager {
           if (h0 > 0.35) {
             const dx1 = pxX + 5 + tileHash(tx, ty, 201) * 22;
             const dy1 = pxY + 5 + tileHash(tx, ty, 202) * 22;
-            ctx.globalAlpha = 0.55;
-            ctx.fillStyle = season === 'Winter' ? '#8c9fb0' : '#8f6b47';
+            ctx.globalAlpha = 0.6;
+            ctx.fillStyle = season === 'Winter' ? '#5e5650' : '#8f6b47';
             ctx.beginPath();
             ctx.ellipse(dx1, dy1, 1.8 + h0 * 1.1, 1.1, h0 * 1.2, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = season === 'Winter' ? '#d4e1ec' : '#d5b284';
+            ctx.fillStyle = season === 'Winter' ? '#cfe2f0' : '#d5b284';
             ctx.beginPath();
-            ctx.ellipse(dx1 + 4.2, dy1 + 2.1, 1.3, 0.85, 0.4, 0, Math.PI * 2);
+            ctx.ellipse(dx1 + 4.2, dy1 + 2.1, 1.6, 0.95, 0.3, 0, Math.PI * 2);
             ctx.fill();
             ctx.globalAlpha = 1;
           }
@@ -604,11 +604,22 @@ export class ChunkManager {
               ctx.ellipse(mx + 2.4, my + 1.2, 1.5, 0.9, h0 * 1.1, 0, Math.PI * 2);
               ctx.fill();
             } else {
-              // Winter calm thin blue-gray snow drift arc
-              ctx.fillStyle = 'rgba(218, 230, 240, 0.62)';
+              // Winter realistic soft wind-blown snow drift mound (shaded underside + soft crest, no crystal specks)
+              ctx.fillStyle = 'rgba(130, 158, 184, 0.34)';
               ctx.beginPath();
-              ctx.ellipse(mx, my, 5.2, 2.2, (h0 - 0.5) * 0.25, 0, Math.PI * 2);
+              ctx.ellipse(mx + 0.8, my + 1.2, 6.2, 2.6, (h0 - 0.5) * 0.25, 0, Math.PI * 2);
               ctx.fill();
+              ctx.fillStyle = 'rgba(222, 237, 249, 0.68)';
+              ctx.beginPath();
+              ctx.ellipse(mx, my, 5.6, 2.2, (h0 - 0.5) * 0.25, 0, Math.PI * 2);
+              ctx.fill();
+              if (tile === TileType.FOREST_FLOOR && h0 > 0.88) {
+                // Subtle frozen earth / pine needle peek in deep woods
+                ctx.fillStyle = 'rgba(92, 84, 76, 0.45)';
+                ctx.beginPath();
+                ctx.ellipse(mx - 2.4, my + 1.6, 2.8, 1.2, 0.2, 0, Math.PI * 2);
+                ctx.fill();
+              }
             }
           }
         }
@@ -753,6 +764,34 @@ export class ChunkManager {
               ctx.beginPath();
               ctx.ellipse(pxX + 16, pxY + 21, 9.5, 2.2, 0.08, 0, Math.PI * 2);
               ctx.fill();
+              ctx.globalAlpha = 1;
+            } else if (cond === 3 && season !== 'Winter') {
+              // Wind-blown pile of autumn leaves scattered across road tile (buried under snow in Winter!)
+              const seed = ((tx * 37 + ty * 73) & 255) / 255;
+              const ox = Math.floor((seed - 0.5) * 4);
+              const oy = Math.floor((((tx * 19 + ty * 41) & 15) / 15 - 0.5) * 3);
+              ctx.globalAlpha = 0.42;
+              ctx.fillStyle = '#4a2614';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 16 + ox, pxY + 18 + oy, 12.5, 6.4, -0.1, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 0.92;
+              ctx.fillStyle = '#9c3d1e';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 15 + ox, pxY + 16 + oy, 11.2, 5.5, 0.14, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#d46c28';
+              ctx.beginPath();
+              ctx.ellipse(pxX + 14 + ox, pxY + 15 + oy, 7.8, 3.8, -0.16, 0, Math.PI * 2);
+              ctx.fill();
+              // Individual crisp pixel leaves layered over the mound + scattered edges
+              const leafCols = ['#e69d35', '#c94626', '#f0bf4c', '#8f391b', '#de7831'];
+              for (let li = 0; li < 9; li++) {
+                const lx = Math.floor(pxX + 5 + (((tx * 13 + ty * 29 + li * 47) % 21)));
+                const ly = Math.floor(pxY + 9 + (((tx * 7 + ty * 17 + li * 31) % 15)));
+                ctx.fillStyle = leafCols[li % leafCols.length];
+                ctx.fillRect(lx, ly, li % 2 === 0 ? 3 : 2, 2);
+              }
               ctx.globalAlpha = 1;
             }
           }

@@ -226,14 +226,14 @@ export function stepOfficialVisit(
     visit.isMoving = false;
   }
 
-  // Escort guards linger near plaza while official inspects village edge (~50% chance to separate briefly!)
+  // Escort guards linger near plaza while official inspects village edge (gives stealth opportunity!)
   for (let i = 0; i < visit.guards.length; i++) {
     const g = visit.guards[i];
     if (g.atkCd > 0) g.atkCd = Math.max(0, g.atkCd - dt);
     const guardAnchorX =
-      visit.phase === 'edge' && i === 0 ? plazaX - 28 : visit.x + (i === 0 ? -36 : 36);
+      visit.phase === 'edge' ? plazaX + (i === 0 ? -30 : 30) : visit.x + (i === 0 ? -36 : 36);
     const guardAnchorY =
-      visit.phase === 'edge' && i === 0 ? plazaY + 18 : visit.y + 16;
+      visit.phase === 'edge' ? plazaY + 18 : visit.y + 16;
     const gdx = guardAnchorX - g.x;
     const gdy = guardAnchorY - g.y;
     const gDist = Math.hypot(gdx, gdy);

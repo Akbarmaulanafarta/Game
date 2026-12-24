@@ -901,7 +901,8 @@ export function stepWorldPopulation(
   elfCiv?: ElfCivilizationState,
   goblinTribes?: GoblinTribe[],
   threatCountOverride?: number,
-  isSolidAt?: (x: number, y: number) => boolean
+  isSolidAt?: (x: number, y: number) => boolean,
+  isWinterSeason = false
 ): void {
   _popPerfActiveNpcs = 0;
   _popPerfCloseNpcs = 0;
@@ -912,8 +913,8 @@ export function stepWorldPopulation(
   // Hysteresis radii prevent rapid active/sleep thrashing on chunk/crowd boundaries
   const CLOSE_ENTER_SQ = 400 * 400;
   const CLOSE_EXIT_SQ = 475 * 475;
-  const ACTIVE_ENTER_SQ = 920 * 920;
-  const ACTIVE_EXIT_SQ = 1050 * 1050;
+  const ACTIVE_ENTER_SQ = 1140 * 1140;
+  const ACTIVE_EXIT_SQ = 1280 * 1280;
   const DANGER_SQ = 210 * 210;
   const threatLen = threatCountOverride ?? threats.length;
   const hour = Math.floor((((minute % 1440) + 1440) % 1440) / 60);
@@ -1030,12 +1031,19 @@ export function stepWorldPopulation(
         npc.homeLampLit = shouldLightNight;
         npc.carryingTorch = shouldLightNight && (isGuardRole || isRoadMerch);
       }
-      if (isNight && !isGuardRole && !isRoadMerch) {
+      const winterStayHome =
+        isWinterSeason &&
+        !isGuardRole &&
+        !isRoadMerch &&
+        (npc.lifeStage === 'child' ||
+          npc.lifeStage === 'elder' ||
+          ((i * 13 + (npc.id.charCodeAt(npc.id.length - 1) || 0)) % 10 < 5));
+      if ((isNight || winterStayHome) && !isGuardRole && !isRoadMerch) {
         npc.isIndoors = true;
-        npc.activity = 'sleeping';
+        npc.activity = isNight ? 'sleeping' : 'resting';
         npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
         npc.y = (npc.homeTy + 0.5) * TILE_SIZE;
-      } else if (!isNight && npc.isIndoors) {
+      } else if (!isNight && !winterStayHome && npc.isIndoors) {
         // Wake up offscreen right at their home doorway so they never pop into view on the road
         npc.isIndoors = false;
         npc.activity = 'working';
@@ -1074,15 +1082,17 @@ export function stepWorldPopulation(
         const isRoadMerch = Boolean(npc.isRoadMerchant);
         const isGuardRole = npc.role === 'guard' || npc.role === 'soldier' || npc.role === 'adventurer' || npc.role === 'elf_archer' || npc.role === 'elf_ranger' || npc.role === 'goblin_warrior';
         if (!isNight || isGuardRole || isRoadMerch) {
-          // Only emerge cleanly from their home doorway (outside immediate close sight)
-          npc.isIndoors = false;
-          npc.activity = 'working';
-          npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
-          npc.y = (npc.homeTy + 0.8) * TILE_SIZE;
-          npc.targetX = npc.x;
-          npc.targetY = npc.y;
-          mot.nightWalkTimer = 0;
-          mot.stuckTimer = 0;
+          // Only wake NPCs safely offscreen (>520px from player) so they never pop into view on the road
+          if (distSqP >= 520 * 520 || isRoadMerch) {
+            npc.isIndoors = false;
+            npc.activity = 'working';
+            npc.x = (npc.homeTx + 0.5) * TILE_SIZE;
+            npc.y = (npc.homeTy + 0.8) * TILE_SIZE;
+            npc.targetX = npc.x;
+            npc.targetY = npc.y;
+            mot.nightWalkTimer = 0;
+            mot.stuckTimer = 0;
+          }
         }
         continue;
       }
@@ -1243,18 +1253,34 @@ export function stepWorldPopulation(
             npc.facingLeft = playerX < npc.x;
           }
         }
-      } else if ((isNight || (isBadWeather && !isFighter)) && !isFighter && !isNomad) {
+      } else if (
+        (isNight ||
+          ((isBadWeather ||
+            (isWinterSeason &&
+              (npc.lifeStage === 'child' ||
+                npc.lifeStage === 'elder' ||
+                ((i * 13 + (npc.id.charCodeAt(npc.id.length - 1) || 0)) % 10 < 5)))) &&
+            !isFighter)) &&
+        !isFighter &&
+        !isNomad
+      ) {
         const homeX = (npc.homeTx + 0.5) * TILE_SIZE;
         const homeY = (npc.homeTy + 0.5) * TILE_SIZE;
+        const stayInsideNow =
+          isNight ||
+          (isWinterSeason &&
+            (npc.lifeStage === 'child' ||
+              npc.lifeStage === 'elder' ||
+              ((i * 13 + (npc.id.charCodeAt(npc.id.length - 1) || 0)) % 10 < 5)));
         npc.targetX = homeX;
         npc.targetY = homeY;
         const hdx = homeX - npc.x;
         const hdy = homeY - npc.y;
         const homeDistSq = hdx * hdx + hdy * hdy;
-        if (isNight && (npc.isIndoors || homeDistSq <= 24 * 24)) {
+        if (stayInsideNow && (npc.isIndoors || homeDistSq <= 24 * 24)) {
           npc.x = homeX;
           npc.y = homeY;
-          npc.activity = 'sleeping';
+          npc.activity = isNight ? 'sleeping' : 'resting';
           npc.isIndoors = true;
           mot.nightWalkTimer = 0;
           mot.stuckTimer = 0;
@@ -1262,12 +1288,12 @@ export function stepWorldPopulation(
           mot.wantsMove = false;
           continue;
         }
-        if (isNight) {
+        if (stayInsideNow) {
           mot.nightWalkTimer += dt;
           if (mot.nightWalkTimer >= 9 || mot.stuckTimer >= 1.6) {
             npc.x = homeX;
             npc.y = homeY;
-            npc.activity = 'sleeping';
+            npc.activity = isNight ? 'sleeping' : 'resting';
             npc.isIndoors = true;
             mot.nightWalkTimer = 0;
             mot.stuckTimer = 0;

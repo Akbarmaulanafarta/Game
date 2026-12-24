@@ -75,7 +75,7 @@ export interface RoadRepairWorker {
   /** Optional damaged/snow_drift tile target (packed idx = ty * width + tx). */
   targetTileTx?: number | null;
   targetTileTy?: number | null;
-  targetTileCond?: 1 | 2 | null;
+  targetTileCond?: 1 | 2 | 3 | null;
   repairProgressTile?: number;
   targetDebrisId?: string | null;
   debrisProgress?: number;
@@ -868,12 +868,12 @@ export interface RoadStepOptions {
   isSolidAt?: (wx: number, wy: number) => boolean;
   /** Optional road/path tile preference check. */
   isRoadAt?: (wx: number, wy: number) => boolean;
-  /** Returns a damaged (1) or snow_drift (2) road tile target not already assigned. */
-  pickConditionTile?: (excludeKeySet: Set<string>) => { tx: number; ty: number; cond: 1 | 2 } | null;
+  /** Returns a damaged (1), snow_drift (2), or autumn leaf_pile (3) road tile target not already assigned. */
+  pickConditionTile?: (excludeKeySet: Set<string>) => { tx: number; ty: number; cond: 1 | 2 | 3 } | null;
   /** Called once a worker finishes repairing a condition tile (caller invalidates chunk!). */
-  onConditionTileRepaired?: (tx: number, ty: number, prevCond: 1 | 2) => void;
-  /** Optional light puff VFX when a worker finishes repairing, clears snow, or cleans wreckage. */
-  onRepairPuff?: (wx: number, wy: number, cond: 1 | 2) => void;
+  onConditionTileRepaired?: (tx: number, ty: number, prevCond: 1 | 2 | 3) => void;
+  /** Optional light puff VFX when a worker finishes repairing, clears snow, sweeps leaves, or cleans wreckage. */
+  onRepairPuff?: (wx: number, wy: number, cond: 1 | 2 | 3) => void;
   /** Called when an imperial road worker finishes clearing wrecked caravan debris. */
   onDebrisCleared?: (debris: CaravanDebris) => void;
 }
@@ -1342,7 +1342,7 @@ export function stepRoadNetwork(
         }
       } else {
         const prevCond = w.targetTileCond!;
-        const rate = prevCond === 2 ? 0.28 : 0.22; // ~3.5-4.5s honest, ~6-8s corrupt
+        const rate = prevCond === 3 ? 0.34 : prevCond === 2 ? 0.28 : 0.22; // ~3s leaves, ~3.5-4.5s honest, ~6-8s corrupt
         w.repairProgressTile = (w.repairProgressTile ?? 0) + rate * boostMult * safeDt;
         if (w.repairProgressTile >= 1) {
           const rtx = w.targetTileTx!;

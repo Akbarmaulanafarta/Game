@@ -21,7 +21,6 @@ type EcoTab = 'events' | 'worldlife' | 'goblins' | 'elves' | 'empire' | 'ogres' 
 
 export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEngine | null }) {
   const [sub, setSub] = useState<EcoTab>('events');
-  const [rescueDest, setRescueDest] = useState<'return_village' | 'join_party'>('return_village');
   const eco = hud.ecosystem;
   const landmarks = hud.worldLandmarks ?? [];
 
@@ -137,7 +136,7 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
             <div className="flex items-center gap-1.5 font-bold text-[#5e1770]">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#9e47e6]" />
               <span>
-                {activeElfCaptives.length} tahanan dewasa di penjara / pasar gelap Dark Elf — cek tab Elves!
+                {activeElfCaptives.length} warga ditahan Dark Elf — kejar titik merah-ungu di peta atau minta bantuan Patroli Kerajaan!
               </span>
             </div>
           )}
@@ -619,87 +618,23 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
             </div>
           </div>
 
-          {/* Dark Elf Black Market & Prison (Adults Only) */}
+          {/* Dark Elf Abduction Field Notice (in-world rescue only) */}
           <div className="rounded-lg border border-[#7c2da8]/40 bg-[#f6ecfc] p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <span className="font-pixel text-[11px] text-[#451361]">
-                Pasar Gelap &amp; Penjara Dark Elf ({activeElfCaptives.length} Tahanan Dewasa)
+                Ancaman Penculikan Dark Elf
               </span>
-              <div className="flex items-center gap-1 text-[10px]">
-                <button
-                  type="button"
-                  onClick={() => setRescueDest('return_village')}
-                  className={`rounded px-2 py-0.5 font-bold ${
-                    rescueDest === 'return_village' ? 'bg-[#4f8c46] text-white' : 'bg-white/80 text-[#3a2415]'
-                  }`}
-                >
-                  Kembali ke Desa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRescueDest('join_party')}
-                  className={`rounded px-2 py-0.5 font-bold ${
-                    rescueDest === 'join_party' ? 'bg-[#6f359c] text-white' : 'bg-white/80 text-[#3a2415]'
-                  }`}
-                >
-                  Gabung Kelompok
-                </button>
-              </div>
+              {activeElfCaptives.length > 0 && (
+                <span className="rounded bg-[#ff4a6b]/15 px-2 py-0.5 text-[10px] font-bold text-[#9e1d36]">
+                  {activeElfCaptives.length} Warga Dalam Penjara
+                </span>
+              )}
             </div>
-            {activeElfCaptives.length === 0 ? (
-              <p className="text-[11px] text-[#5e3a73]">Tidak ada tahanan dewasa saat ini.</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {activeElfCaptives.map((cap, idx) => {
-                  const s = elfCiv.settlements.find((x) => x.id === cap.elfSettlementId);
-                  return (
-                    <div key={cap.id || `ecap-${idx}`} className="rounded border border-[#7c2da8]/30 bg-white/85 p-2 text-[11px]">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="font-bold text-[#341047]">
-                          {cap.villagerName} ({cap.ageStage}) · dari {cap.fromSettlement}
-                        </span>
-                        <span className="text-[10px] font-semibold text-[#6e3a8c]">
-                          {s?.name ?? 'Dark Elf'} · Tebusan {cap.marketPrice}g
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[10px] text-[#5c3c6e]">{cap.familyNote}</p>
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {!cap.clueFound && (
-                          <button
-                            type="button"
-                            onClick={() => engine?.discoverElfCaptiveClue(cap.id)}
-                            className="rounded bg-[#e6cea0] px-2 py-0.5 text-[10px] font-bold text-[#3a2415]"
-                          >
-                            Lacak (15g)
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => engine?.rescueElfPrisoner(cap.id, 'infiltrate', rescueDest)}
-                          className="rounded bg-[#4a2b69] px-2 py-0.5 text-[10px] font-bold text-white"
-                        >
-                          Infiltrasi
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => engine?.rescueElfPrisoner(cap.id, 'negotiate', rescueDest)}
-                          className="rounded bg-[#2e7d63] px-2 py-0.5 text-[10px] font-bold text-white"
-                        >
-                          Negosiasi / Tebus
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => engine?.rescueElfPrisoner(cap.id, 'assault', rescueDest)}
-                          className="rounded bg-[#b8324b] px-2 py-0.5 text-[10px] font-bold text-white"
-                        >
-                          Serang &amp; Bebaskan
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <p className="text-[10.5px] leading-relaxed text-[#4b2d5c]">
+              Penculikan tidak ditangani lewat papan informasi. Pantau <strong>titik merah-ungu bergerak</strong> di peta
+              untuk mengejar elf penculik, bunuh penculik atau masuk ke area penjara Dark Elf untuk membebaskan sandera,
+              atau dekati <strong>Patroli Kerajaan</strong> untuk meminta bantuan penyelamatan.
+            </p>
           </div>
 
           {/* Rescued Companions */}

@@ -598,6 +598,8 @@ export function getRoadConditionSpeedFactor(
     factor *= 0.88; // damaged / cracked-muddy road tile
   } else if (roadCond === 2) {
     factor *= 0.85; // partial snow drift road tile
+  } else if (roadCond === 3) {
+    factor *= 0.93; // piled autumn leaves on road tile
   }
   return factor;
 }
