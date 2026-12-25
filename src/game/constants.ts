@@ -3143,6 +3143,7 @@ export const RECIPES: CraftRecipe[] = [
   // Tools (hand basic + workbench upgrades)
   { id: 'wooden_axe', result: 'wooden_axe', resultCount: 1, ingredients: [{ item: 'wood', count: 4 }, { item: 'fiber', count: 2 }], label: 'Wooden Axe', station: 'hand', category: 'Tools' },
   { id: 'wooden_pickaxe', result: 'wooden_pickaxe', resultCount: 1, ingredients: [{ item: 'wood', count: 4 }, { item: 'stone', count: 2 }], label: 'Wooden Pickaxe', station: 'hand', category: 'Tools' },
+  { id: 'wooden_hoe', result: 'wooden_hoe', resultCount: 1, ingredients: [{ item: 'wood', count: 3 }, { item: 'fiber', count: 2 }], label: 'Wooden Hoe (Cangkul)', station: 'hand', category: 'Tools' },
   { id: 'fishing_rod', result: 'fishing_rod', resultCount: 1, ingredients: [{ item: 'wood_stick', count: 2 }, { item: 'rope', count: 1 }], label: 'Fishing Rod', station: 'hand', category: 'Tools' },
   { id: 'wooden_sword', result: 'wooden_sword', resultCount: 1, ingredients: [{ item: 'wood_plank', count: 2 }, { item: 'wood_stick', count: 1 }], label: 'Wooden Sword', station: 'hand', category: 'Tools' },
   { id: 'stone_axe', result: 'stone_axe', resultCount: 1, ingredients: [{ item: 'wood_stick', count: 2 }, { item: 'stone', count: 5 }], label: 'Stone Axe', station: 'workbench', category: 'Tools' },
@@ -3382,8 +3383,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   ruin_guardian: {
     kind: 'ruin_guardian',
     name: 'Ruin Guardian',
-    maxHp: 380,
-    damage: 28,
+    maxHp: 1100,
+    damage: 42,
     speed: 52,
     xp: 260,
     drops: [
@@ -3476,8 +3477,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   ancient_demon: {
     kind: 'ancient_demon',
     name: 'Ancient Demon',
-    maxHp: 420,
-    damage: 32,
+    maxHp: 2400,
+    damage: 56,
     speed: 68,
     xp: 320,
     drops: [
@@ -3498,8 +3499,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   ancient_spirit: {
     kind: 'ancient_spirit',
     name: 'Ancient Spirit',
-    maxHp: 310,
-    damage: 26,
+    maxHp: 1050,
+    damage: 38,
     speed: 74,
     xp: 260,
     drops: [
@@ -3517,8 +3518,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   shadow_wraith: {
     kind: 'shadow_wraith',
     name: 'Shadow Wraith',
-    maxHp: 340,
-    damage: 30,
+    maxHp: 1200,
+    damage: 44,
     speed: 82,
     xp: 290,
     drops: [
@@ -3536,8 +3537,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   arcane_beast: {
     kind: 'arcane_beast',
     name: 'Arcane Beast',
-    maxHp: 390,
-    damage: 33,
+    maxHp: 1350,
+    damage: 46,
     speed: 76,
     xp: 330,
     drops: [
@@ -3554,8 +3555,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   forest_guardian: {
     kind: 'forest_guardian',
     name: 'Forest Guardian',
-    maxHp: 440,
-    damage: 31,
+    maxHp: 1850,
+    damage: 48,
     speed: 58,
     xp: 350,
     drops: [
@@ -3572,8 +3573,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   void_creature: {
     kind: 'void_creature',
     name: 'Void Creature',
-    maxHp: 480,
-    damage: 38,
+    maxHp: 2800,
+    damage: 62,
     speed: 72,
     xp: 410,
     drops: [
@@ -3591,8 +3592,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   phantom_knight: {
     kind: 'phantom_knight',
     name: 'Phantom Knight',
-    maxHp: 460,
-    damage: 36,
+    maxHp: 2100,
+    damage: 52,
     speed: 69,
     xp: 390,
     drops: [
@@ -3610,8 +3611,8 @@ export const MONSTER_DEFS: Record<MonsterKind, MonsterDef> = {
   celestial_creature: {
     kind: 'celestial_creature',
     name: 'Celestial Creature',
-    maxHp: 560,
-    damage: 42,
+    maxHp: 3600,
+    damage: 68,
     speed: 80,
     xp: 520,
     drops: [
@@ -3681,7 +3682,7 @@ export const VILLAGE_BUILDING_DEFS: Record<
 
 export const PROFESSION_SHOP_POOLS: Record<VillagerProfession, ItemId[]> = {
   farmer: ['wheat_seed', 'carrot_seed', 'potato_seed', 'tomato_seed', 'strawberry_seed', 'corn_seed', 'carrot', 'berry', 'fertilizer', 'animal_feed', 'livestock_snare', 'livestock_chicken_seed', 'livestock_cow_seed', 'livestock_sheep_seed', 'mud_boots'],
-  blacksmith: ['wooden_axe', 'wooden_pickaxe', 'stone_axe', 'stone_pickaxe', 'stone_sword', 'leather_armor', 'iron_armor', 'iron_ingot', 'repair_shovel'],
+  blacksmith: ['wooden_axe', 'wooden_pickaxe', 'wooden_hoe', 'stone_axe', 'stone_pickaxe', 'stone_sword', 'leather_armor', 'iron_armor', 'iron_ingot', 'repair_shovel'],
   merchant: ['pearl', 'coral', 'crystal', 'wedding_ring', 'shadow_charm', 'rowboat_kit', 'healing_potion', 'pumpkin_seed', 'sunflower_seed', 'animal_feed', 'livestock_barn_kit', 'livestock_snare', 'livestock_chicken_seed', 'livestock_cow_seed', 'livestock_sheep_seed', 'repair_shovel', 'road_repair_kit', 'mud_boots', 'storm_cloak', 'mini_raft', 'empire_flare'],
   carpenter: [
     'wood',
@@ -3749,6 +3750,7 @@ export const NPC_SHOP_ITEMS: ItemId[] = [
   'empire_flare',
   'wooden_axe',
   'wooden_pickaxe',
+  'wooden_hoe',
   'fishing_rod',
   'wooden_sword',
   'leather_armor',

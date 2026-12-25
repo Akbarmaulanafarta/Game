@@ -239,10 +239,11 @@ export function stepRegionalCaravans(
   locations: ImperialLocation[],
   dt: number,
   opts?: CaravanSteerOptions
-): { delivered?: string } {
+): { delivered?: string; arrivedCaravan?: { caravan: RegionalCaravan; dest: ImperialLocation } } {
   const safeDt = dt > 0 ? (dt > 0.05 ? 0.05 : dt) : 0;
   if (safeDt <= 0) return {};
   let delivered: string | undefined;
+  let arrivedCaravan: { caravan: RegionalCaravan; dest: ImperialLocation } | undefined;
   const roadNet = opts?.roadNet;
 
   for (let i = 0; i < economy.caravans.length; i++) {
@@ -375,10 +376,11 @@ export function stepRegionalCaravans(
         const mkt = economy.markets.find((m) => m.region === dest.region && m.itemId === c.cargoItem);
         if (mkt) mkt.supply = clamp(mkt.supply + 5, 10, 100);
         delivered = `${c.name} tiba di ${dest.name} membawa ${ITEMS[c.cargoItem]?.name ?? c.cargoItem}`;
+        arrivedCaravan = { caravan: c, dest };
       }
     }
   }
-  return { delivered };
+  return { delivered, arrivedCaravan };
 }
 
 export function advanceRegionalEconomyDay(economy: RegionalEconomyState, day = 1): void {

@@ -37,6 +37,7 @@ function clampTile(v: number, max: number): number {
 
 const POLITICAL_LADDER: PoliticalRank[] = [
   'Rakyat Biasa',
+  'Kepala Desa',
   'Warga Terhormat',
   'Bangsawan Muda',
   'Pejabat Kerajaan',
@@ -761,7 +762,8 @@ export function getNextPoliticalRank(current: PoliticalRank): {
     return { next: null, reqRep: 0, reqInfluence: 0, reqSupport: 0, reqGold: 0 };
   }
   const reqs = [
-    { reqRep: 20, reqInfluence: 14, reqSupport: 15, reqGold: 80 },
+    { reqRep: 12, reqInfluence: 6, reqSupport: 8, reqGold: 45 }, // Rakyat Biasa -> Kepala Desa
+    { reqRep: 22, reqInfluence: 16, reqSupport: 18, reqGold: 110 },
     { reqRep: 35, reqInfluence: 28, reqSupport: 30, reqGold: 220 },
     { reqRep: 50, reqInfluence: 44, reqSupport: 46, reqGold: 380 },
     { reqRep: 64, reqInfluence: 60, reqSupport: 62, reqGold: 560 },
@@ -1691,6 +1693,7 @@ function makeCapitalLayout(locId: string): ImperialLayout {
   });
 
   for (const [lx, ly] of [
+    // Grand Palace & Central Boulevard
     [-2.0, -6.0],
     [2.0, -6.0],
     [-2.0, -2.2],
@@ -1699,6 +1702,26 @@ function makeCapitalLayout(locId: string): ImperialLayout {
     [2.0, 5.2],
     [-2.0, 10.4],
     [2.0, 10.4],
+    // Grand Market District (lighting every shop & rival stall!)
+    [-14.6, -1.0],
+    [-11.6, -1.0],
+    [-8.6, -1.0],
+    [-5.6, -1.0],
+    [-14.6, 3.8],
+    [-9.2, 3.8],
+    [-4.2, 3.8],
+    // East Boulevard (Courthouse, Barracks, Sanctuary & Gazebo)
+    [5.0, -1.2],
+    [10.2, -1.2],
+    [5.0, 4.4],
+    [10.4, 4.4],
+    [5.6, 8.8],
+    [9.4, 9.2],
+    // Residential District & Harbor Pier
+    [-14.2, 8.2],
+    [-8.8, 9.6],
+    [-11.2, 12.0],
+    [-4.6, 12.0],
   ]) {
     structures.push({
       kind: 'banner_lamp',

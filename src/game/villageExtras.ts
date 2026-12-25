@@ -73,6 +73,15 @@ export interface TradeCaravanState {
   facing?: 'down' | 'up' | 'left' | 'right';
   wheelAngle?: number;
   stridePhase?: number;
+  purpose?: 'village_trade' | 'shop_supply' | 'inter_settlement';
+  targetPlotId?: string;
+  settlementLocationId?: string;
+  tradeSide?: 'buy' | 'sell';
+  targetLabel?: string;
+  guardCount?: number;
+  guardPower?: number;
+  accentColor?: string;
+  treasuryGold?: number;
 }
 
 export interface VillageExtrasState {
@@ -798,13 +807,43 @@ export function drawVillageCaravanSprite(
     ctx.fillRect(wagonX - 13, y - 10 + bump, 26, 9);
     ctx.fillStyle = '#8c5a30';
     ctx.fillRect(wagonX - 12, y - 9 + bump, 24, 6);
-    // Cream canopy
+    // Cream merchant canopy with faction-colored awning stripes (distinct from Imperial!)
+    const stripeCol = caravan.ambushed
+      ? '#b91c1c'
+      : caravan.accentColor ?? (caravan.purpose === 'shop_supply' ? '#c26d1f' : caravan.purpose === 'inter_settlement' ? '#0f766e' : '#3f7d3a');
     ctx.fillStyle = '#241612';
     ctx.fillRect(wagonX - 11, y - 19 + bump, 22, 10);
-    ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f2e6c9';
+    ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f5ebd1';
     ctx.fillRect(wagonX - 10, y - 18 + bump, 20, 8);
+    // Awning stripes
+    ctx.fillStyle = stripeCol;
+    ctx.fillRect(wagonX - 9, y - 18 + bump, 3, 7);
+    ctx.fillRect(wagonX - 2, y - 18 + bump, 4, 7);
+    ctx.fillRect(wagonX + 6, y - 18 + bump, 3, 7);
     ctx.fillStyle = '#d4b88a';
     ctx.fillRect(wagonX - 10, y - 12 + bump, 20, 2);
+    // Swinging merchant lantern on rear corner
+    const lanSway = Math.round(Math.sin(stride * 1.4) * 1.2);
+    const lanX = wagonX - dir * 12 + lanSway;
+    const lanY = y - 13 + bump;
+    ctx.fillStyle = '#3b2414';
+    ctx.fillRect(lanX, lanY - 2, 1, 2);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(lanX - 1, lanY, 3, 3);
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
+    ctx.beginPath();
+    ctx.arc(lanX, lanY + 1, 5, 0, Math.PI * 2);
+    ctx.fill();
+    // Waving merchant pennant flag atop canopy
+    const poleX = wagonX - dir * 5;
+    const wave = Math.round(Math.sin(animTime * 9 + stride * 0.4) * 1.4);
+    ctx.fillStyle = '#3b2414';
+    ctx.fillRect(poleX, y - 27 + bump, 1, 9);
+    ctx.fillStyle = stripeCol;
+    ctx.fillRect(poleX + (dir > 0 ? -7 : 1), y - 27 + bump + (wave > 0 ? 1 : 0), 7, 3);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(poleX + (dir > 0 ? -5 : 2), y - 26 + bump + (wave > 0 ? 1 : 0), 3, 1);
+
     // Driver & reins
     const driverX = wagonX + dir * 10;
     ctx.fillStyle = '#4e6378';
@@ -835,6 +874,9 @@ export function drawVillageCaravanSprite(
     drawMiniWheel(wagonX + dir * 8, y + 1);
   } else {
     const dir = facing === 'down' ? 1 : -1;
+    const stripeCol = caravan.ambushed
+      ? '#b91c1c'
+      : caravan.accentColor ?? (caravan.purpose === 'shop_supply' ? '#c26d1f' : caravan.purpose === 'inter_settlement' ? '#0f766e' : '#3f7d3a');
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     ctx.fillRect(x - 11, y - 2, 22, 9);
     const hy = y + dir * 15 + horseBob;
@@ -851,18 +893,71 @@ export function drawVillageCaravanSprite(
     ctx.fillRect(x - 10, y - 9 + bump, 20, 8);
     ctx.fillStyle = '#241612';
     ctx.fillRect(x - 10, y - 19 + bump, 20, 10);
-    ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f2e6c9';
+    ctx.fillStyle = caravan.ambushed ? '#f0b8b0' : '#f5ebd1';
     ctx.fillRect(x - 9, y - 18 + bump, 18, 8);
+    ctx.fillStyle = stripeCol;
+    ctx.fillRect(x - 8, y - 18 + bump, 3, 7);
+    ctx.fillRect(x - 1, y - 18 + bump, 3, 7);
+    ctx.fillRect(x + 5, y - 18 + bump, 3, 7);
     if (dir > 0) drawHorse();
+  }
+
+  // Animated marching Village Guard escorts (with spear, shield & leg swing!)
+  const guards = Math.max(0, Math.min(3, Math.floor(caravan.guardCount ?? 0)));
+  if (guards > 0) {
+    const drawEscortGuard = (gx: number, gy: number, phaseOff: number) => {
+      const gStep = Math.round(Math.sin(stride * 1.15 + phaseOff) * 1.8);
+      const gBob = Math.round(-Math.abs(Math.sin(stride * 1.15 + phaseOff)) * 0.9);
+      // Shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      ctx.fillRect(gx - 4, gy + 1, 8, 3);
+      // Legs
+      ctx.fillStyle = '#2b221e';
+      ctx.fillRect(gx - 2 + gStep, gy - 3, 2, 4);
+      ctx.fillRect(gx + 1 - gStep, gy - 3, 2, 4);
+      // Tunic & iron breastplate
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(gx - 3, gy - 9 + gBob, 6, 7);
+      ctx.fillStyle = '#2f6d46';
+      ctx.fillRect(gx - 2, gy - 8 + gBob, 4, 5);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(gx - 2, gy - 8 + gBob, 4, 2);
+      // Head & iron cap
+      ctx.fillStyle = '#e7c196';
+      ctx.fillRect(gx - 2, gy - 12 + gBob, 4, 3);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(gx - 3, gy - 14 + gBob, 6, 2);
+      // Wooden village shield + spear
+      ctx.fillStyle = '#6b4226';
+      ctx.fillRect(gx - 5, gy - 9 + gBob, 2, 5);
+      ctx.fillStyle = '#d4a63a';
+      ctx.fillRect(gx - 4, gy - 8 + gBob, 1, 2);
+      const thrust = caravan.ambushed ? Math.round(Math.sin(animTime * 14 + phaseOff) * 2) : 0;
+      ctx.fillStyle = '#78502e';
+      ctx.fillRect(gx + 3, gy - 16 + gBob + thrust, 1, 13);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(gx + 3, gy - 18 + gBob + thrust, 1, 3);
+    };
+    const isHoriz = facing === 'left' || facing === 'right';
+    const d = facing === 'right' || facing === 'down' ? 1 : -1;
+    if (guards >= 1) {
+      drawEscortGuard(isHoriz ? x - d * 24 : x - 16, isHoriz ? y + 2 : y - d * 4, 0);
+    }
+    if (guards >= 2) {
+      drawEscortGuard(isHoriz ? x + d * 12 : x + 16, isHoriz ? y + 9 : y + d * 4, Math.PI * 0.8);
+    }
+    if (guards >= 3) {
+      drawEscortGuard(isHoriz ? x - d * 14 : x - 16, isHoriz ? y - 8 : y + d * 14, Math.PI * 1.4);
+    }
   }
 
   // Tiny HP / Escort indicator bar
   const barW = 24;
   const hpRatio = Math.max(0, Math.min(1, caravan.hp / caravan.maxHp));
   ctx.fillStyle = '#1f120b';
-  ctx.fillRect(x - 12, y - 25 + bump, barW, 3);
+  ctx.fillRect(x - 12, y - 31 + bump, barW, 3);
   ctx.fillStyle = caravan.ambushed ? '#e04f3e' : '#5bbd51';
-  ctx.fillRect(x - 11, y - 24 + bump, Math.round((barW - 2) * hpRatio), 1);
+  ctx.fillRect(x - 11, y - 30 + bump, Math.round((barW - 2) * hpRatio), 1);
 }
 
 /**

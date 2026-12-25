@@ -1,7 +1,7 @@
 import { TILE_SIZE } from './constants';
 import { getCachedGoblinLayout, type GoblinStructure } from './goblinVillage';
 import type { Direction, DragonEntity, GoblinDisposition, GoblinTribe } from './types';
-import { computeWalkPose, createWalkPose } from './walkAnim';
+import { computeWalkPose, createWalkPose, sampleDynamicShadowScale } from './walkAnim';
 
 const _goblinPose = createWalkPose();
 
@@ -33,6 +33,12 @@ export function drawGoblinSprite(
   if (pose.facingLeft) ctx.scale(-1, 1);
 
   const bob = pose.bob;
+  const idleBreath = pose.moving ? 0 : Math.sin(phase * 0.65) * 0.45;
+  const gaitTilt = pose.moving
+    ? (pose.facingSide ? 0.055 : 0) + Math.sin(phase) * 0.032
+    : hurt
+      ? -0.09
+      : 0;
   const skin = hurt
     ? '#ffffff'
     : role === 'chief'
@@ -57,19 +63,22 @@ export function drawGoblinSprite(
               : '#6b4f35';
   const eyeCol = disposition === 'aggressive' ? '#ff574a' : disposition === 'friendly' ? '#b8ff9c' : '#ffe66d';
 
-  // Subtle hunched Goblin posture (1px forward lean on upper body vs hips) + integer step sway
+  // Subtle hunched Goblin posture + secondary ear twitch & shoulder roll
   const lean = pose.facingSide ? 1 : 0;
-  const earTwitch = pose.moving && pose.bob !== 0 ? 1 : 0;
-  const shoulderDrop = pose.moving && pose.armSwing > 0 ? 1 : 0;
-  const shoulderLift = pose.moving && pose.armSwing < 0 ? 1 : 0;
+  const earTwitch = pose.moving ? Math.sin(phase * 2) * 0.7 : Math.sin(phase * 0.4) > 0.9 ? 1 : 0;
+  const shoulderDrop = pose.moving ? pose.armSwing * 0.45 : idleBreath * 0.5;
+  const shoulderLift = pose.moving ? -pose.armSwing * 0.45 : idleBreath * 0.5;
+  const shScale = sampleDynamicShadowScale(-bob, 0.08, 0.8);
 
-  // Ground shadow (integer aligned)
-  px(ctx, -7, -3, 14, 5, 'rgba(12, 22, 12, 0.35)');
-  // Tiny step dust pixel behind moving Goblin boot (strictly off when idle)
-  if (pose.moving && pose.stride !== 0) {
+  // Ground shadow (scales dynamically with step bounce)
+  px(ctx, -7 * shScale, -3, 14 * shScale, 5 * shScale, 'rgba(12, 22, 12, 0.35)');
+  // Tiny step dust pixel behind moving Goblin boot
+  if (pose.moving && Math.abs(pose.stride) > 0.9) {
     px(ctx, pose.facingSide ? -7 : pose.stride > 0 ? -6 : 4, -2, 2, 1, 'rgba(166, 148, 112, 0.55)');
   }
-  // Legs with 4-way walk stride / strictly still idle
+  // Apply subtle organic body tilt around ground pivot
+  if (gaitTilt !== 0) ctx.rotate(gaitTilt);
+  // Legs with smooth 4-way walk stride / planted idle
   px(ctx, -4 + pose.leftLegX, -8 + pose.leftLegY, 3, 7, skinDk);
   px(ctx, 1 + pose.rightLegX, -8 + pose.rightLegY, 3, 7, skinDk);
 
@@ -483,9 +492,12 @@ export function drawDragonSprite(
   ctx.fill();
   ctx.restore();
 
+  const wingLift = dragon.state === 'resting' ? Math.sin(animTime * 2) * 0.4 : -Math.cos(dragon.wingPhase) * 3.8;
+  const bodyPitch = dragon.state === 'resting' ? Math.sin(animTime * 1.4) * 0.018 : Math.sin(dragon.wingPhase - 0.5) * 0.055;
   ctx.save();
-  ctx.translate(x, y - alt);
+  ctx.translate(x, y - alt + wingLift);
   ctx.scale(dragon.facingLeft ? -s : s, s);
+  ctx.rotate(bodyPitch);
 
   const bodyCol = dragon.color;
   const accCol = dragon.accentColor;
@@ -520,11 +532,13 @@ export function drawDragonSprite(
   px(ctx, -18, -26, 34, 18, bodyCol);
   px(ctx, -12, -13, 24, 6, accCol);
 
+  const headBob = Math.sin(animTime * (dragon.state === 'resting' ? 1.8 : 4.2) + dragon.generation) * 1.6;
+  const legTuck = alt >= 12 ? 0 : Math.sin(animTime * 4) * 1.2;
   if (alt < 12) {
-    px(ctx, -14, -8, 8, 12, darkCol);
-    px(ctx, 8, -8, 8, 12, darkCol);
-    px(ctx, -13, 2, 7, 3, accCol);
-    px(ctx, 9, 2, 7, 3, accCol);
+    px(ctx, -14 + legTuck * 0.6, -8, 8, 12, darkCol);
+    px(ctx, 8 - legTuck * 0.6, -8, 8, 12, darkCol);
+    px(ctx, -13 + legTuck * 0.6, 2, 7, 3, accCol);
+    px(ctx, 9 - legTuck * 0.6, 2, 7, 3, accCol);
   }
 
   ctx.fillStyle = bodyCol;
@@ -536,14 +550,14 @@ export function drawDragonSprite(
   ctx.closePath();
   ctx.fill();
 
-  px(ctx, 14, -38, 14, 18, bodyCol);
-  px(ctx, 18, -46, 22, 16, darkCol);
-  px(ctx, 20, -44, 18, 12, bodyCol);
-  px(ctx, 18, -54, 4, 10, accCol);
-  px(ctx, 12, -51, 5, 7, accCol);
-  px(ctx, 30, -41, 4, 3, '#fff6a6');
-  px(ctx, 32, -40, 2, 2, '#ff3b30');
-  px(ctx, 28, -34, 12, 4, accCol);
+  px(ctx, 14, -38 + headBob * 0.6, 14, 18, bodyCol);
+  px(ctx, 18, -46 + headBob, 22, 16, darkCol);
+  px(ctx, 20, -44 + headBob, 18, 12, bodyCol);
+  px(ctx, 18, -54 + headBob, 4, 10, accCol);
+  px(ctx, 12, -51 + headBob, 5, 7, accCol);
+  px(ctx, 30, -41 + headBob, 4, 3, '#fff6a6');
+  px(ctx, 32, -40 + headBob, 2, 2, '#ff3b30');
+  px(ctx, 28, -34 + headBob, 12, 4, accCol);
 
   const isBreathing =
     dragon.activeAbility === 'fire_breath' ||

@@ -3,6 +3,9 @@ export interface StorySlide {
   title: string;
   text: string;
   mood: 'dorm' | 'awakening' | 'sigil' | 'vow' | 'revelation';
+  imageKey?: 'guardian' | 'eternity';
+  cameraPreset?: 'push_right' | 'pan_right' | 'zoom_center' | 'pull_back' | 'rise_up';
+  durationMs?: number;
 }
 
 export interface StoryChapter {
@@ -15,33 +18,6 @@ export interface StoryChapter {
   clueTitle: string;
   unlockedStory: string[];
 }
-
-export const PROLOGUE_SLIDES: StorySlide[] = [
-  {
-    speaker: 'Narator · Pukul 02.14',
-    title: 'Bab Terakhir yang Tak Selesai',
-    text: 'Sebagai mahasiswa tingkat akhir, malammu selalu sama: kopi dingin, layar laptop menyala, dan revisi skripsi yang tak kunjung usai. Namun malam itu, monitor mendadak memutih. Sebuah simbol lingkaran retak merayap ke pergelangan tanganmu—lalu ruang kosmu runtuh dalam sunyi.',
-    mood: 'dorm',
-  },
-  {
-    speaker: 'Kamu',
-    title: 'Terbangun di Dunia Asing',
-    text: 'Bau tanah basah dan angin pinus membangunkanmu. Tidak ada deru motor, tidak ada sinyal ponsel. Di sekelilingmu terbentang padang hijau luas, reruntuhan tua, dan desa asing yang disebut Elaria.',
-    mood: 'awakening',
-  },
-  {
-    speaker: 'Bisikan Segel',
-    title: 'Tanda di Pergelangan Tangan',
-    text: 'Tanda retak di tanganmu berdenyut hangat. Luka gores kecil di jarimu menutup dalam hitungan detik. Sebuah suara lirih bergema di benakmu: "Kau bukan tersesat. Kau dipanggil… karena aliran waktu Elaria sedang sekarat."',
-    mood: 'sigil',
-  },
-  {
-    speaker: 'Sumpahmu',
-    title: 'Mencari Alasan & Keabadian',
-    text: '"Aku harus tahu siapa yang menyeretku ke dunia ini—dan bagaimana cara kembali atau melampaui batas fana. Jika Elaria menyimpan rahasia hidup abadi… aku akan menemukannya sampai akhir."',
-    mood: 'vow',
-  },
-];
 
 export const STORY_CHAPTERS: StoryChapter[] = [
   {
@@ -117,20 +93,27 @@ export const ENDING_SLIDES: StorySlide[] = [
     title: 'Akhir Ujian Penjaga',
     text: '"Akhirnya kau tiba, Jiwa dari Dunia Sebrang. Selama ribuan musim aku menunggu seseorang yang tidak hanya mencari kekuatan… melainkan mencari alasan mengapa dunia ini terus berputar."',
     mood: 'revelation',
+    imageKey: 'guardian',
+    cameraPreset: 'zoom_center',
+    durationMs: 9000,
   },
   {
     speaker: 'Gema Elaria',
     title: 'Alasan Kau Dipanggil',
     text: 'Dunia Elaria retak oleh perang faksi, kegelapan malam, dan hilangnya para penjaga lama. Karena itu, Elaria memanggil satu pikiran tajam dari dunia lain—seseorang yang terbiasa bertahan dari malam-malam panjang dan mencari kebenaran di balik teka-teki.',
     mood: 'sigil',
+    cameraPreset: 'push_right',
+    durationMs: 9000,
   },
   {
     speaker: 'Kamu · Sang Abadi',
     title: 'Segel Keabadian Utuh',
     text: 'Simbol retak di pergelangan tanganmu kini bercahaya utuh. Waktu tak lagi mengikatmu. Kau bebas menulis sejarahmu sendiri di Elaria—membangun desa, menaklukkan kerajaan, menjelajahi alam roh dan iblis… untuk selamanya.',
     mood: 'vow',
+    imageKey: 'eternity',
+    cameraPreset: 'rise_up',
+    durationMs: 9500,
   },
 ];
 
-export const STORY_PROLOGUE_KEY = 'elaria_prologue_seen_v1';
 export const STORY_ENDING_KEY = 'elaria_ending_seen_v1';

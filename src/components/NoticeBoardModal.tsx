@@ -10,9 +10,9 @@ import {
   Swords,
   X,
 } from 'lucide-react';
-import { ITEMS } from '../game/constants';
+import { ITEMS, TILE_SIZE } from '../game/constants';
 import type { ElariaEngine } from '../game/engine';
-import type { HudSnapshot } from '../game/types';
+import type { HudSnapshot, ItemId } from '../game/types';
 import { FESTIVAL_OFFERS } from '../game/villageExtras';
 import { EcosystemPanel } from './EcosystemPanel';
 
@@ -30,6 +30,13 @@ export function NoticeBoardModal({
   onClose: () => void;
 }) {
   const [boardTab, setBoardTab] = useState<BoardTab>('ringkasan');
+  const [selectedPlotId, setSelectedPlotId] = useState<string>('');
+  const [selectedShopItem, setSelectedShopItem] = useState<ItemId>('wood');
+  const [shopQty, setShopQty] = useState<number>(3);
+  const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
+  const [tradeItem, setTradeItem] = useState<ItemId>('wood');
+  const [tradeQty, setTradeQty] = useState<number>(4);
+  const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('sell');
   const eco = hud.ecosystem;
   const emp = eco?.empire;
   const bm = eco?.blackMarket;
@@ -633,17 +640,25 @@ export function NoticeBoardModal({
 
                 {/* Karavan Dagang */}
                 <div className="rounded-lg border border-[#4a311f]/30 bg-[#f9f3e6] p-3 text-[10px]">
-                  <div className="mb-1 text-[11px] font-bold text-[#3a2415]">Karavan Dagang</div>
+                  <div className="mb-1 text-[11px] font-bold text-[#3a2415]">Karavan Dagang Desa</div>
                   {hud.villageExtras?.caravan.active ? (
                     <div className="space-y-1 text-[#4f351f]">
+                      <div className="font-bold text-[#2f1c10]">
+                        {hud.villageExtras.caravan.purpose === 'shop_supply'
+                          ? `Kirim Stok Toko → ${hud.villageExtras.caravan.targetLabel ?? 'Toko Ibu Kota'}`
+                          : hud.villageExtras.caravan.purpose === 'inter_settlement'
+                            ? `${hud.villageExtras.caravan.tradeSide === 'buy' ? 'Beli dari' : 'Jual ke'} ${hud.villageExtras.caravan.targetLabel ?? 'Pemukiman'}`
+                            : 'Karavan Dagang Desa'}
+                      </div>
                       <div>
                         Progres: <strong>{Math.round(hud.villageExtras.caravan.progress * 100)}%</strong> · HP:{' '}
-                        <strong>{Math.round(hud.villageExtras.caravan.hp)}</strong>
+                        <strong>{Math.round(hud.villageExtras.caravan.hp)}/{Math.round(hud.villageExtras.caravan.maxHp)}</strong> ·
+                        Guard Desa: <strong>{hud.villageExtras.caravan.guardCount ?? 0}</strong>
                       </div>
                       {hud.villageExtras.caravan.ambushed ? (
-                        <div className="font-bold text-[#b82520]">Disergap bandit! Cepat kawal karavan di jalan!</div>
+                        <div className="font-bold text-[#b82520]">Disergap bandit! Guard desa sedang bertarung — bantu kawal!</div>
                       ) : (
-                        <div>Jalan di dekat karavan untuk bonus +50% emas pengawalan.</div>
+                        <div>Jalan di dekat karavan untuk bonus +50% pengawalan.</div>
                       )}
                     </div>
                   ) : (
@@ -660,6 +675,319 @@ export function NoticeBoardModal({
                   )}
                 </div>
               </div>
+
+              {/* Karavan Pasokan Toko Ibu Kota (Hanya toko yang sudah dibeli/dibuka) */}
+              {(() => {
+                const ownedPlots = (emp?.capitalEconomy?.plots ?? []).filter((p) => p.owned);
+                const bagItems = Array.from(
+                  hud.inventory.reduce((map, s) => {
+                    if (s && s.count > 0) map.set(s.item, (map.get(s.item) ?? 0) + s.count);
+                    return map;
+                  }, new Map<ItemId, number>())
+                );
+                const activePlot = ownedPlots.find((p) => p.id === selectedPlotId) ?? ownedPlots[0];
+                const activeItem: ItemId = bagItems.some(([id]) => id === selectedShopItem)
+                  ? selectedShopItem
+                  : (bagItems[0]?.[0] ?? 'wood');
+                const maxOwned = bagItems.find(([id]) => id === activeItem)?.[1] ?? 0;
+
+                return (
+                  <div className="rounded-lg border border-[#c26d1f]/40 bg-[#fff6ea] p-3 text-[10px]">
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-[#6e3b0c]">Karavan Pasokan Toko Ibu Kota</div>
+                      <span className="rounded bg-[#f5dfc5] px-1.5 py-0.5 text-[9px] font-bold text-[#6e3b0c]">
+                        {ownedPlots.length} Toko Aktif
+                      </span>
+                    </div>
+                    {ownedPlots.length === 0 ? (
+                      <p className="text-[#6e4a2b]">
+                        Kamu belum memiliki toko yang buka. Beli &amp; atur toko langsung di <b>Ibu Kota</b> dulu sebelum bisa mengirim barang lewat karavan.
+                      </p>
+                    ) : bagItems.length === 0 ? (
+                      <p className="text-[#6e4a2b]">Tas kosong — kumpulkan barang dulu untuk dikirim ke tokomu.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[#6e4a2b]">
+                          Kirim stok dari tas ke tokomu menggunakan <b>Karavan Pedagang</b> yang dikawal Guard desa (rawan dihadang bandit!).
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                          <select
+                            value={activePlot?.id ?? ''}
+                            onChange={(e) => setSelectedPlotId(e.target.value)}
+                            className="rounded border border-[#4a311f]/30 bg-white px-2 py-1 text-[10px] font-semibold text-[#3a2415]"
+                          >
+                            {ownedPlots.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} ({p.stock}/{p.maxStock})
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={activeItem}
+                            onChange={(e) => setSelectedShopItem(e.target.value as ItemId)}
+                            className="rounded border border-[#4a311f]/30 bg-white px-2 py-1 text-[10px] font-semibold text-[#3a2415]"
+                          >
+                            {bagItems.map(([id, qty]) => (
+                              <option key={id} value={id}>
+                                {ITEMS[id]?.name ?? id} ({qty})
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={Math.max(1, maxOwned)}
+                            value={Math.min(Math.max(1, shopQty), Math.max(1, maxOwned))}
+                            onChange={(e) => setShopQty(Math.max(1, Number(e.target.value) || 1))}
+                            className="rounded border border-[#4a311f]/30 bg-white px-2 py-1 text-[10px] font-semibold text-[#3a2415]"
+                          />
+                          <button
+                            type="button"
+                            disabled={Boolean(hud.villageExtras?.caravan.active) || !activePlot}
+                            onClick={() => {
+                              if (!activePlot) return;
+                              engine?.dispatchShopSupplyCaravan(
+                                activePlot.id,
+                                activeItem,
+                                Math.min(Math.max(1, shopQty), Math.max(1, maxOwned))
+                              );
+                            }}
+                            className="rounded bg-[#c26d1f] px-2 py-1 font-bold text-white hover:bg-[#9f5616] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Kirim ke Toko
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Karavan Dagang Antar Desa & Suku (Pakai Kas Desa - Syarat Kepala Desa) */}
+              {(() => {
+                const rank = emp?.politics.playerRank ?? 'Rakyat Biasa';
+                const pk = hud.civilization?.playerKingdom;
+                const unlocked = Boolean(pk?.founded && rank !== 'Rakyat Biasa');
+                const targets: {
+                  key: string;
+                  id: string;
+                  name: string;
+                  kindLabel: string;
+                  tx: number;
+                  ty: number;
+                  color: string;
+                  items: ItemId[];
+                  coalitionAllowed: boolean;
+                  statusLabel: string;
+                }[] = [];
+
+                for (const loc of emp?.locations ?? []) {
+                  const civMatch = hud.civilization?.settlements.find(
+                    (cs) => cs.id === loc.id || cs.name.toLowerCase() === loc.name.toLowerCase()
+                  );
+                  const allowed = civMatch
+                    ? civMatch.diplomacy === 'allied' || civMatch.relationScore > 50
+                    : (emp?.villageStatus !== 'rebellious' && (emp?.empireRelation ?? 0) > 50);
+                  targets.push({
+                    key: `emp:${loc.id}`,
+                    id: loc.id,
+                    name: loc.name,
+                    kindLabel: 'Desa/Kota',
+                    tx: loc.mapTx,
+                    ty: loc.mapTy,
+                    color: '#0f766e',
+                    items: loc.specialties.length ? loc.specialties : ['wood', 'stone', 'iron_ore'],
+                    coalitionAllowed: allowed,
+                    statusLabel: allowed ? 'Koalisi' : 'Butuh Diplo > 50',
+                  });
+                }
+                for (const s of eco?.elfCiv?.settlements ?? []) {
+                  if (s.abandoned || s.destroyed) continue;
+                  const allowed = s.diplomacy === 'allied' || s.relationScore > 50;
+                  targets.push({
+                    key: `elf:${s.id}`,
+                    id: s.id,
+                    name: s.name,
+                    kindLabel: s.faction === 'dark_elf' ? 'Dark Elf' : 'High Elf',
+                    tx: s.mapTx,
+                    ty: s.mapTy,
+                    color: s.faction === 'dark_elf' ? '#7c2da8' : '#2e7d63',
+                    items: s.faction === 'dark_elf' ? ['crystal', 'iron_ore', 'medicinal_herb'] : ['jasmine_flower', 'crystal', 'wood'],
+                    coalitionAllowed: allowed,
+                    statusLabel: allowed
+                      ? 'Koalisi'
+                      : s.diplomacy === 'at_war' || s.diplomacy === 'hostile'
+                        ? 'Bermusuhan'
+                        : 'Butuh Diplo > 50',
+                  });
+                }
+                for (const t of eco?.goblinTribes ?? []) {
+                  if (t.abandoned || t.destroyed) continue;
+                  const allowed = t.relationScore > 50;
+                  targets.push({
+                    key: `gob:${t.id}`,
+                    id: t.id,
+                    name: t.name,
+                    kindLabel: 'Goblin',
+                    tx: t.mapTx,
+                    ty: t.mapTy,
+                    color: '#4d7c0f',
+                    items: ['stone', 'wood', 'raw_meat'],
+                    coalitionAllowed: allowed,
+                    statusLabel: allowed
+                      ? 'Koalisi'
+                      : t.disposition === 'aggressive'
+                        ? 'Bermusuhan'
+                        : 'Butuh Diplo > 50',
+                  });
+                }
+                for (const ov of hud.ogreVillageState?.villages ?? []) {
+                  if (ov.defeated || ov.destroyed) continue;
+                  const allowed = !ov.hostileToEmpire && (ov.coalitionActive || ov.playerIsKing || ov.morale > 50);
+                  targets.push({
+                    key: `ogre:${ov.id}`,
+                    id: ov.id,
+                    name: ov.name,
+                    kindLabel: 'Ogre',
+                    tx: Math.round(ov.x / TILE_SIZE),
+                    ty: Math.round(ov.y / TILE_SIZE),
+                    color: '#991b1b',
+                    items: ['iron_ore', 'raw_meat', 'bone'],
+                    coalitionAllowed: allowed,
+                    statusLabel: allowed
+                      ? 'Koalisi'
+                      : ov.hostileToEmpire
+                        ? 'Bermusuhan'
+                        : 'Belum Koalisi',
+                  });
+                }
+
+                const chosen = targets.find((t) => t.key === selectedTargetKey) ?? targets[0];
+                const candidateItems = chosen ? chosen.items : (['wood', 'stone'] as ItemId[]);
+                const activeTradeItem: ItemId = candidateItems.includes(tradeItem) ? tradeItem : candidateItems[0];
+                const regionalPrice = chosen && chosen.key.startsWith('emp:')
+                  ? engine?.getRegionalItemPrice(chosen.id, activeTradeItem)
+                  : null;
+                const macroMult = (emp?.economy.macroIndex ?? 100) / 100;
+                const baseUnit = ITEMS[activeTradeItem]?.sellPrice ?? 12;
+                const unitPrice = Math.max(
+                  2,
+                  Math.round(
+                    tradeSide === 'buy'
+                      ? (regionalPrice?.buyPrice ?? baseUnit * 1.45 * macroMult)
+                      : (regionalPrice?.sellPrice ?? baseUnit * 1.2 * macroMult)
+                  )
+                );
+                const qty = Math.max(1, Math.floor(tradeQty));
+                const totalGold = unitPrice * qty;
+
+                return (
+                  <div className="rounded-lg border border-[#0f766e]/40 bg-[#ecfdf8] p-3 text-[10px]">
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-[#0f514b]">
+                        Karavan Perdagangan Antar Desa &amp; Suku
+                      </div>
+                      <span className="rounded bg-[#c8f0e6] px-1.5 py-0.5 text-[9px] font-bold text-[#0f514b] tabular-nums">
+                        Kas Desa: {pk?.founded ? `${Math.round(pk.treasury)}g` : 'Terkunci'}
+                      </span>
+                    </div>
+                    {!unlocked ? (
+                      <p className="text-[#215953]">
+                        Terkunci — raih pangkat <b>Kepala Desa</b> di tab <b>Kekaisaran</b> lalu dirikan desa milikmu di tab <b>Desa</b> untuk membuka karavan perdagangan antar desa, Elf, Goblin &amp; Ogre menggunakan <b>Kas Desa</b>.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[#215953]">
+                          Hanya desa/suku yang <b>berkoalisi</b> yang bisa bertransaksi (yang bermusuhan diblokir). Pembelian memakai <b>Kas Desa</b>; hasil jual masuk ke Kas Desa.
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <select
+                            value={chosen?.key ?? ''}
+                            onChange={(e) => setSelectedTargetKey(e.target.value)}
+                            className="rounded border border-[#0f766e]/35 bg-white px-2 py-1 text-[10px] font-semibold text-[#134e4a]"
+                          >
+                            {targets.map((t) => (
+                              <option key={t.key} value={t.key}>
+                                [{t.coalitionAllowed ? 'KOALISI' : t.statusLabel.toUpperCase()}] {t.kindLabel} — {t.name}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setTradeSide('sell')}
+                              className={`flex-1 rounded px-2 py-1 font-bold ${
+                                tradeSide === 'sell' ? 'bg-[#0f766e] text-white' : 'border border-[#0f766e]/30 bg-white text-[#0f514b]'
+                              }`}
+                            >
+                              Jual
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTradeSide('buy')}
+                              className={`flex-1 rounded px-2 py-1 font-bold ${
+                                tradeSide === 'buy' ? 'bg-[#1d4ed8] text-white' : 'border border-[#1d4ed8]/30 bg-white text-[#1e3a8a]'
+                              }`}
+                            >
+                              Beli (Kas Desa)
+                            </button>
+                          </div>
+                        </div>
+                        {chosen && !chosen.coalitionAllowed && (
+                          <div className="rounded border border-[#b82520]/40 bg-[#fde8e6] px-2 py-1 text-[10px] font-bold text-[#8c1d18]">
+                            Tidak bisa bertransaksi dengan {chosen.name} ({chosen.statusLabel}). Jalin koalisi/aliansi terlebih dahulu!
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                          <select
+                            value={activeTradeItem}
+                            onChange={(e) => setTradeItem(e.target.value as ItemId)}
+                            className="rounded border border-[#0f766e]/35 bg-white px-2 py-1 text-[10px] font-semibold text-[#134e4a]"
+                          >
+                            {candidateItems.map((id) => (
+                              <option key={id} value={id}>
+                                {ITEMS[id]?.name ?? id}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            value={qty}
+                            onChange={(e) => setTradeQty(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                            className="rounded border border-[#0f766e]/35 bg-white px-2 py-1 text-[10px] font-semibold text-[#134e4a]"
+                          />
+                          <div className="flex items-center justify-center rounded border border-[#0f766e]/20 bg-white/80 px-2 py-1 font-bold text-[#0f514b] tabular-nums">
+                            {unitPrice}g/u · {totalGold}g
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(hud.villageExtras?.caravan.active) || !chosen || !chosen.coalitionAllowed}
+                            onClick={() => {
+                              if (!chosen || !chosen.coalitionAllowed) return;
+                              engine?.dispatchInterSettlementTrade(
+                                chosen.id,
+                                chosen.name,
+                                chosen.tx,
+                                chosen.ty,
+                                activeTradeItem,
+                                qty,
+                                tradeSide,
+                                unitPrice,
+                                chosen.color
+                              );
+                            }}
+                            className="rounded bg-[#0f766e] px-2 py-1 font-bold text-white hover:bg-[#0c5c56] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Kirim Karavan
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <EcosystemPanel hud={hud} engine={engine} />

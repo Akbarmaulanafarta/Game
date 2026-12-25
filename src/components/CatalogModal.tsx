@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Search, Shield, Skull, Wrench, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, Search, Shield, Skull, SlidersHorizontal, Wrench, X } from 'lucide-react';
 import {
-  ACHIEVEMENTS,
   ITEMS,
   MONSTER_DEFS,
-  NPC_SHOP_ITEMS,
-  PROFESSION_SHOP_POOLS,
-  QUESTS,
-  RECIPES,
   getRarityColor,
 } from '../game/constants';
-import { ILLEGAL_GOODS_CATALOG } from '../game/blackMarket';
-import { BLACK_MARKET_EXCLUSIVE_ITEMS } from '../game/livingWorld';
-import { drawSpiritMobPreview, SPIRIT_MONSTER_DEFS, SPIRIT_SHOP_ITEMS } from '../game/spiritRealm';
+import {
+  SOURCE_KIND_LABELS,
+  buildItemCatalogIndex,
+  type ItemSourceEntry,
+  type ItemSourceKind,
+  type WorldOrigin,
+} from '../game/itemSourceIndex';
+import { drawSpiritMobPreview } from '../game/spiritRealm';
 import { drawMonsterSprite, type SpriteAtlas } from '../game/sprites';
 import type {
   BiomeType,
@@ -21,7 +21,6 @@ import type {
   ItemId,
   MonsterDef,
   MonsterKind,
-  VillagerProfession,
 } from '../game/types';
 import { ItemIcon } from './PixelSprite';
 
@@ -33,7 +32,7 @@ interface CatalogModalProps {
 type CatalogTab = 'items' | 'mobs';
 type ItemFilter = 'all' | 'tool' | 'weapon' | 'armor' | 'consumable' | 'seeds' | 'material' | 'misc';
 type MobFilter = 'all' | 'common' | 'night' | 'boss' | 'special';
-type WorldOrigin = 'overworld' | 'spirit_realm' | 'both';
+type SourceFilter = 'all' | ItemSourceKind;
 type WorldFilter = 'all' | WorldOrigin;
 
 const PAGE_SIZE = 30;
@@ -44,30 +43,18 @@ const ORIGIN_META: Record<WorldOrigin, { label: string; bg: string; text: string
   both: { label: 'Keduanya', bg: '#6d28d9', text: '#f3e8ff' },
 };
 
-const SPIRIT_EXCLUSIVE_ITEMS = new Set<ItemId>([
-  'spirit_dust',
-  'ectoplasm',
-  'dark_fur',
-  'ancient_claw',
-  'spirit_flame',
-  'burning_core',
-  'phantom_hair',
-  'white_veil',
-  'spirit_fang',
-  'guardian_pelt',
-  'spirit_crystal',
-  'blood_lotus',
-  'moonflower',
-  'ghost_mushroom',
-  'spirit_root',
-  'eternal_grass',
-  'spirit_seed_pack',
-  'spirit_mustika',
-  'spirit_elixir',
-  'spirit_amulet',
-  'ancient_spirit_key',
-  'prabu_crown',
-]);
+const SOURCE_FILTER_ORDER: SourceFilter[] = [
+  'all',
+  'craft',
+  'shop',
+  'black_market',
+  'drop',
+  'gather',
+  'farm_fish',
+  'quest_event',
+  'spirit',
+  'unobtainable',
+];
 
 function MobSpritePreview({
   id,
@@ -141,26 +128,6 @@ const CATEGORY_LABELS: Record<ItemCategory, string> = {
   misc: 'Khusus',
 };
 
-const STATION_LABEL: Record<string, string> = {
-  hand: 'Tangan',
-  workbench: 'Workbench',
-  furnace: 'Tungku',
-  cooking: 'Masak',
-};
-
-const PROFESSION_LABEL: Record<VillagerProfession, string> = {
-  farmer: 'Petani',
-  blacksmith: 'Pandai Besi',
-  merchant: 'Pedagang',
-  carpenter: 'Tukang Kayu',
-  mason: 'Tukang Batu',
-  builder: 'Pembangun',
-  fisherman: 'Nelayan',
-  miner: 'Penambang',
-  guard: 'Penjaga',
-  cook: 'Koki',
-};
-
 const BIOME_LABEL: Record<BiomeType, string> = {
   meadow: 'Padang Rumput',
   forest: 'Hutan',
@@ -180,29 +147,6 @@ const BIOME_LABEL: Record<BiomeType, string> = {
   ruins: 'Reruntuhan',
   dragon_territory: 'Wilayah Naga',
   secret: 'Zona Secret',
-};
-
-const SPECIAL_ITEM_SOURCES: Partial<Record<ItemId, string>> = {
-  spirit_lantern: 'Hadiah Peri Mitos Putih',
-  mythic_dew_blade: 'Hadiah Peri Mitos Putih',
-  dimension_charm: 'Hadiah Peri Mitos Putih',
-  mythic_seed: 'Hadiah Peri Mitos Putih',
-  demension: 'Hadiah Peri Mitos Putih',
-  ancient_relic: 'Hadiah Rusa Bersinar',
-  imperial_greatsword: 'Hadiah Kaisar',
-  royal_medal: 'Gelar/Hadiah Kekaisaran',
-  sulfur_tar: 'Peti Rumah Terbengkalai / Pasar Gelap',
-  swamp_moss: 'Peti Rumah Terbengkalai / Rawa',
-  bog_lotus: 'Peti Rumah Terbengkalai / Rawa',
-  travelers_compass: 'Hadiah Peri Mitos Putih',
-  exotic_chicken_seed: 'Pasar Gelap',
-  exotic_cow_seed: 'Pasar Gelap',
-  exotic_sheep_seed: 'Pasar Gelap',
-  rusty_key: 'Rumah Terbengkalai (Rak Alat Tua)',
-  old_explorer_compass: 'Rumah Terbengkalai (Rak Alat / Peti Terkunci)',
-  relic_iron_axe: 'Rumah Terbengkalai (Rak Alat Tua)',
-  ancient_mason_belt: 'Rumah Terbengkalai (Peti Terkunci)',
-  aged_stamina_elixir: 'Rumah Terbengkalai (Rak Alat / Peti Terkunci)',
 };
 
 interface SpecialMobEntry {
@@ -438,110 +382,6 @@ const SPECIAL_WORLD_ENTITIES: SpecialMobEntry[] = [
   },
 ];
 
-interface ItemSourceIndex {
-  sourcesByItem: Map<ItemId, string[]>;
-  originByItem: Map<ItemId, WorldOrigin>;
-}
-
-function buildItemSourceIndex(): ItemSourceIndex {
-  const map = new Map<ItemId, Set<string>>();
-  const hasOverworld = new Set<ItemId>();
-  const hasSpirit = new Set<ItemId>(SPIRIT_EXCLUSIVE_ITEMS);
-
-  const add = (id: ItemId, label: string, world: 'overworld' | 'spirit_realm' = 'overworld') => {
-    let set = map.get(id);
-    if (!set) {
-      set = new Set<string>();
-      map.set(id, set);
-    }
-    set.add(label);
-    if (world === 'spirit_realm') hasSpirit.add(id);
-    else hasOverworld.add(id);
-  };
-
-  for (const r of RECIPES) {
-    add(r.result, `Craft (${STATION_LABEL[r.station] ?? r.station})`);
-  }
-
-  for (const id of NPC_SHOP_ITEMS) {
-    add(id, 'Toko Rowan');
-  }
-
-  for (const [prof, pool] of Object.entries(PROFESSION_SHOP_POOLS) as [VillagerProfession, ItemId[]][]) {
-    const pLabel = PROFESSION_LABEL[prof] ?? prof;
-    for (const id of pool) {
-      add(id, `Shop ${pLabel}`);
-    }
-  }
-
-  for (const entry of ILLEGAL_GOODS_CATALOG) {
-    add(entry.itemId, `Pasar Gelap (${entry.basePrice}g)`);
-  }
-  for (const id of BLACK_MARKET_EXCLUSIVE_ITEMS) {
-    add(id, 'Pasar Gelap');
-  }
-
-  for (const mob of Object.values(MONSTER_DEFS)) {
-    for (const d of mob.drops) {
-      add(d.item, `Drop: ${mob.name}`);
-    }
-  }
-
-  for (const entry of SPIRIT_SHOP_ITEMS) {
-    add(
-      entry.item,
-      entry.buyEssence !== undefined ? `Pedagang Arwah (${entry.buyEssence} Essence)` : 'Jual di Pedagang Arwah',
-      'spirit_realm'
-    );
-  }
-
-  for (const smob of Object.values(SPIRIT_MONSTER_DEFS)) {
-    for (const d of smob.dropTable) {
-      add(d.item, `Drop: ${smob.name}`, 'spirit_realm');
-    }
-  }
-
-  for (const q of QUESTS) {
-    for (const r of q.rewardItems) {
-      add(r.item, 'Hadiah Quest');
-    }
-  }
-
-  for (const a of ACHIEVEMENTS) {
-    for (const r of a.rewardItems) {
-      add(r.item, 'Achievement');
-    }
-  }
-
-  for (const [id, note] of Object.entries(SPECIAL_ITEM_SOURCES) as [ItemId, string][]) {
-    add(id, note);
-  }
-
-  const out = new Map<ItemId, string[]>();
-  for (const [k, v] of map.entries()) {
-    out.set(k, Array.from(v));
-  }
-
-  const originByItem = new Map<ItemId, WorldOrigin>();
-  for (const id of Object.keys(ITEMS) as ItemId[]) {
-    const ow = hasOverworld.has(id);
-    const sp = hasSpirit.has(id);
-    originByItem.set(id, ow && sp ? 'both' : sp ? 'spirit_realm' : 'overworld');
-  }
-  return { sourcesByItem: out, originByItem };
-}
-
-function getFallbackSource(def: ItemDef): string {
-  if (def.category === 'resource') return 'Mengumpulkan / menambang / menebang di alam liar';
-  if (def.category === 'seeds') return 'Toko desa / panen / eksplorasi';
-  if (def.category === 'food') return 'Memasak / mencari makan / drop hewan';
-  if (def.category === 'potion') return 'Crafting / toko / peti rumah terbengkalai';
-  if (def.category === 'weapon' || def.category === 'armor' || def.category === 'tool') {
-    return 'Crafting / toko / peti / event khusus';
-  }
-  return 'Eksplorasi dunia / peti / event khusus';
-}
-
 function getItemFunctionLine(def: ItemDef): string {
   const parts: string[] = [];
   if (def.damage) parts.push(`ATK ${def.damage}`);
@@ -591,41 +431,85 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
   const [activeTab, setActiveTab] = useState<CatalogTab>('items');
   const [query, setQuery] = useState('');
   const [itemFilter, setItemFilter] = useState<ItemFilter>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [mobFilter, setMobFilter] = useState<MobFilter>('all');
   const [worldFilter, setWorldFilter] = useState<WorldFilter>('all');
+  const [showFilters, setShowFilters] = useState(false);
   const [itemLimit, setItemLimit] = useState(PAGE_SIZE);
   const [mobLimit, setMobLimit] = useState(PAGE_SIZE);
+  const [expandedSources, setExpandedSources] = useState<Set<ItemId>>(() => new Set());
 
-  // Lazy data indexing: only build the active tab's dataset when opened
+  const activeFilterCount =
+    activeTab === 'items'
+      ? (itemFilter !== 'all' ? 1 : 0) +
+        (sourceFilter !== 'all' ? 1 : 0) +
+        (worldFilter !== 'all' ? 1 : 0)
+      : (mobFilter !== 'all' ? 1 : 0) + (worldFilter !== 'all' ? 1 : 0);
+
+  const resetFilters = () => {
+    setItemFilter('all');
+    setSourceFilter('all');
+    setMobFilter('all');
+    setWorldFilter('all');
+    setItemLimit(PAGE_SIZE);
+    setMobLimit(PAGE_SIZE);
+  };
+
+  const itemCatalogIndex = useMemo(() => buildItemCatalogIndex(), []);
   const allItems = useMemo(
     () => (activeTab === 'items' ? Object.values(ITEMS) : []),
     [activeTab]
   );
-  const itemSourceIndex = useMemo(() => (activeTab === 'items' ? buildItemSourceIndex() : null), [activeTab]);
   const totalItemCount = useMemo(() => Object.keys(ITEMS).length, []);
+  const unobtainableCount = useMemo(() => {
+    let n = 0;
+    for (const info of itemCatalogIndex.values()) {
+      if (!info.hasRealSource) n += 1;
+    }
+    return n;
+  }, [itemCatalogIndex]);
   const totalMobCount = useMemo(() => Object.keys(MONSTER_DEFS).length + SPECIAL_WORLD_ENTITIES.length, []);
+
+  const toggleExpandedSource = (id: ItemId) => {
+    setExpandedSources((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredItems = useMemo(() => {
-    if (activeTab !== 'items' || !itemSourceIndex) return [];
-    const list: { def: ItemDef; sources: string[]; origin: WorldOrigin }[] = [];
+    if (activeTab !== 'items') return [];
+    const list: {
+      def: ItemDef;
+      sources: ItemSourceEntry[];
+      origin: WorldOrigin;
+      hasRealSource: boolean;
+      sellNote?: string;
+    }[] = [];
     for (let i = 0; i < allItems.length; i++) {
       const def = allItems[i];
       if (!def) continue;
       if (!matchesItemFilter(def, itemFilter)) continue;
-      const origin = itemSourceIndex.originByItem.get(def.id) ?? 'overworld';
+      const info = itemCatalogIndex.get(def.id);
+      const origin = info?.origin ?? 'overworld';
       if (worldFilter !== 'all' && origin !== worldFilter) continue;
-      const rawSources = itemSourceIndex.sourcesByItem.get(def.id);
-      const sources = rawSources && rawSources.length > 0 ? rawSources : [getFallbackSource(def)];
+      if (sourceFilter !== 'all' && !(info?.kinds.has(sourceFilter) ?? sourceFilter === 'unobtainable')) continue;
+      const sources = info?.sources ?? [];
+      const hasRealSource = info?.hasRealSource ?? false;
+      const sellNote = info?.sellNote;
       if (normalizedQuery) {
-        const hay = `${def.name ?? def.id} ${def.id} ${def.category ?? ''} ${def.usage ?? ''} ${def.description ?? ''} ${sources.join(' ')} ${ORIGIN_META[origin].label}`.toLowerCase();
+        const srcText = sources.map((s) => s.label).join(' ');
+        const hay = `${def.name ?? def.id} ${def.id} ${def.category ?? ''} ${def.usage ?? ''} ${def.description ?? ''} ${srcText} ${sellNote ?? ''} ${ORIGIN_META[origin].label} ${hasRealSource ? '' : 'belum ada sumber tidak bisa didapat'}`.toLowerCase();
         if (!hay.includes(normalizedQuery)) continue;
       }
-      list.push({ def, sources, origin });
+      list.push({ def, sources, origin, hasRealSource, sellNote });
     }
     return list;
-  }, [activeTab, allItems, itemFilter, worldFilter, itemSourceIndex, normalizedQuery]);
+  }, [activeTab, allItems, itemFilter, sourceFilter, worldFilter, itemCatalogIndex, normalizedQuery]);
 
   const filteredMobs = useMemo(() => {
     if (activeTab !== 'mobs') return [];
@@ -677,189 +561,222 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[55] flex items-center justify-center bg-black/72 p-2.5 sm:p-4"
+      className="fixed inset-0 z-[55] flex items-center justify-center bg-black/72 p-1.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="parchment-panel flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border-2 border-[#4a311f]"
+        className="parchment-panel flex h-[94dvh] max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border-2 border-[#4a311f]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#4a311f]/25 bg-[#e6cea0] px-3 py-2.5 sm:px-4">
-          <div className="flex items-center gap-2 text-[#3a2415]">
+        {/* Compact Header + Tabs (1 row) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#4a311f]/25 bg-[#e6cea0] px-2.5 py-1.5 sm:px-3.5">
+          <div className="flex min-w-0 items-center gap-1.5 text-[#3a2415]">
             <BookOpen className="h-4 w-4 shrink-0" />
             <div className="min-w-0">
-              <div className="font-pixel text-xs leading-tight sm:text-sm">Katalog Elaria</div>
-              <div className="text-[10px] font-medium text-[#6e4c30] tabular-nums">
-                {totalItemCount} Item · {totalMobCount} Mob &amp; Makhluk
+              <div className="font-pixel truncate text-[11px] leading-tight sm:text-xs">Katalog</div>
+              <div className="hidden text-[9.5px] font-medium text-[#6e4c30] tabular-nums sm:block">
+                {totalItemCount - unobtainableCount}/{totalItemCount} item tersedia · {totalMobCount} mob
               </div>
             </div>
           </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('items');
+                setItemLimit(PAGE_SIZE);
+              }}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold ${
+                activeTab === 'items'
+                  ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
+                  : 'border-[#4a311f]/25 bg-[#faf0d8] text-[#3a2415]'
+              }`}
+            >
+              <Wrench className="h-3 w-3 shrink-0" />
+              <span>Item</span>
+              <span className="hidden text-[9.5px] opacity-85 tabular-nums sm:inline">({totalItemCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('mobs');
+                setMobLimit(PAGE_SIZE);
+              }}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold ${
+                activeTab === 'mobs'
+                  ? 'border-[#2f1c10] bg-[#8b3a2b] text-white'
+                  : 'border-[#4a311f]/25 bg-[#faf0d8] text-[#3a2415]'
+              }`}
+            >
+              <Skull className="h-3 w-3 shrink-0" />
+              <span>Mob</span>
+              <span className="hidden text-[9.5px] opacity-85 tabular-nums sm:inline">({totalMobCount})</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#4a311f]/30 bg-[#fbf1da] text-[#3a2415]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#4a311f]/30 bg-[#fbf1da] text-[#3a2415]"
             aria-label="Tutup Katalog"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Main Tabs */}
-        <div className="grid grid-cols-2 gap-1.5 border-b border-[#4a311f]/20 bg-[#efe0bf] px-3 py-2">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('items');
-              setItemLimit(PAGE_SIZE);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-bold ${
-              activeTab === 'items'
-                ? 'border-[#2f1c10] bg-[#4f8c46] text-white'
-                : 'border-[#4a311f]/25 bg-[#faf0d8] text-[#3a2415]'
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5 shrink-0" />
-            <span>Alat &amp; Item</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('mobs');
-              setMobLimit(PAGE_SIZE);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-bold ${
-              activeTab === 'mobs'
-                ? 'border-[#2f1c10] bg-[#8b3a2b] text-white'
-                : 'border-[#4a311f]/25 bg-[#faf0d8] text-[#3a2415]'
-            }`}
-          >
-            <Skull className="h-3.5 w-3.5 shrink-0" />
-            <span>Mob &amp; Makhluk</span>
-          </button>
-        </div>
-
-        {/* Search + Filter Chips */}
-        <div className="space-y-2 border-b border-[#4a311f]/15 bg-[#f7ead0] px-3 py-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#7a5738]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setItemLimit(PAGE_SIZE);
-                setMobLimit(PAGE_SIZE);
-              }}
-              placeholder={
-                activeTab === 'items' ? 'Cari nama alat, item, sumber...' : 'Cari nama mob, zona, drop...'
-              }
-              className="w-full rounded-lg border border-[#4a311f]/30 bg-white py-1.5 pr-8 pl-8 text-xs font-medium text-[#342115] outline-none focus:border-[#4f8c46]"
-            />
-            {query && (
+        {/* Compact Search + Collapsible Filter Toggle */}
+        <div className="shrink-0 space-y-1.5 border-b border-[#4a311f]/15 bg-[#f7ead0] px-2.5 py-1.5 sm:px-3">
+          <div className="flex items-center gap-1.5">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#7a5738]" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setItemLimit(PAGE_SIZE);
+                  setMobLimit(PAGE_SIZE);
+                }}
+                placeholder={
+                  activeTab === 'items' ? 'Cari item, bahan, sumber...' : 'Cari mob, zona, drop...'
+                }
+                className="w-full rounded-md border border-[#4a311f]/30 bg-white py-1 pr-7 pl-8 text-xs font-medium text-[#342115] outline-none focus:border-[#4f8c46]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-[#7a5738]"
+                  aria-label="Hapus pencarian"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold ${
+                showFilters || activeFilterCount > 0
+                  ? 'border-[#2f1c10] bg-[#6b4829] text-[#fff4d6]'
+                  : 'border-[#4a311f]/30 bg-[#efe0bf] text-[#3a2415]'
+              }`}
+              aria-expanded={showFilters}
+            >
+              <SlidersHorizontal className="h-3 w-3 shrink-0" />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded bg-[#fff4d6] px-1 text-[9.5px] font-bold text-[#3a2415] tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            {activeFilterCount > 0 && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-[#7a5738]"
-                aria-label="Hapus pencarian"
+                onClick={resetFilters}
+                className="shrink-0 rounded-md border border-[#8b3a2b]/35 bg-[#fde8e4] px-1.5 py-1 text-[10px] font-bold text-[#8b3a2b]"
+                title="Reset filter"
               >
-                <X className="h-3.5 w-3.5" />
+                Reset
               </button>
             )}
           </div>
 
-          {activeTab === 'items' ? (
-            <div className="flex flex-wrap gap-1">
-              {(
-                [
-                  ['all', 'Semua'],
-                  ['tool', 'Alat'],
-                  ['weapon', 'Senjata'],
-                  ['armor', 'Armor'],
-                  ['consumable', 'Makanan/Ramuan'],
-                  ['seeds', 'Benih'],
-                  ['material', 'Material'],
-                  ['misc', 'Khusus'],
-                ] as [ItemFilter, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setItemFilter(id);
+          {showFilters && (
+            <div className="grid grid-cols-2 gap-1.5 rounded-md border border-[#4a311f]/20 bg-[#efe0bf]/80 p-1.5 sm:grid-cols-3">
+              {activeTab === 'items' ? (
+                <>
+                  <label className="block min-w-0">
+                    <span className="block text-[9px] font-bold text-[#6e4c30]">Kategori</span>
+                    <select
+                      value={itemFilter}
+                      onChange={(e) => {
+                        setItemFilter(e.target.value as ItemFilter);
+                        setItemLimit(PAGE_SIZE);
+                      }}
+                      className="w-full rounded border border-[#4a311f]/30 bg-white px-1.5 py-1 text-[11px] font-semibold text-[#342115] outline-none"
+                    >
+                      <option value="all">Semua Kategori</option>
+                      <option value="tool">Alat</option>
+                      <option value="weapon">Senjata</option>
+                      <option value="armor">Armor</option>
+                      <option value="consumable">Makanan/Ramuan</option>
+                      <option value="seeds">Benih</option>
+                      <option value="material">Material</option>
+                      <option value="misc">Khusus</option>
+                    </select>
+                  </label>
+                  <label className="block min-w-0">
+                    <span className="block text-[9px] font-bold text-[#6e4c30]">Sumber</span>
+                    <select
+                      value={sourceFilter}
+                      onChange={(e) => {
+                        setSourceFilter(e.target.value as SourceFilter);
+                        setItemLimit(PAGE_SIZE);
+                      }}
+                      className="w-full rounded border border-[#4a311f]/30 bg-white px-1.5 py-1 text-[11px] font-semibold text-[#342115] outline-none"
+                    >
+                      {SOURCE_FILTER_ORDER.map((id) => {
+                        if (id === 'unobtainable' && unobtainableCount === 0) return null;
+                        const label =
+                          id === 'all'
+                            ? 'Semua Sumber'
+                            : id === 'unobtainable'
+                              ? `Belum Ada (${unobtainableCount})`
+                              : SOURCE_KIND_LABELS[id];
+                        return (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                </>
+              ) : (
+                <label className="block min-w-0">
+                  <span className="block text-[9px] font-bold text-[#6e4c30]">Tipe Mob</span>
+                  <select
+                    value={mobFilter}
+                    onChange={(e) => {
+                      setMobFilter(e.target.value as MobFilter);
+                      setMobLimit(PAGE_SIZE);
+                    }}
+                    className="w-full rounded border border-[#4a311f]/30 bg-white px-1.5 py-1 text-[11px] font-semibold text-[#342115] outline-none"
+                  >
+                    <option value="all">Semua Tipe</option>
+                    <option value="common">Biasa</option>
+                    <option value="night">Malam</option>
+                    <option value="boss">Boss</option>
+                    <option value="special">Ramah / Event</option>
+                  </select>
+                </label>
+              )}
+              <label className="col-span-2 block min-w-0 sm:col-span-1">
+                <span className="block text-[9px] font-bold text-[#6e4c30]">Dunia</span>
+                <select
+                  value={worldFilter}
+                  onChange={(e) => {
+                    setWorldFilter(e.target.value as WorldFilter);
                     setItemLimit(PAGE_SIZE);
-                  }}
-                  className={`rounded px-2 py-1 text-[10px] font-bold ${
-                    itemFilter === id
-                      ? 'bg-[#6b4829] text-[#fff4d6]'
-                      : 'border border-[#4a311f]/20 bg-[#efe0bf] text-[#4a311f]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {(
-                [
-                  ['all', 'Semua'],
-                  ['common', 'Biasa'],
-                  ['night', 'Malam'],
-                  ['boss', 'Boss'],
-                  ['special', 'Ramah / Event'],
-                ] as [MobFilter, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setMobFilter(id);
                     setMobLimit(PAGE_SIZE);
                   }}
-                  className={`rounded px-2 py-1 text-[10px] font-bold ${
-                    mobFilter === id
-                      ? 'bg-[#6b4829] text-[#fff4d6]'
-                      : 'border border-[#4a311f]/20 bg-[#efe0bf] text-[#4a311f]'
-                  }`}
+                  className="w-full rounded border border-[#4a311f]/30 bg-white px-1.5 py-1 text-[11px] font-semibold text-[#342115] outline-none"
                 >
-                  {label}
-                </button>
-              ))}
+                  <option value="all">Semua Dunia</option>
+                  <option value="overworld">Overworld</option>
+                  <option value="spirit_realm">Spirit Realm</option>
+                  {activeTab === 'items' && <option value="both">Keduanya</option>}
+                </select>
+              </label>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-0.5 text-[10px] font-bold text-[#6e4c30]">Dunia:</span>
-            {(
-              [
-                ['all', 'Semua'],
-                ['overworld', 'Overworld'],
-                ['spirit_realm', 'Spirit Realm'],
-                ...(activeTab === 'items' ? ([['both', 'Keduanya']] as [WorldFilter, string][]) : []),
-              ] as [WorldFilter, string][]
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setWorldFilter(id);
-                  setItemLimit(PAGE_SIZE);
-                  setMobLimit(PAGE_SIZE);
-                }}
-                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                  worldFilter === id
-                    ? 'bg-[#0f766e] text-[#ccfbf1]'
-                    : 'border border-[#4a311f]/20 bg-[#efe0bf] text-[#4a311f]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Lazy Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-3">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">
           {activeTab === 'items' && (
             <div className="space-y-2">
               {filteredItems.length === 0 ? (
@@ -868,47 +785,100 @@ export function CatalogModal({ atlas, onClose }: CatalogModalProps) {
                 </div>
               ) : (
                 <>
-                  <div className="text-[10px] font-semibold text-[#6e4c30] tabular-nums">
-                    Menampilkan {visibleItems.length} dari {filteredItems.length} item
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {visibleItems.map(({ def, sources, origin }) => (
-                      <div
-                        key={def.id}
-                        className="flex items-start gap-2.5 rounded-lg border border-[#4a311f]/25 bg-[#faf0d8] p-2.5"
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-semibold text-[#6e4c30] tabular-nums">
+                    <span>
+                      Menampilkan {visibleItems.length} dari {filteredItems.length} item
+                    </span>
+                    {unobtainableCount > 0 && sourceFilter !== 'unobtainable' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSourceFilter('unobtainable');
+                          setItemLimit(PAGE_SIZE);
+                        }}
+                        className="text-[10px] font-bold text-[#92400e] underline"
                       >
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#4a311f]/25 bg-[#e6d2aa]">
-                          <ItemIcon atlas={atlas} item={def.id} size={26} />
+                        {unobtainableCount} belum ada sumber
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2">
+                    {visibleItems.map(({ def, sources, origin, hasRealSource, sellNote }) => {
+                      const isExpanded = expandedSources.has(def.id);
+                      const visibleSources = isExpanded ? sources : sources.slice(0, 3);
+                      const remaining = sources.length - visibleSources.length;
+                      return (
+                        <div
+                          key={def.id}
+                          className={`flex items-start gap-2 rounded-lg border p-2 ${
+                            hasRealSource
+                              ? 'border-[#4a311f]/25 bg-[#faf0d8]'
+                              : 'border-[#b45309]/55 bg-[#fef6e1]'
+                          }`}
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-[#4a311f]/25 bg-[#e6d2aa] sm:h-9 sm:w-9">
+                            <ItemIcon atlas={atlas} item={def.id} size={24} />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-xs font-bold leading-snug text-[#2f1d11]">{def.name ?? def.id}</span>
+                              <span className="rounded bg-[#6b4829] px-1.5 py-0.5 text-[9px] font-bold text-[#fff4d6]">
+                                {CATEGORY_LABELS[def.category] ?? def.category}
+                              </span>
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                                style={{ backgroundColor: ORIGIN_META[origin].bg, color: ORIGIN_META[origin].text }}
+                              >
+                                {ORIGIN_META[origin].label}
+                              </span>
+                              {!hasRealSource && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-[#b45309] px-1.5 py-0.5 text-[9px] font-bold text-[#fef3c7]">
+                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                  Belum Ada Sumber
+                                </span>
+                              )}
+                              <span
+                                className="text-[9px] font-bold capitalize"
+                                style={{ color: getRarityColor(def.rarity) }}
+                              >
+                                {def.rarity ?? 'common'}
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] leading-snug text-[#4e3420]">
+                              {getItemFunctionLine(def)}
+                            </div>
+                            {hasRealSource ? (
+                              <div className="space-y-0.5 rounded border border-[#4a311f]/12 bg-[#f2e4c4]/70 px-1.5 py-1 text-[10px] leading-snug text-[#5b3d24]">
+                                <div className="font-bold text-[#3f2816]">Cara Dapatkan:</div>
+                                <ul className="list-disc space-y-0.5 pl-3.5">
+                                  {visibleSources.map((s, idx) => (
+                                    <li key={`${def.id}-${idx}`}>{s.label}</li>
+                                  ))}
+                                </ul>
+                                {sources.length > 3 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpandedSource(def.id)}
+                                    className="mt-0.5 text-[9.5px] font-bold text-[#0f766e] underline"
+                                  >
+                                    {isExpanded ? 'Ringkas' : `Lihat ${remaining} sumber lainnya`}
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="rounded border border-[#b45309]/35 bg-[#fdecc8] px-1.5 py-1 text-[10px] leading-snug text-[#92400e]">
+                                Item ini hanya terdaftar di data harga regional (Gurun) dan belum punya drop, resep, atau toko di dalam game.
+                              </div>
+                            )}
+                            {sellNote && (
+                              <div className="text-[9.5px] font-medium text-[#0f766e]">
+                                {sellNote}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className="text-xs font-bold leading-snug text-[#2f1d11]">{def.name ?? def.id}</span>
-                            <span className="rounded bg-[#6b4829] px-1.5 py-0.5 text-[9px] font-bold text-[#fff4d6]">
-                              {CATEGORY_LABELS[def.category] ?? def.category}
-                            </span>
-                            <span
-                              className="rounded px-1.5 py-0.5 text-[9px] font-bold"
-                              style={{ backgroundColor: ORIGIN_META[origin].bg, color: ORIGIN_META[origin].text }}
-                            >
-                              {ORIGIN_META[origin].label}
-                            </span>
-                            <span
-                              className="text-[9px] font-bold capitalize"
-                              style={{ color: getRarityColor(def.rarity) }}
-                            >
-                              {def.rarity ?? 'common'}
-                            </span>
-                          </div>
-                          <div className="text-[10.5px] leading-snug text-[#4e3420]">
-                            {getItemFunctionLine(def)}
-                          </div>
-                          <div className="text-[10px] leading-snug text-[#735032]">
-                            <span className="font-bold">Sumber:</span> {sources.slice(0, 4).join(' · ')}
-                            {sources.length > 4 ? ` (+${sources.length - 4})` : ''}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   {filteredItems.length > visibleItems.length && (
                     <button

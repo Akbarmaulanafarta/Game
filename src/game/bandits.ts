@@ -346,7 +346,13 @@ export function stepBandits(
   playerY: number,
   caravans: RegionalCaravan[],
   cb: BanditStepCallbacks,
-  villagers?: Villager[]
+  villagers?: Villager[],
+  extraCaravan?: {
+    active: boolean;
+    x: number;
+    y: number;
+    onAttack: (bandit: BanditUnit) => boolean; // returns true if caravan was destroyed
+  }
 ): void {
   const baseSpeed = isNight ? 64 : 38;
 
@@ -393,7 +399,8 @@ export function stepBandits(
 
     // 1. Opportunistic priority: execute lone traveling caravan first (even if player is nearby!)
     let targetCaravan: RegionalCaravan | null = null;
-    let bestCarDist = isNight ? 420 : 140;
+    let targetingExtraCaravan = false;
+    let bestCarDist = isNight ? 420 : 165;
     if (!isAggro) {
       for (let ci = 0; ci < caravans.length; ci++) {
         const c = caravans[ci];
@@ -404,6 +411,14 @@ export function stepBandits(
         if (d < bestCarDist) {
           bestCarDist = d;
           targetCaravan = c;
+        }
+      }
+      if (extraCaravan && extraCaravan.active) {
+        const dExtra = Math.hypot(extraCaravan.x - b.x, extraCaravan.y - b.y);
+        if (dExtra < bestCarDist) {
+          bestCarDist = dExtra;
+          targetCaravan = null;
+          targetingExtraCaravan = true;
         }
       }
     }
@@ -431,7 +446,7 @@ export function stepBandits(
     // 1b. Opportunistic villager target (especially outdoor carpenter/mason working near forests/rocks!)
     let targetVillager: Villager | null = null;
     let bestVilDist = isNight ? 240 : 190;
-    if (!isAggro && !targetCaravan && villagers && villagers.length > 0 && cb.onVillagerRaided) {
+    if (!isAggro && !targetCaravan && !targetingExtraCaravan && villagers && villagers.length > 0 && cb.onVillagerRaided) {
       for (let vi = 0; vi < villagers.length; vi++) {
         const vv = villagers[vi];
         if (vv.isIndoors || vv.deathRecorded || vv.marriedToPlayer || vv.profession === 'guard' || vv.hp <= 0) continue;
@@ -477,6 +492,20 @@ export function stepBandits(
         targetCaravan.speedPx = 0;
         // Immediately trigger thin mist around player & Ninja Shadow Step escape if player witnessed raid!
         if (distPlayer <= 250 && !b.aggroToPlayer) {
+          cb.onTriggerPlayerMist?.(playerX, playerY);
+          performBanditShadowStep(b, playerX, playerY, cb.isSolidAt, cb.onSmoke);
+        }
+        continue;
+      }
+    } else if (targetingExtraCaravan && extraCaravan && extraCaravan.active) {
+      goalX = extraCaravan.x;
+      goalY = extraCaravan.y;
+      moveSpeed = 64;
+      movingGoal = true;
+      if (bestCarDist <= 38 && b.atkCd <= 0) {
+        b.atkCd = 1.05;
+        const destroyed = extraCaravan.onAttack(b);
+        if (destroyed && distPlayer <= 250 && !b.aggroToPlayer) {
           cb.onTriggerPlayerMist?.(playerX, playerY);
           performBanditShadowStep(b, playerX, playerY, cb.isSolidAt, cb.onSmoke);
         }

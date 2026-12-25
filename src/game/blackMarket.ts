@@ -863,12 +863,15 @@ export function advanceBlackMarketDay(
   seed: number,
   eco: EcosystemState,
   civ: CivilizationState,
-  villagers: Villager[]
+  villagers: Villager[],
+  worldOpts?: { width: number; height: number; villageTx?: number; villageTy?: number }
 ): {
   routeIncome: number;
   hideoutIncome: number;
   restockedCount: number;
   raidedSiteName: string | null;
+  raidedSiteId: string | null;
+  respawnedSiteNames: string[];
   newCaptive: MarketCaptive | null;
   rumor: string | null;
 } {
@@ -876,13 +879,20 @@ export function advanceBlackMarketDay(
   let hideoutIncome = 0;
   let restockedCount = 0;
   let raidedSiteName: string | null = null;
+  let raidedSiteId: string | null = null;
+  const respawnedSiteNames: string[] = [];
   let newCaptive: MarketCaptive | null = null;
   let rumor: string | null = null;
 
   if (day <= bm.lastDailySimDay) {
-    return { routeIncome, hideoutIncome, restockedCount, raidedSiteName, newCaptive, rumor };
+    return { routeIncome, hideoutIncome, restockedCount, raidedSiteName, raidedSiteId, respawnedSiteNames, newCaptive, rumor };
   }
   bm.lastDailySimDay = day;
+
+  const worldW = worldOpts?.width ?? 256;
+  const worldH = worldOpts?.height ?? 256;
+  const vCx = worldOpts?.villageTx ?? Math.floor(worldW / 2);
+  const vCy = worldOpts?.villageTy ?? Math.floor(worldH / 2);
 
   // 1. Passive income from controlled smuggler trade routes & hideout
   for (const r of bm.network.smugglerRoutes) {
@@ -895,8 +905,50 @@ export function advanceBlackMarketDay(
     hideoutIncome = bm.network.hideoutLevel * 20;
   }
 
-  // 2. Stock rotation every 2 days & demand decay + heat cooling + raid cooldowns
+  // 2. Stock rotation, heat cooling, raid cooldowns & random relocation respawn after >=1 day as ruins
   for (const s of bm.sites) {
+    const isRuinedOrCleaning = s.siteStatus === 'ruined' || s.siteStatus === 'cleaning';
+    if (isRuinedOrCleaning) {
+      const targetRespawn = s.respawnDay ?? (s.ruinedDay !== undefined ? s.ruinedDay + 1 : day);
+      if (day >= targetRespawn) {
+        // Relocate to a new random spot away from old coordinates & village center
+        let newTx = s.mapTx;
+        let newTy = s.mapTy;
+        for (let tries = 0; tries < 28; tries++) {
+          const candTx = clampTile(14 + Math.floor(Math.random() * Math.max(20, worldW - 28)), worldW);
+          const candTy = clampTile(14 + Math.floor(Math.random() * Math.max(20, worldH - 28)), worldH);
+          const farFromOld = Math.hypot(candTx - s.mapTx, candTy - s.mapTy) >= 24;
+          const farFromVillage = Math.hypot(candTx - vCx, candTy - vCy) >= 22;
+          if (farFromOld && farFromVillage) {
+            newTx = candTx;
+            newTy = candTy;
+            break;
+          }
+        }
+        s.mapTx = newTx;
+        s.mapTy = newTy;
+        s.siteStatus = 'active';
+        s.ruinHp = 100;
+        s.cleanupProgress = 0;
+        s.ruinedDay = undefined;
+        s.respawnDay = undefined;
+        s.lastRelocatedDay = day;
+        s.raidedCooldownDays = 0;
+        s.heat = 10;
+        s.merchant.fearfulOfGuards = false;
+        s.merchant.hostile = false;
+        s.discovered = false;
+        s.unlocked = false;
+        const dirNs = newTy < vCy ? 'Utara' : 'Selatan';
+        const dirEw = newTx < vCx ? 'Barat' : 'Timur';
+        s.rumorHint = `${s.name} membangun ulang lapak rahasia baru di arah ${dirNs}-${dirEw} (${newTx}, ${newTy}).`;
+        s.stock = generateRotatingStock(s.id, day, seed + newTx + newTy, s.securityLevel);
+        s.lastRestockDay = day;
+        respawnedSiteNames.push(s.name);
+        rumor = `Rumor: ${s.name} kembali beroperasi di lokasi baru (${dirNs}-${dirEw})!`;
+        continue;
+      }
+    }
     if (s.raidedCooldownDays > 0) {
       s.raidedCooldownDays = Math.max(0, s.raidedCooldownDays - 1);
     }
@@ -905,22 +957,36 @@ export function advanceBlackMarketDay(
     for (const st of s.stock) {
       st.demandMultiplier = Math.round((st.demandMultiplier + (1 - st.demandMultiplier) * 0.35) * 100) / 100;
     }
-    if (day - s.lastRestockDay >= 2 && s.raidedCooldownDays <= 0) {
+    if (day - s.lastRestockDay >= 2 && s.raidedCooldownDays <= 0 && (!s.siteStatus || s.siteStatus === 'active')) {
       s.stock = generateRotatingStock(s.id, day, seed + s.mapTx, s.securityLevel);
       s.lastRestockDay = day;
       restockedCount++;
     }
   }
 
-  // 3. Faction investigation / Black Market raid risk
+  // 3. Faction investigation / Black Market raid risk -> demolishes site into ruins!
   if (day - bm.lastInvestigationDay >= 3) {
-    const exposed = bm.sites.find((s) => s.discovered && s.raidedCooldownDays <= 0 && (s.heat >= 52 || bm.crimeHeat >= 60));
+    const exposed = bm.sites.find(
+      (s) =>
+        s.discovered &&
+        s.raidedCooldownDays <= 0 &&
+        (!s.siteStatus || s.siteStatus === 'active') &&
+        (s.heat >= 52 || bm.crimeHeat >= 60)
+    );
     if (exposed && Math.random() < 0.45) {
       bm.lastInvestigationDay = day;
-      exposed.raidedCooldownDays = 2;
-      exposed.heat = 15;
+      const delayDays = 1 + (Math.random() < 0.45 ? 1 : 0);
+      exposed.siteStatus = 'ruined';
+      exposed.ruinHp = 0;
+      exposed.cleanupProgress = 0;
+      exposed.ruinedDay = day;
+      exposed.respawnDay = day + delayDays;
+      exposed.raidedCooldownDays = delayDays;
+      exposed.heat = 12;
+      exposed.merchant.fearfulOfGuards = true;
       raidedSiteName = exposed.name;
-      rumor = `Penjaga kota menggerebek ${exposed.name}! Pasar ditutup sementara selama 2 hari.`;
+      raidedSiteId = exposed.id;
+      rumor = `Prajurit Kekaisaran menggerebek & menghancurkan ${exposed.name} menjadi puing! Pasar akan pindah setelah ${delayDays} hari.`;
     }
   }
 
@@ -986,7 +1052,7 @@ export function advanceBlackMarketDay(
     if (bm.rumors.length > 8) bm.rumors.length = 8;
   }
 
-  return { routeIncome, hideoutIncome, restockedCount, raidedSiteName, newCaptive, rumor };
+  return { routeIncome, hideoutIncome, restockedCount, raidedSiteName, raidedSiteId, respawnedSiteNames, newCaptive, rumor };
 }
 
 export function getItemSellBasePrice(itemId: ItemId): number {

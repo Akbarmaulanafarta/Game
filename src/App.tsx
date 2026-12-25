@@ -64,7 +64,9 @@ import { WorldNpcModal } from './components/WorldNpcModal';
 import { CapitalShopModal } from './components/CapitalShopModal';
 import { BlackMarketPanel } from './components/BlackMarketPanel';
 import { NoticeBoardModal } from './components/NoticeBoardModal';
+import { RoyalSummitModal } from './components/RoyalSummitModal';
 import { WitchTradeModal } from './components/WitchTradeModal';
+import { getWorldLeaderPositions } from './game/royalSummit';
 import { createInitialMagicState } from './game/magic';
 import { GameMenuModal } from './components/GameMenuModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -75,10 +77,8 @@ import { useHudSettings } from './hooks/useHudSettings';
 import { DEFAULT_APPEARANCE, HOTBAR_SIZE, ITEMS, QUESTS, formatGameTime } from './game/constants';
 import {
   ENDING_SLIDES,
-  PROLOGUE_SLIDES,
   STORY_CHAPTERS,
   STORY_ENDING_KEY,
-  STORY_PROLOGUE_KEY,
   type StoryChapter,
 } from './game/storyline';
 import { ElariaEngine, type ModalTab } from './game/engine';
@@ -347,7 +347,6 @@ export default function App() {
   const [barnModalTab, setBarnModalTab] = useState<'barn' | 'acquire'>('barn');
   const [barnMinimapExpanded, setBarnMinimapExpanded] = useState(false);
   const [storyOverlay, setStoryOverlay] = useState<
-    | { kind: 'prologue' }
     | { kind: 'ending' }
     | { kind: 'chapter'; chapter: StoryChapter }
     | null
@@ -500,6 +499,7 @@ export default function App() {
     Boolean(hud.activeWorldNpc) ||
     Boolean(hud.activeCapitalShop) ||
     Boolean(hud.activeBlackMarketSiteId) ||
+    Boolean(hud.activeRoyalSummitLeaderKey) ||
     Boolean(hud.activeWitchTrade) ||
     Boolean(hud.activeNoticeBoardLandmarkId) ||
     Boolean(hud.pendingTrade) ||
@@ -710,12 +710,10 @@ export default function App() {
                     () => {
                       engineRef.current?.startNewGame();
                       try {
-                        window.localStorage.removeItem(STORY_PROLOGUE_KEY);
                         window.localStorage.removeItem(STORY_ENDING_KEY);
                       } catch {
                         // ignore
                       }
-                      setStoryOverlay({ kind: 'prologue' });
                     }
                   )
                 }
@@ -2666,6 +2664,26 @@ export default function App() {
         </div>
       )}
 
+      {/* Leader Diplomacy & Coalition Modal (home village on any day, or Royal Summit on Day 10, 20, 30, ...) */}
+      {hud.activeRoyalSummitLeaderKey && hud.mode !== 'TITLE' && (() => {
+        const leader = getWorldLeaderPositions(
+          hud.day,
+          hud.ecosystem?.empire,
+          hud.ecosystem,
+          hud.civilization,
+          hud.ogreVillageState
+        ).find((l) => l.key === hud.activeRoyalSummitLeaderKey);
+        if (!leader) return null;
+        return (
+          <RoyalSummitModal
+            leader={leader}
+            playerCoins={hud.coins}
+            engine={engineRef.current}
+            onClose={() => engineRef.current?.closeRoyalSummitModal()}
+          />
+        );
+      })()}
+
       {/* Physical Village Notice Board Modal (opened via USE at guard_post board in village) */}
       {hud.activeNoticeBoardLandmarkId && hud.mode !== 'TITLE' && (
         <NoticeBoardModal
@@ -2769,15 +2787,9 @@ export default function App() {
       {storyOverlay && (
         <StoryIntroModal
           mode={storyOverlay.kind === 'chapter' ? 'chapter' : 'slides'}
-          slides={storyOverlay.kind === 'prologue' ? PROLOGUE_SLIDES : ENDING_SLIDES}
-          headerLabel={
-            storyOverlay.kind === 'prologue'
-              ? 'Prolog · Mahasiswa di Dunia Lain'
-              : 'Epilog · Rahasia Keabadian'
-          }
-          finishLabel={
-            storyOverlay.kind === 'prologue' ? 'Mulai Petualangan' : 'Teruskan Hidup Abadi'
-          }
+          slides={ENDING_SLIDES}
+          headerLabel="Epilog · Rahasia Keabadian"
+          finishLabel="Teruskan Hidup Abadi"
           chapter={storyOverlay.kind === 'chapter' ? storyOverlay.chapter : undefined}
           chapterUnlocked={
             storyOverlay.kind === 'chapter'
@@ -2797,16 +2809,7 @@ export default function App() {
                 ).length
               : 0
           }
-          onClose={() => {
-            if (storyOverlay.kind === 'prologue') {
-              try {
-                window.localStorage.setItem(STORY_PROLOGUE_KEY, '1');
-              } catch {
-                // ignore
-              }
-            }
-            setStoryOverlay(null);
-          }}
+          onClose={() => setStoryOverlay(null)}
         />
       )}
     </div>

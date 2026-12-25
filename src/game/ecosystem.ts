@@ -248,8 +248,8 @@ export function createInitialEcosystem(
       1.15,
       '#2c7a4b',
       '#9ef07a',
-      680,
-      26,
+      3200,
+      44,
       cx - 122 * scale,
       cy - 94 * scale,
       36,
@@ -264,8 +264,8 @@ export function createInitialEcosystem(
       1.28,
       '#696e75',
       '#d49d55',
-      840,
-      30,
+      3800,
+      50,
       cx + 88 * scale,
       cy - 124 * scale,
       40,
@@ -280,8 +280,8 @@ export function createInitialEcosystem(
       1.38,
       '#b8291e',
       '#ffbd42',
-      980,
-      36,
+      4800,
+      62,
       dragonNestPos.tx,
       dragonNestPos.ty,
       46,
@@ -296,8 +296,8 @@ export function createInitialEcosystem(
       1.25,
       '#4696bf',
       '#d4f6ff',
-      860,
-      31,
+      4000,
+      52,
       cx - 118 * scale,
       cy - 134 * scale,
       40,
@@ -312,8 +312,8 @@ export function createInitialEcosystem(
       1.5,
       '#8f6a20',
       '#ffe57f',
-      1250,
-      42,
+      6000,
+      72,
       cx + 128 * scale,
       cy + 120 * scale,
       50,
@@ -328,8 +328,8 @@ export function createInitialEcosystem(
       1.3,
       '#3a2a54',
       '#c77dff',
-      940,
-      35,
+      4400,
+      58,
       cx - 134 * scale,
       cy + 118 * scale,
       42,
@@ -402,7 +402,28 @@ export function normalizeEcosystemState(
       buildings: Math.max(t.buildings || 0, 12),
     })),
     captives: Array.isArray(raw.captives) ? raw.captives.map((c) => ({ ...c })) : [],
-    dragons: raw.dragons.map((d) => ({ ...d })),
+    dragons: raw.dragons.map((d) => {
+      const targetStats: Record<string, { hp: number; dmg: number }> = {
+        dragon_forest: { hp: 3200, dmg: 44 },
+        dragon_mountain: { hp: 3800, dmg: 50 },
+        dragon_ice: { hp: 4000, dmg: 52 },
+        dragon_shadow: { hp: 4400, dmg: 58 },
+        dragon_fire: { hp: 4800, dmg: 62 },
+        dragon_ancient: { hp: 6000, dmg: 72 },
+      };
+      const t = targetStats[d.id];
+      if (t && d.maxHp < t.hp) {
+        const ratio = d.maxHp > 0 ? d.hp / d.maxHp : 1;
+        return {
+          ...d,
+          maxHp: t.hp,
+          hp: d.state === 'dead' ? 0 : Math.max(1, Math.round(t.hp * ratio)),
+          damage: Math.max(d.damage, t.dmg),
+          provoked: Boolean(d.provoked),
+        };
+      }
+      return { ...d, provoked: Boolean(d.provoked) };
+    }),
     events: cleanEvents,
     activeRaidTribeId: raw.activeRaidTribeId ?? null,
     activeDragonDisasterId: raw.activeDragonDisasterId ?? null,
@@ -616,6 +637,7 @@ export function advanceEcosystemDay(
         d.respawnDay = null;
         d.tx = d.nestTx;
         d.ty = d.nestTy;
+        d.provoked = false;
         headline = pushEcoEvent(eco, {
           day,
           kind: 'dragon_sighting',
@@ -629,13 +651,11 @@ export function advanceEcosystemDay(
       continue;
     }
 
-    const distFromVillage = Math.hypot(d.nestTx - cx, d.nestTy - cy);
-    const attackChance = distFromVillage < 150 ? 0.045 : 0.025;
+    // Dragons are strictly territorial: they NEVER raid the village unless provoked by the player!
     if (
+      d.provoked &&
       !eco.activeDragonDisasterId &&
-      day >= 3 &&
-      day - d.lastAttackDay >= 4 &&
-      Math.random() < attackChance
+      day - d.lastAttackDay >= 2
     ) {
       d.state = 'attacking';
       d.targetTx = cx + Math.round((Math.random() - 0.5) * 8);
@@ -646,8 +666,8 @@ export function advanceEcosystemDay(
       headline = pushEcoEvent(eco, {
         day,
         kind: 'dragon_attack',
-        title: `DRAGON ATTACK: ${d.name}!`,
-        detail: `A roaring shadow sweeps toward Elaria Village! Guards sound the alarm!`,
+        title: `BALAS DENDAM NAGA: ${d.name}!`,
+        detail: `Karena wilayahnya diganggu, ${d.name} menyerbu Desa Elaria!`,
         source: 'Sky Alarm',
         tx: cx,
         ty: cy,
@@ -740,8 +760,10 @@ export function stepEcosystemEntities(
 
     if (d.state === 'resting') {
       d.altitude = Math.max(0, d.altitude - dt * 14);
-      if (pDistSq < 14 * 14) {
+      const enterTerr = Math.hypot(playerTx - d.nestTx, playerTy - d.nestTy) <= Math.min(20, d.territoryRadius * 0.55);
+      if (pDistSq < 15 * 15 || enterTerr) {
         d.state = 'attacking';
+        d.provoked = true;
         d.targetTx = playerTx;
         d.targetTy = playerTy;
       } else if (Math.random() < 0.015 * dt) {
@@ -761,6 +783,7 @@ export function stepEcosystemEntities(
       if (dist < 1.8) {
         if (d.state === 'returning') {
           d.state = 'resting';
+          d.provoked = false;
           if (eco.activeDragonDisasterId === d.id) eco.activeDragonDisasterId = null;
         } else {
           d.state = 'returning';
@@ -771,8 +794,10 @@ export function stepEcosystemEntities(
         d.tx += (dx / dist) * speed * dt;
         d.ty += (dy / dist) * speed * dt;
       }
-      if (pDistSq < 14 * 14 && d.state === 'patrolling') {
+      const enterTerr = Math.hypot(playerTx - d.nestTx, playerTy - d.nestTy) <= Math.min(20, d.territoryRadius * 0.55);
+      if ((pDistSq < 15 * 15 || enterTerr) && d.state === 'patrolling') {
         d.state = 'attacking';
+        d.provoked = true;
       }
     } else if (d.state === 'attacking') {
       d.altitude = Math.min(22, d.altitude + dt * 12);
@@ -783,7 +808,8 @@ export function stepEcosystemEntities(
       const dy = goalTy - d.ty;
       const dist = Math.hypot(dx, dy);
       if (dist > 0.2) d.facingLeft = dx < 0;
-      const speed = isDisaster ? 3.2 : 2.9;
+      const enraged = d.hp < d.maxHp * 0.5;
+      const speed = (isDisaster ? 3.2 : 2.9) * (enraged ? 1.18 : 1);
       if (dist > 2.2) {
         d.tx += (dx / dist) * speed * dt;
         d.ty += (dy / dist) * speed * dt;

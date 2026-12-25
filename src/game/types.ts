@@ -1868,6 +1868,9 @@ export interface OgreVillageEntry {
   trainedTroops: number;
   morale: number;
   defeated?: boolean;
+  destroyed?: boolean;
+  destroyedDay?: number;
+  respawnDay?: number;
   rivalryTargets: string[];
   warWins: number;
 }
@@ -2209,6 +2212,15 @@ export interface GoblinTribe {
   raidCooldownDays: number;
   discovered: boolean;
   lastActionDay: number;
+  kingAlive?: boolean;
+  kingSpawned?: boolean;
+  abandoned?: boolean;
+  destroyed?: boolean;
+  destroyedDay?: number;
+  respawnDay?: number;
+  burnHp?: number;
+  burningTimer?: number;
+  slainCount?: number;
 }
 
 export type DragonKind =
@@ -2266,6 +2278,7 @@ export interface DragonEntity {
   respawnDay: number | null;
   generation: number;
   discovered: boolean;
+  provoked?: boolean;
 }
 
 export type EcosystemEventKind =
@@ -2357,6 +2370,15 @@ export interface ElfSettlement {
   hasBlackMarket: boolean;
   hasPrison: boolean;
   raidCooldownDays: number;
+  kingAlive?: boolean;
+  kingSpawned?: boolean;
+  abandoned?: boolean;
+  destroyed?: boolean;
+  destroyedDay?: number;
+  respawnDay?: number;
+  burnHp?: number;
+  burningTimer?: number;
+  slainCount?: number;
 }
 
 export interface ElfCaptive {
@@ -2492,6 +2514,12 @@ export interface BlackMarketSite {
   unlocked: boolean;
   heat: number; // 0-100 exposure risk
   raidedCooldownDays: number;
+  siteStatus?: 'active' | 'raiding' | 'ruined' | 'cleaning';
+  ruinHp?: number;
+  cleanupProgress?: number;
+  ruinedDay?: number;
+  respawnDay?: number;
+  lastRelocatedDay?: number;
   merchant: BlackMarketMerchant;
   stock: BlackMarketStockItem[];
   lastRestockDay: number;
@@ -2803,11 +2831,13 @@ export interface RegionalEconomyState {
   markets: RegionalMarketPrice[];
   caravans: RegionalCaravan[];
   tradeRouteBonus: number;
+  macroIndex?: number;
   scarcityAlerts?: { region: RegionalBiomeKey; itemId: ItemId; supply: number; day: number }[];
 }
 
 export type PoliticalRank =
   | 'Rakyat Biasa'
+  | 'Kepala Desa'
   | 'Warga Terhormat'
   | 'Bangsawan Muda'
   | 'Pejabat Kerajaan'
@@ -2990,7 +3020,8 @@ export interface TargetInfo {
     | 'cursed_witch_hut'
     | 'swamp_trap_pickup'
     | 'free_elf_captive'
-    | 'ask_patrol_help';
+    | 'ask_patrol_help'
+    | 'royal_leader';
   station?: StationType;
   chestId?: string;
   villagerId?: string;
@@ -3006,6 +3037,7 @@ export interface TargetInfo {
   trapId?: string;
   elfSettlementId?: string;
   patrolIndex?: number;
+  royalLeaderKey?: string;
   exitWorldX?: number;
   exitWorldY?: number;
 }
@@ -3185,6 +3217,8 @@ export interface HudSnapshot {
   activeVillager: Villager | null;
   activeWorldNpc: ActiveWorldNpcSnapshot | null;
   activeBlackMarketSiteId?: string | null;
+  activeRoyalSummitLeaderKey?: string | null;
+  isRoyalSummitDay?: boolean;
   activeWitchTrade?: { witchId: string; witchName: string } | null;
   activeNoticeBoardLandmarkId?: string | null;
   noticeBoardContractDoneToday?: boolean;

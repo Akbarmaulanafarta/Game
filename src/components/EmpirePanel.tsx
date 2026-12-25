@@ -25,6 +25,8 @@ import {
 import { getNextPoliticalRank } from '../game/empire';
 import { IMPERIAL_CAREER_TIERS } from '../game/heroSystems';
 import { REGION_LABELS } from '../game/regionalEconomy';
+import { buildMacroEconomySummary } from '../game/economyBridge';
+import { getUnifiedLawSummary } from '../game/lawBridge';
 import { PERSONALITY_COLORS, PERSONALITY_LABELS } from '../game/worldMechanics';
 import { computeCoupRisk } from '../game/worldRealism';
 import type { ElariaEngine } from '../game/engine';
@@ -318,6 +320,25 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                     Wanted: {'★'.repeat(law.wantedLevel)}{'☆'.repeat(5 - law.wantedLevel)} · Investigasi {law.investigationProgress}%
                   </span>
                 </div>
+                {(() => {
+                  const ul = getUnifiedLawSummary({
+                    village: hud.villageSummary,
+                    empire: emp,
+                    blackMarket: hud.ecosystem?.blackMarket,
+                    ecosystem: hud.ecosystem,
+                    civilization: hud.civilization,
+                  });
+                  return (
+                    <div className="mt-1 flex flex-wrap gap-2 text-[9px] text-[#6d2621]">
+                      <span>
+                        Sinkron: Desa ★{ul.villageWanted} · Kekaisaran ★{ul.empireWanted} · Heat {ul.crimeHeat}% · Bounty {ul.bountyGold}g
+                      </span>
+                      <span>
+                        · Tawanan: {ul.activeCaptives} aktif / {ul.resolvedCaptives} selesai
+                      </span>
+                    </div>
+                  );
+                })()}
                 {law.courtVerdict && <div className="text-[9px] font-semibold">Vonis: {law.courtVerdict}</div>}
                 {law.playerPrison.jailed && (
                   <div className="mt-1 space-y-0.5 text-[9px] text-[#7a1d17]">
@@ -705,6 +726,75 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
             );
           })()}
 
+          {(() => {
+            const macro = buildMacroEconomySummary({
+              empire: emp,
+              village: hud.villageSummary,
+              blackMarket: hud.ecosystem?.blackMarket,
+              worldShocks: engine?.getWorldEconomyShocks() ?? {
+                floodIntensity: hud.roadNetwork?.floodIntensity ?? 0,
+                tornadoActive: Boolean(hud.roadNetwork?.tornadoActive),
+                disconnectedVillages: hud.roadNetwork?.disconnectedVillages?.length ?? 0,
+                activeDragonDisaster: Boolean(hud.ecosystem?.activeDragonDisasterId),
+                magicLevel: hud.magic?.level ?? 0,
+                spiritEssence: hud.spiritRealm?.spiritEssence ?? 0,
+                spiritGateUnlocked: Boolean(hud.spiritRealm?.spiritGateUnlocked),
+                spiritBossDefeated: Boolean(hud.spiritRealm?.bossDefeated),
+              },
+            });
+            return (
+              <div className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb] p-2">
+                <div className="mb-1 text-[10px] font-bold text-[#3a2415]">
+                  Koneksi Ekonomi Dunia (Tersinkronisasi)
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[9px] text-[#5c4028] sm:grid-cols-4">
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Ibu Kota</div>
+                    <div className="font-bold tabular-nums">
+                      P {macro.capitalFoodPrice}g · B {macro.capitalMaterialsPrice}g · A {macro.capitalToolsPrice}g
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Indeks Regional</div>
+                    <div className="font-bold tabular-nums">×{macro.regionalAvgRatio.toFixed(2)}</div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Kelangkaan Desa</div>
+                    <div className={`font-bold tabular-nums ${macro.villageShortageCount > 0 ? 'text-[#9c231c]' : 'text-[#266923]'}`}>
+                      {macro.villageShortageCount} item
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Karavan &amp; Perang</div>
+                    <div className="font-bold tabular-nums">
+                      {macro.activeCaravans} aktif · {macro.activeWars} perang
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Kebocoran Gelap</div>
+                    <div className={`font-bold tabular-nums ${macro.smuggleDrainPct > 0 ? 'text-[#9c231c]' : 'text-[#266923]'}`}>
+                      -{macro.smuggleDrainPct}% suplai
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Tekanan Bencana</div>
+                    <div className={`font-bold tabular-nums ${macro.disasterStressPct > 0 ? 'text-[#9c231c]' : 'text-[#266923]'}`}>
+                      {macro.disasterStressPct > 0 ? `+${macro.disasterStressPct}%` : 'Stabil'}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Rantai Makanan</div>
+                    <div className="font-bold tabular-nums">×{macro.foodChainMult.toFixed(2)}</div>
+                  </div>
+                  <div className="rounded border border-[#4a311f]/15 bg-[#f7ebd1] px-2 py-1">
+                    <div className="opacity-75">Pasar Sihir &amp; Roh</div>
+                    <div className="font-bold tabular-nums text-[#5b3486]">×{macro.arcaneDemandMult.toFixed(2)}</div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="flex flex-wrap gap-1.5">
             {emp.locations.map((loc) => (
               <button
@@ -736,6 +826,9 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                 <MapPin className="h-2.5 w-2.5" /> Pin Peta
               </button>
             </div>
+            <div className="mb-2 rounded border border-[#0f766e]/30 bg-[#ecfdf8] px-2 py-1.5 text-[9.5px] text-[#134e4a]">
+              Transaksi antar desa, Elf, Goblin &amp; Ogre dilakukan lewat <b>Karavan Pedagang</b> di <b>Papan Informasi → Aktivitas</b> menggunakan <b>Kas Desa</b> (terbuka saat pangkat <b>Kepala Desa</b> &amp; desa sudah didirikan).
+            </div>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {selectedLoc.specialties.map((itemId) => {
                 const def = ITEMS[itemId];
@@ -748,21 +841,13 @@ export function EmpirePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaE
                         {pr ? `Musim x${pr.seasonMult} · Jarak x${pr.distanceMult} · Perang x${pr.warMult}` : 'Memuat harga...'}
                       </div>
                     </div>
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        onClick={() => engine?.tradeRegionalCommodity(selectedLoc.id, itemId, 'buy')}
-                        className="rounded bg-[#3b6e8c] px-1.5 py-0.5 text-[9px] font-bold text-white"
-                      >
-                        Beli {pr?.buyPrice ?? 0}g
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => engine?.tradeRegionalCommodity(selectedLoc.id, itemId, 'sell')}
-                        className="rounded bg-[#4f8c46] px-1.5 py-0.5 text-[9px] font-bold text-white"
-                      >
-                        Jual {pr?.sellPrice ?? 0}g
-                      </button>
+                    <div className="flex gap-1 text-[9px] font-bold tabular-nums">
+                      <span className="rounded bg-[#3b6e8c]/15 px-1.5 py-0.5 text-[#274d63]">
+                        Beli ~{pr?.buyPrice ?? 0}g
+                      </span>
+                      <span className="rounded bg-[#4f8c46]/15 px-1.5 py-0.5 text-[#2a5c24]">
+                        Jual ~{pr?.sellPrice ?? 0}g
+                      </span>
                     </div>
                   </div>
                 );

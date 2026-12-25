@@ -294,14 +294,24 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
                 <div key={t.id || `tribe-${idx}`} className="rounded-lg border border-[#4a311f]/25 bg-[#fff9eb]/85 p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-pixel text-[11px] text-[#2f1c10]">{t.name}</span>
-                        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${badgeClass}`}>
-                          {t.disposition}
-                        </span>
+                        {t.destroyed ? (
+                          <span className="rounded border border-[#451a1a] bg-[#2a1212] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#fca5a5]">
+                            Hancur
+                          </span>
+                        ) : t.abandoned ? (
+                          <span className="rounded border border-[#c2410c] bg-[#ffedd5] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#9a3412]">
+                            Terbengkalai ({Math.round(t.burnHp ?? 100)} HP)
+                          </span>
+                        ) : (
+                          <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${badgeClass}`}>
+                            {t.disposition}
+                          </span>
+                        )}
                       </div>
                       <div className="mt-0.5 text-[10px] text-[#664930]">
-                        Chief: <b>{t.chiefName}</b> · {t.biome.replace(/_/g, ' ')} · ({t.mapTx}, {t.mapTy})
+                        Chief: <b>{t.chiefName}</b>{t.kingAlive === false ? ' (Gugur)' : ''} · {t.biome.replace(/_/g, ' ')} · ({t.mapTx}, {t.mapTy})
                       </div>
                     </div>
                     <button
@@ -363,6 +373,19 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
                     >
                       Trade Ore (26g)
                     </button>
+                    {t.disposition === 'friendly' && t.relationScore > 50 ? (
+                      <span className="rounded border border-[#15803d]/40 bg-[#dcfce7] px-2 py-1 text-[9.5px] font-bold text-[#14532d]">
+                        ★ Berkoalisi
+                      </span>
+                    ) : t.relationScore > 50 ? (
+                      <span className="rounded border border-[#0f766e]/40 bg-[#ccfbf1] px-2 py-1 text-[9.5px] font-bold text-[#115e59]">
+                        Siap Koalisi · Temui Raja Goblin
+                      </span>
+                    ) : (
+                      <span className="rounded border border-[#4a311f]/25 bg-[#efe3c8] px-2 py-1 text-[9.5px] font-semibold text-[#6b4e32]">
+                        Koalisi: Diplo &gt; 50 &amp; temui Raja
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -664,11 +687,20 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-bold text-[#2b1836]">
-                        {s.name} ({isDark ? 'Dark Elf' : 'High Elf'})
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#2b1836]">
+                        <span>{s.name} ({isDark ? 'Dark Elf' : 'High Elf'})</span>
+                        {s.destroyed ? (
+                          <span className="rounded bg-[#2a1212] px-1.5 py-0.5 text-[8.5px] font-bold uppercase text-[#fca5a5]">
+                            Hancur
+                          </span>
+                        ) : s.abandoned ? (
+                          <span className="rounded bg-[#ffedd5] px-1.5 py-0.5 text-[8.5px] font-bold uppercase text-[#9a3412]">
+                            Terbengkalai ({Math.round(s.burnHp ?? 100)} HP)
+                          </span>
+                        ) : null}
                       </div>
                       <div className="text-[10px] text-[#593c66]">
-                        {s.leaderTitle}: {s.leaderName} · ({s.mapTx}, {s.mapTy})
+                        {s.leaderTitle}: {s.leaderName}{s.kingAlive === false ? ' (Gugur)' : ''} · ({s.mapTx}, {s.mapTy})
                       </div>
                     </div>
                     <button
@@ -699,13 +731,17 @@ export function EcosystemPanel({ hud, engine }: { hud: HudSnapshot; engine: Elar
                       Aid (40g)
                     </button>
                     {s.diplomacy !== 'allied' && (
-                      <button
-                        type="button"
-                        onClick={() => engine?.runElfDiplomacyAction(s.id, 'alliance')}
-                        className="rounded bg-[#fff3cf] px-1.5 py-0.5 text-[9px] font-bold text-[#8a5d10]"
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                          s.relationScore > 50
+                            ? 'bg-[#ccfbf1] text-[#115e59]'
+                            : 'bg-[#efe3c8] text-[#6b4e32]'
+                        }`}
                       >
-                        Ally (60g)
-                      </button>
+                        {s.relationScore > 50
+                          ? 'Siap Koalisi · Temui Raja Elf'
+                          : 'Koalisi: Diplo > 50 & temui Raja Elf'}
+                      </span>
                     )}
                     {s.diplomacy === 'at_war' || s.diplomacy === 'hostile' ? (
                       <button

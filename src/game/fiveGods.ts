@@ -59,8 +59,8 @@ export function createInitialFiveGodsState(): FiveGodsState {
       x: 0,
       y: 0,
       angle: (i / 5) * Math.PI * 2,
-      hp: 999,
-      maxHp: 999,
+      hp: 12000,
+      maxHp: 12000,
     })),
     condemnationArmed: false,
     condemnationActive: false,
@@ -86,10 +86,14 @@ export function normalizeFiveGodsState(raw: Partial<FiveGodsState> | undefined |
         x: 0,
         y: 0,
         angle: (i / 5) * Math.PI * 2,
-        hp: 999,
-        maxHp: 999,
+        hp: 12000,
+        maxHp: 12000,
       };
     }
+    const rawMax = typeof found.maxHp === 'number' && Number.isFinite(found.maxHp) ? Math.max(1, found.maxHp) : 12000;
+    const rawHp = typeof found.hp === 'number' && Number.isFinite(found.hp) ? Math.max(1, found.hp) : rawMax;
+    const nextMax = Math.max(12000, rawMax);
+    const nextHp = rawMax < 12000 ? Math.max(1, Math.round(nextMax * (rawHp / rawMax))) : rawHp;
     return {
       ...def,
       manifested: Boolean(found.manifested),
@@ -97,8 +101,8 @@ export function normalizeFiveGodsState(raw: Partial<FiveGodsState> | undefined |
       x: typeof found.x === 'number' && Number.isFinite(found.x) ? found.x : 0,
       y: typeof found.y === 'number' && Number.isFinite(found.y) ? found.y : 0,
       angle: typeof found.angle === 'number' && Number.isFinite(found.angle) ? found.angle : (i / 5) * Math.PI * 2,
-      hp: typeof found.hp === 'number' && Number.isFinite(found.hp) ? Math.max(1, found.hp) : 999,
-      maxHp: typeof found.maxHp === 'number' && Number.isFinite(found.maxHp) ? Math.max(1, found.maxHp) : 999,
+      hp: nextHp,
+      maxHp: nextMax,
     };
   });
   return {

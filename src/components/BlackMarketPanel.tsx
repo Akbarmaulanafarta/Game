@@ -63,8 +63,17 @@ export function BlackMarketPanel({
     );
   }
 
-  const activeSite =
-    bm.sites.find((s) => s.id === selectedSiteId && s.discovered) ?? discoveredSites[0] ?? bm.sites[0];
+  const isSiteBlocked = (s: NonNullable<typeof bm>['sites'][number] | undefined) =>
+    Boolean(
+      !s ||
+        s.raidedCooldownDays > 0 ||
+        s.siteStatus === 'raiding' ||
+        s.siteStatus === 'ruined' ||
+        s.siteStatus === 'cleaning'
+    );
+  const openDiscoveredSites = discoveredSites.filter((s) => !isSiteBlocked(s));
+  const pickedSite = bm.sites.find((s) => s.id === selectedSiteId && s.discovered && !isSiteBlocked(s));
+  const activeSite = pickedSite ?? openDiscoveredSites[0] ?? null;
   const heldCaptives = bm.captives.filter((c) => c.status === 'held' || c.status === 'escorting');
   const activeWitnesses = bm.witnesses.filter((w) => !w.reported && !w.silenced);
   const net = bm.network;
@@ -174,31 +183,52 @@ export function BlackMarketPanel({
         <div className="flex flex-col gap-2">
           {/* Site selector */}
           <div className="flex flex-wrap gap-1.5">
-            {bm.sites.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                disabled={!s.discovered}
-                onClick={() => setSelectedSiteId(s.id)}
-                className={`rounded-md border px-2 py-1 text-left text-[10px] transition-colors ${
-                  !s.discovered
-                    ? 'cursor-not-allowed border-[#4a311f]/15 bg-[#e6dac3]/50 text-[#8a7158]'
-                    : activeSite.id === s.id
-                      ? 'border-[#3e2159] bg-[#361e4d] text-[#f5ebff]'
-                      : 'border-[#4a311f]/25 bg-[#fff9eb] text-[#3a2415] hover:bg-[#f2e4c7]'
-                }`}
-              >
-                <div className="font-bold">
-                  {s.discovered ? s.name : 'Lokasi Tersembunyi'}
-                </div>
-                <div className="text-[9px] opacity-80">
-                  {s.discovered
-                    ? `${KIND_LABELS[s.kind]} · (${s.mapTx},${s.mapTy})${s.raidedCooldownDays > 0 ? ' · DIGEREBEK' : s.merchant.fearfulOfGuards ? ' · PENJAGA DEKAT' : ''}`
-                    : 'Beli info / jelajahi'}
-                </div>
-              </button>
-            ))}
+            {bm.sites.map((s) => {
+              const blocked = isSiteBlocked(s);
+              const statusTag =
+                s.siteStatus === 'raiding'
+                  ? 'DIGEREBEK'
+                  : s.siteStatus === 'cleaning'
+                    ? 'DIBERSIHKAN'
+                    : s.siteStatus === 'ruined' || s.raidedCooldownDays > 0
+                      ? 'PUING-PUING'
+                      : s.merchant.fearfulOfGuards
+                        ? 'PENJAGA DEKAT'
+                        : '';
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  disabled={!s.discovered || blocked}
+                  onClick={() => {
+                    if (!blocked) setSelectedSiteId(s.id);
+                  }}
+                  className={`rounded-md border px-2 py-1 text-left text-[10px] transition-colors ${
+                    !s.discovered || blocked
+                      ? 'cursor-not-allowed border-[#9c231c]/35 bg-[#f2e2df] text-[#7a3f3a] opacity-80'
+                      : activeSite?.id === s.id
+                        ? 'border-[#3e2159] bg-[#361e4d] text-[#f5ebff]'
+                        : 'border-[#4a311f]/25 bg-[#fff9eb] text-[#3a2415] hover:bg-[#f2e4c7]'
+                  }`}
+                >
+                  <div className="font-bold">
+                    {s.discovered ? s.name : 'Lokasi Tersembunyi'}
+                  </div>
+                  <div className="text-[9px] opacity-85">
+                    {s.discovered
+                      ? `${KIND_LABELS[s.kind]} · (${s.mapTx},${s.mapTy})${statusTag ? ` · ${statusTag}` : ''}`
+                      : 'Beli info / jelajahi'}
+                  </div>
+                </button>
+              );
+            })}
           </div>
+
+          {!activeSite && (
+            <div className="rounded-lg border border-[#9c231c]/40 bg-[#fde8e6] p-3 text-center text-[10.5px] font-semibold text-[#7a1b16]">
+              Tab Pasar Gelap terkunci — seluruh pasar yang diketahui telah digerebek/menjadi puing-puing atau belum ditemukan. Tunggu lebih dari 1 hari agar pasar berpindah ke lokasi acak baru, atau beli info lokasi lain!
+            </div>
+          )}
 
           {activeSite && activeSite.discovered && (
             <div className="rounded-lg border border-[#4a311f]/30 bg-[#fff9eb] p-2.5">

@@ -175,14 +175,26 @@ export function OgrePanel({ hud, engine }: { hud: HudSnapshot; engine: ElariaEng
           {!selected.defeated && (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {!selected.coalitionActive && !selected.playerIsKing && (
-                <button
-                  type="button"
-                  disabled
-                  title="Suku Ogre tidak menerima aliansi. Kunjungi markas mereka dan kalahkan Raja Ogre!"
-                  className="cursor-not-allowed rounded border border-[#2f1c10]/40 bg-[#6b7280]/60 px-2.5 py-1 text-[10px] font-bold text-white/90"
-                >
-                  Kalahkan Raja Dulu
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => engine?.giftRoyalSummitLeader(`ogre:${selected.id}`)}
+                    className="rounded border border-[#b45309] bg-[#fef3c7] px-2.5 py-1 text-[10px] font-bold text-[#78350f] hover:bg-[#fde68a]"
+                  >
+                    Upeti Diplo +12 (30g)
+                  </button>
+                  <span
+                    className={`rounded border px-2.5 py-1 text-[9.5px] font-bold ${
+                      !selected.hostileToEmpire && selected.morale > 50
+                        ? 'border-[#0f766e]/40 bg-[#ccfbf1] text-[#115e59]'
+                        : 'border-[#4a311f]/25 bg-[#efe3c8] text-[#6b4e32]'
+                    }`}
+                  >
+                    {!selected.hostileToEmpire && selected.morale > 50
+                      ? 'Siap Koalisi · Temui Kepala Ogre di desa/Hari 10'
+                      : `Koalisi: Diplo > 50 & temui langsung (kini ${Math.round(selected.hostileToEmpire ? Math.min(20, selected.morale - 40) : selected.morale)})`}
+                  </span>
+                </>
               )}
               {selected.kingAlive && !selected.playerIsKing && (
                 <button

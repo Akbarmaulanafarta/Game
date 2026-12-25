@@ -63,7 +63,7 @@ export function isTradableWorldRole(role: WorldNpcRole): boolean {
 }
 
 /** Profession-specific base inventory pools */
-const ROLE_STOCK_POOLS: Partial<Record<WorldNpcRole, ItemId[]>> = {
+export const ROLE_STOCK_POOLS: Partial<Record<WorldNpcRole, ItemId[]>> = {
   merchant: ['rope', 'torch_kit', 'lamp_kit', 'berry_juice', 'honey', 'medicinal_herb', 'healing_potion', 'corn_bread'],
   wandering_trader: ['desert_spice', 'smuggled_silk', 'sea_salt', 'pearl', 'rare_mineral', 'black_lotus_elixir', 'dungeon_map', 'torch_kit'],
   blacksmith: ['iron_ingot', 'iron_axe', 'iron_pickaxe', 'iron_hoe', 'stone_axe', 'stone_pickaxe', 'coal', 'iron_ore'],

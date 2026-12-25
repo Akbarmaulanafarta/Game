@@ -283,6 +283,7 @@ export function getTargetPriorityTier(action: TargetInfo['actionType']): number 
     case 'black_market':
     case 'white_mythic':
     case 'cursed_witch_trade':
+    case 'royal_leader':
       return 1;
     case 'chest':
     case 'treasure':

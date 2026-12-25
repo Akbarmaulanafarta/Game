@@ -3625,96 +3625,119 @@ export function drawMonsterSprite(
 ): void {
   ctx.save();
   ctx.translate(roundPos ? Math.round(cx) : cx, roundPos ? Math.round(footY) : footY);
-  const hop = Math.abs(Math.sin(phase)) * (kind === 'slime' ? 5 : 2.5);
+  const sinP = Math.sin(phase);
+  const cosP = Math.cos(phase);
+  const hop = Math.abs(sinP) * (kind === 'slime' ? 5.2 : 2.6);
+  const stride = sinP * 2.2;
+  const legLiftA = Math.max(0, sinP) * 1.8;
+  const legLiftB = Math.max(0, -sinP) * 1.8;
+  const shScale = Math.max(0.58, 1 - hop * 0.058);
   const isWin = season === 'Winter';
   const isAut = season === 'Autumn';
-  // Consistent directional soft shadow
-  drawOval(ctx, 2, -1, 10, 4, 'rgba(30, 34, 32, 0.28)');
+  // Dynamic soft shadow scales naturally with jump/float height
+  drawOval(ctx, 2, -1, 10 * shScale, 4 * shScale, `rgba(30, 34, 32, ${(0.28 * shScale).toFixed(2)})`);
+
+  // Subtle gait tilt + recoil knock-tilt when hurt
+  const bodyTilt = hurt ? -0.14 : sinP * (kind === 'slime' ? 0.045 : 0.032);
+  ctx.rotate(bodyTilt);
 
   if (kind === 'slime') {
     const col = hurt ? '#f7f4eb' : isWin ? '#64b0b8' : isAut ? '#8ca854' : '#5bb374';
     const shade = hurt ? '#e2ddd0' : isWin ? '#488891' : isAut ? '#6d853e' : '#418c58';
     const hi = hurt ? '#ffffff' : isWin ? '#b5e6ec' : isAut ? '#cbe094' : '#a6e0b3';
-    drawOval(ctx, 0, -8.5 - hop, 10.2, 8.2, '#324d3a');
-    drawOval(ctx, 0, -8.2 - hop, 9, 7, col);
-    drawOval(ctx, 2, -6 - hop, 6.2, 4.2, shade);
-    drawOval(ctx, -3.5, -11.8 - hop, 3.8, 2.2, hi);
-    drawOval(ctx, -3.2, -8.2 - hop, 1.4, 1.5, '#312620');
-    drawOval(ctx, 3.2, -8.2 - hop, 1.4, 1.5, '#312620');
-    drawOval(ctx, -3.6, -8.8 - hop, 0.6, 0.6, '#fffdf5');
-    drawOval(ctx, 2.8, -8.8 - hop, 0.6, 0.6, '#fffdf5');
+    // Volume-preserving squash (flat on ground) and stretch (mid-air peak)
+    const squash = 1 + (cosP * cosP - 0.5) * 0.24;
+    ctx.save();
+    ctx.translate(0, -hop);
+    ctx.scale(squash, 1 / squash);
+    drawOval(ctx, 0, -8.5, 10.2, 8.2, '#324d3a');
+    drawOval(ctx, 0, -8.2, 9, 7, col);
+    drawOval(ctx, 2, -6, 6.2, 4.2, shade);
+    drawOval(ctx, -3.5, -11.8, 3.8, 2.2, hi);
+    drawOval(ctx, -3.2, -8.2, 1.4, 1.5, '#312620');
+    drawOval(ctx, 3.2, -8.2, 1.4, 1.5, '#312620');
+    drawOval(ctx, -3.6, -8.8, 0.6, 0.6, '#fffdf5');
+    drawOval(ctx, 2.8, -8.8, 0.6, 0.6, '#fffdf5');
+    ctx.restore();
   } else if (kind === 'wild_boar') {
     const col = hurt ? '#f7f4eb' : isWin ? '#7d685c' : '#855c44';
     const hi = hurt ? '#ffffff' : isWin ? '#9a8477' : '#a67a5c';
-    fillRoundRect(ctx, -8.5, -6, 3.6, 6, 1.5, '#593b2a', OUTLINE_WARM, 1);
-    fillRoundRect(ctx, 4.8, -6, 3.6, 6, 1.5, '#593b2a', OUTLINE_WARM, 1);
-    drawOval(ctx, 0, -9 - hop, 11.5, 6.8, OUTLINE_WARM);
-    drawOval(ctx, 0, -9 - hop, 10.2, 5.6, col);
-    drawOval(ctx, -2, -11 - hop, 6.2, 2.8, hi);
+    fillRoundRect(ctx, -8.5 + stride * 0.6, -6 - legLiftA * 0.7, 3.6, 6, 1.5, '#593b2a', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, 4.8 - stride * 0.6, -6 - legLiftB * 0.7, 3.6, 6, 1.5, '#593b2a', OUTLINE_WARM, 1);
+    drawOval(ctx, 0, -9 - hop * 0.7, 11.5, 6.8, OUTLINE_WARM);
+    drawOval(ctx, 0, -9 - hop * 0.7, 10.2, 5.6, col);
+    drawOval(ctx, -2, -11 - hop * 0.7, 6.2, 2.8, hi);
     // Snout & curved tusks
-    drawOval(ctx, 9, -8.5 - hop, 3.6, 2.8, '#c2937c');
-    drawOval(ctx, 9.8, -9.8 - hop, 1.4, 2.5, '#efe6d0');
-    drawOval(ctx, 5.2, -10.8 - hop, 1.3, 1.3, '#30221a');
+    drawOval(ctx, 9, -8.5 - hop * 0.7, 3.6, 2.8, '#c2937c');
+    drawOval(ctx, 9.8, -9.8 - hop * 0.7, 1.4, 2.5, '#efe6d0');
+    drawOval(ctx, 5.2, -10.8 - hop * 0.7, 1.3, 1.3, '#30221a');
   } else if (kind === 'forest_wolf') {
     const col = hurt ? '#f7f4eb' : isWin ? '#8c99a6' : isAut ? '#6e6860' : '#65717d';
     const hi = hurt ? '#ffffff' : isWin ? '#b5c2cf' : '#8c98a3';
-    fillRoundRect(ctx, -8.5, -6, 3.4, 6.5, 1.4, '#46505a', OUTLINE_WARM, 0.9);
-    fillRoundRect(ctx, 5, -6, 3.4, 6.5, 1.4, '#46505a', OUTLINE_WARM, 0.9);
-    drawOval(ctx, 0, -9.5 - hop, 11, 6.2, '#323a42');
-    drawOval(ctx, 0, -9.5 - hop, 9.8, 5, col);
-    drawOval(ctx, -2.2, -11.5 - hop, 6, 2.4, hi);
-    // Pointed wolf ears
+    // Animated bushy wolf tail
+    drawOval(ctx, 11, -11 - hop * 0.6 + sinP * 1.8, 4.2, 2.2, '#46505a');
+    fillRoundRect(ctx, -8.5 - stride * 0.85, -6 - legLiftB * 0.8, 3.4, 6.5, 1.4, '#46505a', OUTLINE_WARM, 0.9);
+    fillRoundRect(ctx, 5 + stride * 0.85, -6 - legLiftA * 0.8, 3.4, 6.5, 1.4, '#46505a', OUTLINE_WARM, 0.9);
+    drawOval(ctx, 0, -9.5 - hop * 0.75, 11, 6.2, '#323a42');
+    drawOval(ctx, 0, -9.5 - hop * 0.75, 9.8, 5, col);
+    drawOval(ctx, -2.2, -11.5 - hop * 0.75, 6, 2.4, hi);
+    // Pointed wolf ears with subtle bob
+    const earBob = sinP * 0.6;
     ctx.fillStyle = col;
     ctx.strokeStyle = '#323a42';
     ctx.lineWidth = 1;
     for (const ex of [-7.5, -2]) {
       ctx.beginPath();
-      ctx.moveTo(ex - 2, -13 - hop);
-      ctx.lineTo(ex, -19.5 - hop);
-      ctx.lineTo(ex + 2.5, -13 - hop);
+      ctx.moveTo(ex - 2, -13 - hop * 0.75);
+      ctx.lineTo(ex, -19.5 - hop * 0.75 + earBob);
+      ctx.lineTo(ex + 2.5, -13 - hop * 0.75);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
-    drawOval(ctx, -5.8, -10.5 - hop, 1.3, 1.3, '#f2cc68');
-    drawOval(ctx, -0.8, -10.5 - hop, 1.3, 1.3, '#f2cc68');
+    drawOval(ctx, -5.8, -10.5 - hop * 0.75, 1.3, 1.3, '#f2cc68');
+    drawOval(ctx, -0.8, -10.5 - hop * 0.75, 1.3, 1.3, '#f2cc68');
   } else if (kind === 'bear') {
     const col = hurt ? '#f7f4eb' : isWin ? '#826b5e' : '#6e4c36';
     const hi = hurt ? '#ffffff' : isWin ? '#a18a7c' : '#946b4e';
-    drawOval(ctx, -9, -22.5 - hop, 3.4, 3.4, col);
-    drawOval(ctx, 9, -22.5 - hop, 3.4, 3.4, col);
-    fillRoundRect(ctx, -11, -7.5, 5.2, 7.5, 2, '#4a3122', OUTLINE_WARM, 1);
-    fillRoundRect(ctx, 5.8, -7.5, 5.2, 7.5, 2, '#4a3122', OUTLINE_WARM, 1);
-    fillRoundRect(ctx, -13.5, -21 - hop, 27, 16, 7.5, col, OUTLINE_WARM, 1.3);
-    drawOval(ctx, -4, -17.5 - hop, 6.5, 3.4, hi);
-    drawOval(ctx, 0, -12.5 - hop, 4.8, 3.2, '#c7a485');
-    drawOval(ctx, 0, -13.5 - hop, 2.2, 1.4, '#362319');
-    drawOval(ctx, -5.2, -16.8 - hop, 1.3, 1.3, '#2d1d14');
-    drawOval(ctx, 5.2, -16.8 - hop, 1.3, 1.3, '#2d1d14');
+    const bSway = sinP * 0.8;
+    drawOval(ctx, -9, -22.5 - hop * 0.6, 3.4, 3.4, col);
+    drawOval(ctx, 9, -22.5 - hop * 0.6, 3.4, 3.4, col);
+    fillRoundRect(ctx, -11 + stride * 0.4, -7.5 - legLiftA * 0.55, 5.2, 7.5, 2, '#4a3122', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, 5.8 - stride * 0.4, -7.5 - legLiftB * 0.55, 5.2, 7.5, 2, '#4a3122', OUTLINE_WARM, 1);
+    fillRoundRect(ctx, -13.5 + bSway * 0.5, -21 - hop * 0.6, 27, 16, 7.5, col, OUTLINE_WARM, 1.3);
+    drawOval(ctx, -4 + bSway * 0.5, -17.5 - hop * 0.6, 6.5, 3.4, hi);
+    drawOval(ctx, bSway, -12.5 - hop * 0.6, 4.8, 3.2, '#c7a485');
+    drawOval(ctx, bSway, -13.5 - hop * 0.6, 2.2, 1.4, '#362319');
+    drawOval(ctx, -5.2 + bSway, -16.8 - hop * 0.6, 1.3, 1.3, '#2d1d14');
+    drawOval(ctx, 5.2 + bSway, -16.8 - hop * 0.6, 1.3, 1.3, '#2d1d14');
   } else if (kind === 'skeleton') {
     const col = hurt ? '#ffffff' : '#e6dfd0';
-    fillRoundRect(ctx, -4.5, -10.5 - hop, 3.2, 9.5, 1.5, col, '#524b42', 0.9);
-    fillRoundRect(ctx, 1.3, -10.5 - hop, 3.2, 9.5, 1.5, col, '#524b42', 0.9);
-    fillRoundRect(ctx, -5.2, -20.5 - hop, 10.4, 11, 3.5, '#595248', '#3c362f', 1.1);
-    fillRoundRect(ctx, -4, -19.2 - hop, 8, 8.2, 2.5, col);
-    drawOval(ctx, 0, -25.5 - hop, 6.6, 5.8, '#3c362f');
-    drawOval(ctx, 0, -25.5 - hop, 5.4, 4.6, col);
-    drawOval(ctx, -2.3, -25.5 - hop, 1.5, 1.6, '#2b251f');
-    drawOval(ctx, 2.3, -25.5 - hop, 1.5, 1.6, '#2b251f');
-    fillRoundRect(ctx, 6.5, -24 - hop, 2.4, 16, 1, '#a9b5bd', '#4a545c', 0.8); // blade
+    const bladeSwing = sinP * 2.2;
+    fillRoundRect(ctx, -4.5 + stride * 0.45, -10.5 - legLiftA, 3.2, 9.5, 1.5, col, '#524b42', 0.9);
+    fillRoundRect(ctx, 1.3 - stride * 0.45, -10.5 - legLiftB, 3.2, 9.5, 1.5, col, '#524b42', 0.9);
+    fillRoundRect(ctx, -5.2, -20.5 - hop * 0.6, 10.4, 11, 3.5, '#595248', '#3c362f', 1.1);
+    fillRoundRect(ctx, -4, -19.2 - hop * 0.6, 8, 8.2, 2.5, col);
+    drawOval(ctx, sinP * 0.5, -25.5 - hop * 0.6, 6.6, 5.8, '#3c362f');
+    drawOval(ctx, sinP * 0.5, -25.5 - hop * 0.6, 5.4, 4.6, col);
+    drawOval(ctx, -2.3 + sinP * 0.5, -25.5 - hop * 0.6, 1.5, 1.6, '#2b251f');
+    drawOval(ctx, 2.3 + sinP * 0.5, -25.5 - hop * 0.6, 1.5, 1.6, '#2b251f');
+    fillRoundRect(ctx, 6.5, -24 - hop * 0.6 + bladeSwing * 0.6, 2.4, 16, 1, '#a9b5bd', '#4a545c', 0.8); // swinging blade
   } else if (kind === 'ruin_guardian') {
     const col = hurt ? '#ffffff' : '#647d77';
     const hi = hurt ? '#ffffff' : '#89a69f';
-    fillRoundRect(ctx, -12, -9, 8, 9, 2.5, '#485a56', OUTLINE_STONE, 1.1);
-    fillRoundRect(ctx, 4, -9, 8, 9, 2.5, '#485a56', OUTLINE_STONE, 1.1);
-    fillRoundRect(ctx, -22, -27 - hop, 7, 19, 3, '#546964', OUTLINE_STONE, 1.1);
-    fillRoundRect(ctx, 15, -27 - hop, 7, 19, 3, '#546964', OUTLINE_STONE, 1.1);
-    fillRoundRect(ctx, -17, -33 - hop, 34, 26, 7, col, OUTLINE_STONE, 1.4);
-    fillRoundRect(ctx, -13, -30 - hop, 14, 9, 4, hi);
-    drawOval(ctx, 0, -18 - hop, 5.2, 5.2, '#5adbc5');
-    drawOval(ctx, -1, -19 - hop, 2.4, 2.4, '#e3fff9');
-    drawOval(ctx, -6, -26.5 - hop, 2.2, 1.8, '#6ef0d9');
-    drawOval(ctx, 6, -26.5 - hop, 2.2, 1.8, '#6ef0d9');
+    const armPump = sinP * 2.4;
+    fillRoundRect(ctx, -12, -9 - legLiftA * 0.5, 8, 9, 2.5, '#485a56', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, 4, -9 - legLiftB * 0.5, 8, 9, 2.5, '#485a56', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, -22, -27 - hop * 0.5 + armPump, 7, 19, 3, '#546964', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, 15, -27 - hop * 0.5 - armPump, 7, 19, 3, '#546964', OUTLINE_STONE, 1.1);
+    fillRoundRect(ctx, -17, -33 - hop * 0.5, 34, 26, 7, col, OUTLINE_STONE, 1.4);
+    fillRoundRect(ctx, -13, -30 - hop * 0.5, 14, 9, 4, hi);
+    const corePulse = 0.88 + Math.abs(sinP) * 0.22;
+    drawOval(ctx, 0, -18 - hop * 0.5, 5.2 * corePulse, 5.2 * corePulse, '#5adbc5');
+    drawOval(ctx, -1, -19 - hop * 0.5, 2.4, 2.4, '#e3fff9');
+    drawOval(ctx, -6, -26.5 - hop * 0.5, 2.2, 1.8, '#6ef0d9');
+    drawOval(ctx, 6, -26.5 - hop * 0.5, 2.2, 1.8, '#6ef0d9');
   } else if (kind === 'wendigo') {
     const col = hurt ? '#ffffff' : '#dce3e6';
     const bone = hurt ? '#ffffff' : '#b8b09c';
@@ -3781,18 +3804,19 @@ export function drawMonsterSprite(
   } else if (kind === 'ancient_demon') {
     const col = hurt ? '#ffffff' : '#4a111c';
     const ember = hurt ? '#fff0c2' : '#ff6e40';
-    drawOval(ctx, 0, -3, 22, 8, 'rgba(40, 6, 12, 0.55)');
-    // Ember wings
-    px(ctx, -32, -44 - hop, 14, 26, '#290910');
-    px(ctx, 18, -44 - hop, 14, 26, '#290910');
-    px(ctx, -29, -40 - hop, 8, 18, '#8c1d2c');
-    px(ctx, 21, -40 - hop, 8, 18, '#8c1d2c');
-    // Massive body
+    const wingFlap = sinP * 5;
+    drawOval(ctx, 0, -3, 22 * shScale, 8 * shScale, 'rgba(40, 6, 12, 0.55)');
+    // Articulated flapping ember wings
+    px(ctx, -32, -44 - hop - wingFlap, 14, 26, '#290910');
+    px(ctx, 18, -44 - hop - wingFlap, 14, 26, '#290910');
+    px(ctx, -29, -40 - hop - wingFlap, 8, 18, '#8c1d2c');
+    px(ctx, 21, -40 - hop - wingFlap, 8, 18, '#8c1d2c');
+    // Massive body with leg stride
     px(ctx, -18, -42 - hop, 36, 32, '#1f070c');
     px(ctx, -15, -39 - hop, 30, 26, col);
-    px(ctx, -12, -10, 8, 10, '#24080e');
-    px(ctx, 4, -10, 8, 10, '#24080e');
-    // Curved horns & glowing core
+    px(ctx, -12, -10 - legLiftA * 0.6, 8, 10, '#24080e');
+    px(ctx, 4, -10 - legLiftB * 0.6, 8, 10, '#24080e');
+    // Curved horns & pulsing glowing core
     px(ctx, -14, -56 - hop, 5, 14, ember);
     px(ctx, 9, -56 - hop, 5, 14, ember);
     px(ctx, -6, -28 - hop, 12, 8, ember);
@@ -3883,24 +3907,28 @@ export function drawStalkerSprite(
 ): void {
   ctx.save();
   ctx.translate(roundPos ? Math.round(cx) : cx, roundPos ? Math.round(footY) : footY);
-  const sway = Math.sin(phase * 2.2) * (behavior === 'telegraph' ? 4 : 2.5);
-  const floatY = Math.sin(phase * 3.1) * 3;
+  const sway = Math.sin(phase * 2.2) * (behavior === 'telegraph' ? 4.2 : 2.6);
+  const floatY = Math.sin(phase * 3.1) * 3.2;
   const col = hurt ? '#6b4d99' : '#08060d';
   const aura = behavior === 'telegraph' ? 'rgba(180, 45, 75, 0.42)' : 'rgba(20, 12, 35, 0.48)';
+  const shPulse = 1 + Math.sin(phase * 3.1) * 0.08;
 
-  // Eerie shadow puddle
-  drawOval(ctx, 0, -2, 13, 5, aura);
+  // Eerie breathing shadow puddle
+  drawOval(ctx, 0, -2, 13 * shPulse, 5 * shPulse, aura);
+  if (hurt) ctx.rotate(-0.12);
+  else ctx.rotate(sway * 0.015);
 
-  // Tall thin silhouette
+  // Tall thin silhouette with opposing stride sway
   px(ctx, -4 + sway * 0.3, -22, 3, 20, col);
   px(ctx, 1 - sway * 0.3, -22, 3, 20, col);
   px(ctx, -5 + sway * 0.5, -52 + floatY, 10, 32, col);
-  // Elongated arms
-  const armDrop = behavior === 'telegraph' ? -10 : 6;
-  px(ctx, -10 + sway * 0.7, -48 + floatY, 4, 28 + armDrop, col);
-  px(ctx, 6 + sway * 0.7, -48 + floatY, 4, 28 + armDrop, col);
-  // Narrow hunched head
-  drawOval(ctx, sway * 0.8, -58 + floatY, 6, 8, col);
+  // Elongated swinging arms (raise sharply during telegraph!)
+  const armDrop = behavior === 'telegraph' ? -12 : 6;
+  const armSwing = Math.sin(phase * 2.2 - 0.5) * 2.5;
+  px(ctx, -10 + sway * 0.7 - armSwing * 0.4, -48 + floatY + armSwing * 0.5, 4, 28 + armDrop, col);
+  px(ctx, 6 + sway * 0.7 + armSwing * 0.4, -48 + floatY - armSwing * 0.5, 4, 28 + armDrop, col);
+  // Narrow hunched head tilted slightly toward movement
+  drawOval(ctx, sway * 0.85, -58 + floatY, 6, 8, col);
 
   // Faint glowing eyes (flare crimson/white on telegraph!)
   const eyeCol = behavior === 'telegraph' ? '#ff4a6b' : behavior === 'distracted' ? '#b88cff' : '#e0f0ff';
@@ -4449,65 +4477,85 @@ export function drawAnimalSprite(
     px(ctx, 5, -7 - s * 0.5, 5, 4, col);
     px(ctx, 8, -6 - s * 0.5, 1, 1, '#f0c441');
   } else if (kind === 'rabbit') {
-    px(ctx, -6, -2, 12, 4, 'rgba(15, 22, 18, 0.26)');
-    drawOval(ctx, 0, -6 - hop, 6, 4.8, col);
-    px(ctx, -5, -7 - hop, 3, 3, '#f7f2e8'); // fluffy tail
-    px(ctx, -2, -14 - hop, 2.5, 6, col);
-    px(ctx, 2, -14 - hop, 2.5, 6, colHi);
-    px(ctx, -1, -13 - hop, 1, 4, '#d9a7a7');
-    px(ctx, 3, -13 - hop, 1, 4, '#d9a7a7');
-    px(ctx, 3, -7 - hop, 1.5, 1.5, '#261b16');
-    px(ctx, 5, -6 - hop, 1, 1, '#d98a8a');
+    const rSh = Math.max(0.58, 1 - hop * 0.08);
+    const rSq = resting ? 1 : 1 + (Math.cos(phase) * Math.cos(phase) - 0.5) * 0.22;
+    const earFlop = resting ? Math.sin(phase * 0.5) * 0.6 : Math.sin(phase * 1.8) * 1.2;
+    px(ctx, -6 * rSh, -2, 12 * rSh, 4 * rSh, 'rgba(15, 22, 18, 0.26)');
+    ctx.save();
+    ctx.translate(0, -hop);
+    ctx.scale(rSq, 1 / rSq);
+    drawOval(ctx, 0, -6, 6, 4.8, col);
+    px(ctx, -5, -7, 3, 3, '#f7f2e8'); // fluffy tail
+    px(ctx, -2 - earFlop * 0.4, -14, 2.5, 6, col);
+    px(ctx, 2 - earFlop * 0.4, -14, 2.5, 6, colHi);
+    px(ctx, -1 - earFlop * 0.4, -13, 1, 4, '#d9a7a7');
+    px(ctx, 3 - earFlop * 0.4, -13, 1, 4, '#d9a7a7');
+    px(ctx, 3, -7, 1.5, 1.5, '#261b16');
+    px(ctx, 5, -6, 1, 1, '#d98a8a');
+    ctx.restore();
   } else if (kind === 'chicken') {
-    px(ctx, -5, -2, 10, 4, 'rgba(15, 22, 18, 0.26)');
-    drawOval(ctx, 0, -7 - hop, 6, 5, col);
-    drawOval(ctx, -1, -7 - hop, 4, 3, colDk); // wing shade
-    px(ctx, 3, -12 - hop, 3, 3, '#e63946'); // comb
-    px(ctx, 5, -9 - hop, 3, 2, '#f4a261'); // beak
-    px(ctx, 3, -10 - hop, 1, 1, '#1c120b');
-    px(ctx, -2, -3, 1.5, 3, '#d98a36');
-    px(ctx, 2, -3, 1.5, 3, '#d98a36');
+    const cStride = resting ? 0 : Math.sin(phase * 1.4) * 1.4;
+    const cPeck = state === 'graze' ? Math.max(0, Math.sin(phase * 1.2)) * 2.5 : 0;
+    const cSh = Math.max(0.65, 1 - hop * 0.08);
+    px(ctx, -5 * cSh, -2, 10 * cSh, 4 * cSh, 'rgba(15, 22, 18, 0.26)');
+    px(ctx, -2 + cStride * 0.6, -3 - Math.max(0, cStride) * 0.6, 1.5, 3, '#d98a36');
+    px(ctx, 2 - cStride * 0.6, -3 - Math.max(0, -cStride) * 0.6, 1.5, 3, '#d98a36');
+    drawOval(ctx, 0, -7 - hop + cPeck * 0.35, 6, 5, col);
+    drawOval(ctx, -1, -7 - hop + cPeck * 0.35 - (resting ? 0 : Math.abs(cStride) * 0.3), 4, 3, colDk); // wing flutter
+    px(ctx, 3, -12 - hop + cPeck, 3, 3, '#e63946'); // comb
+    px(ctx, 5, -9 - hop + cPeck, 3, 2, '#f4a261'); // beak
+    px(ctx, 3, -10 - hop + cPeck, 1, 1, '#1c120b');
   } else if (kind === 'wild_cow') {
-    // Smooth illustrated wild cow / swamp buffalo-cow
+    // Smooth illustrated wild cow with real walking stride & breathing
+    const cBreath = resting ? Math.sin(phase * 0.6) * 0.45 : 0;
+    const cStride = resting ? 0 : Math.sin(phase) * 2.0;
+    const cLiftA = resting ? 0 : Math.max(0, Math.sin(phase)) * 1.4;
+    const cLiftB = resting ? 0 : Math.max(0, -Math.sin(phase)) * 1.4;
     ctx.fillStyle = 'rgba(24, 30, 24, 0.28)';
     ctx.beginPath();
     ctx.ellipse(1, 0, 13, 4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#432e22';
     ctx.lineWidth = 1.1;
-    // Legs
+    // Articulated legs
     ctx.fillStyle = '#4e3b30';
     ctx.beginPath();
-    ctx.roundRect(-9, -6, 3.2, 6.5, 1.2);
-    ctx.roundRect(5, -6, 3.2, 6.5, 1.2);
+    ctx.roundRect(-9 + cStride * 0.65, -6 - cLiftA, 3.2, 6.5, 1.2);
+    ctx.roundRect(5 - cStride * 0.65, -6 - cLiftB, 3.2, 6.5, 1.2);
     ctx.fill();
     // Rounded body
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.roundRect(-12, -19 - hop, 23, 14, 5.5);
+    ctx.roundRect(-12, -19 - hop * 0.5 + cBreath, 23, 14, 5.5);
     ctx.fill();
     ctx.stroke();
     // Patches
     ctx.fillStyle = colDk;
     ctx.beginPath();
-    ctx.ellipse(-5, -14 - hop, 4, 3, 0.2, 0, Math.PI * 2);
-    ctx.ellipse(4, -12 - hop, 3.2, 2.4, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(-5, -14 - hop * 0.5 + cBreath, 4, 3, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(4, -12 - hop * 0.5 + cBreath, 3.2, 2.4, -0.3, 0, Math.PI * 2);
     ctx.fill();
-    // Head + horns
+    // Head + subtle grazing dip + horns
+    const grazeDip = state === 'graze' ? Math.max(0, Math.sin(phase * 0.9)) * 2.5 : 0;
     ctx.fillStyle = colHi;
     ctx.beginPath();
-    ctx.roundRect(8, -17 - hop, 8.2, 7.6, 3);
+    ctx.roundRect(8, -17 - hop * 0.5 + grazeDip, 8.2, 7.6, 3);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#e6decb';
-    ctx.fillRect(10, -20.5 - hop, 1.8, 3.5);
-    ctx.fillRect(13.5, -20.5 - hop, 1.8, 3.5);
+    ctx.fillRect(10, -20.5 - hop * 0.5 + grazeDip, 1.8, 3.5);
+    ctx.fillRect(13.5, -20.5 - hop * 0.5 + grazeDip, 1.8, 3.5);
     ctx.fillStyle = '#241812';
     ctx.beginPath();
-    ctx.arc(12.2, -14 - hop, 1.05, 0, Math.PI * 2);
+    ctx.arc(12.2, -14 - hop * 0.5 + grazeDip, 1.05, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'wild_sheep') {
-    // Smooth illustrated wild sheep / hardy swamp sheep
+    // Smooth illustrated wild sheep with walking stride & grazing dip
+    const sBreath = resting ? Math.sin(phase * 0.65) * 0.4 : 0;
+    const sStride = resting ? 0 : Math.sin(phase) * 1.7;
+    const sLiftA = resting ? 0 : Math.max(0, Math.sin(phase)) * 1.2;
+    const sLiftB = resting ? 0 : Math.max(0, -Math.sin(phase)) * 1.2;
+    const grazeDip = state === 'graze' ? Math.max(0, Math.sin(phase * 1.1)) * 2.2 : 0;
     ctx.fillStyle = 'rgba(24, 30, 24, 0.25)';
     ctx.beginPath();
     ctx.ellipse(1, 0, 11, 3.4, 0, 0, Math.PI * 2);
@@ -4516,53 +4564,57 @@ export function drawAnimalSprite(
     ctx.lineWidth = 1.05;
     ctx.fillStyle = '#4c545e';
     ctx.beginPath();
-    ctx.roundRect(-6.5, -5.5, 2.8, 6, 1.2);
-    ctx.roundRect(3.2, -5.5, 2.8, 6, 1.2);
+    ctx.roundRect(-6.5 + sStride * 0.6, -5.5 - sLiftA, 2.8, 6, 1.2);
+    ctx.roundRect(3.2 - sStride * 0.6, -5.5 - sLiftB, 2.8, 6, 1.2);
     ctx.fill();
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.ellipse(0, -11.5 - hop, 10.6, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -11.5 - hop * 0.6 + sBreath, 10.6, 8, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = colDk;
     ctx.beginPath();
-    ctx.ellipse(2, -9.2 - hop, 7.2, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(2, -9.2 - hop * 0.6 + sBreath, 7.2, 4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#535e6b';
     ctx.beginPath();
-    ctx.ellipse(9.4, -12.4 - hop, 4.3, 3.8, 0.15, 0, Math.PI * 2);
+    ctx.ellipse(9.4, -12.4 - hop * 0.6 + grazeDip, 4.3, 3.8, 0.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#faf6ed';
     ctx.beginPath();
-    ctx.arc(10.5, -13.1 - hop, 0.9, 0, Math.PI * 2);
+    ctx.arc(10.5, -13.1 - hop * 0.6 + grazeDip, 0.9, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'deer') {
-    // Graceful Stardew-proportioned forest deer (~22px wide, ~32px tall)
+    // Graceful Stardew-proportioned forest deer with articulated 4-leg stride & neck bob
     const restDrop = resting ? 5 : 0;
+    const dStride = resting ? 0 : Math.sin(phase * 1.25) * 2.4;
+    const dLiftA = resting ? 0 : Math.max(0, Math.sin(phase * 1.25)) * 1.8;
+    const dLiftB = resting ? 0 : Math.max(0, -Math.sin(phase * 1.25)) * 1.8;
+    const neckSway = resting ? Math.sin(phase * 0.6) * 0.5 : Math.sin(phase * 1.25 - 0.4) * 1.0;
     px(ctx, -12, -3, 24, 5, 'rgba(15, 22, 18, 0.3)');
     if (!resting) {
-      px(ctx, -9, -9, 2.5, 9, '#5c3c22');
-      px(ctx, -5, -8, 2, 8, '#4a301b');
-      px(ctx, 5, -9, 2.5, 9, '#5c3c22');
-      px(ctx, 8, -8, 2, 8, '#4a301b');
+      px(ctx, -9 + dStride * 0.75, -9 - dLiftA, 2.5, 9, '#5c3c22');
+      px(ctx, -5 - dStride * 0.75, -8 - dLiftB, 2, 8, '#4a301b');
+      px(ctx, 5 - dStride * 0.75, -9 - dLiftB, 2.5, 9, '#5c3c22');
+      px(ctx, 8 + dStride * 0.75, -8 - dLiftA, 2, 8, '#4a301b');
     }
     drawOval(ctx, 0, -14 - hop + restDrop, 11, 6.2, col);
     px(ctx, -7, -17 - hop + restDrop, 14, 2, colHi);
-    px(ctx, -12, -16 - hop + restDrop, 3, 4, '#f2e8d5'); // white tail
+    px(ctx, -12, -16 - hop + restDrop + Math.sin(phase * 2) * 0.8, 3, 4, '#f2e8d5'); // white tail twitch
     // Soft spotted flank
     px(ctx, -4, -15 - hop + restDrop, 2, 2, '#f0d7b4');
     px(ctx, 1, -14 - hop + restDrop, 2, 2, '#f0d7b4');
-    // Neck & head
-    px(ctx, 6, -25 - hop + restDrop, 6, 11, col);
-    px(ctx, 7, -26 - hop + restDrop, 7, 6, col);
-    px(ctx, 13, -23 - hop + restDrop, 2, 2, '#24160e'); // nose
-    px(ctx, 10, -24 - hop + restDrop, 1.5, 1.5, '#1c120b'); // eye
-    px(ctx, 6, -29 - hop + restDrop, 2, 4, colDk); // ear
+    // Neck & head swaying naturally with gait
+    px(ctx, 6 + neckSway * 0.5, -25 - hop + restDrop, 6, 11, col);
+    px(ctx, 7 + neckSway, -26 - hop + restDrop, 7, 6, col);
+    px(ctx, 13 + neckSway, -23 - hop + restDrop, 2, 2, '#24160e'); // nose
+    px(ctx, 10 + neckSway, -24 - hop + restDrop, 1.5, 1.5, '#1c120b'); // eye
+    px(ctx, 6 + neckSway, -29 - hop + restDrop, 2, 4, colDk); // ear
     // Antlers
-    px(ctx, 8, -32 - hop + restDrop, 2, 6, '#47301e');
-    px(ctx, 6, -34 - hop + restDrop, 2, 3, '#47301e');
-    px(ctx, 11, -33 - hop + restDrop, 2, 4, '#47301e');
+    px(ctx, 8 + neckSway, -32 - hop + restDrop, 2, 6, '#47301e');
+    px(ctx, 6 + neckSway, -34 - hop + restDrop, 2, 3, '#47301e');
+    px(ctx, 11 + neckSway, -33 - hop + restDrop, 2, 4, '#47301e');
   } else if (kind === 'crocodile') {
     // Tropical estuarine crocodile (buaya muara) — semi-aquatic ambush apex predator
     const wag = Math.sin(phase * (state === 'stalk' ? 2.4 : 1.1)) * 2.2;
@@ -4670,12 +4722,15 @@ export function drawAnimalSprite(
     px(ctx, 14, -16 - hop * 0.6 + crouch, 1.6, 1.6, '#ffda4f');
     px(ctx, 16, -14 - hop * 0.6 + crouch, 1.5, 1.5, '#1f140d');
   } else if (kind === 'boar') {
-    // Stocky tropical wild boar (babi hutan)
+    // Stocky tropical wild boar with real trotting legs
+    const bStr = resting ? 0 : Math.sin(phase * 1.4) * 1.8;
+    const bLA = resting ? 0 : Math.max(0, Math.sin(phase * 1.4)) * 1.4;
+    const bLB = resting ? 0 : Math.max(0, -Math.sin(phase * 1.4)) * 1.4;
     px(ctx, -10, -2, 20, 4, 'rgba(18, 20, 14, 0.28)');
     if (!resting) {
-      px(ctx, -7, -6, 2.5, 6, '#36271f');
-      px(ctx, -2, -5, 2.5, 5, '#2b1e18');
-      px(ctx, 4, -6, 2.5, 6, '#36271f');
+      px(ctx, -7 + bStr * 0.65, -6 - bLA, 2.5, 6, '#36271f');
+      px(ctx, -2 - bStr * 0.65, -5 - bLB, 2.5, 5, '#2b1e18');
+      px(ctx, 4 - bStr * 0.65, -6 - bLB, 2.5, 6, '#36271f');
     }
     drawOval(ctx, 0, -9 - hop * 0.7, 9.5, 6, col);
     px(ctx, -6, -15 - hop * 0.7, 10, 2, colDk); // bristle crest
@@ -4836,6 +4891,27 @@ function getCachedSlashArcs(): HTMLCanvasElement[] {
 
 function getToolMetalColors(itemId: ItemId | null | undefined, kind: string): { main: string; hi: string; shade: string; handle: string } {
   const id = itemId ?? '';
+  if (id.includes('banaspati') || id.includes('dragon') || id.includes('ember') || id.includes('fire')) {
+    return { main: '#f97316', hi: '#fef08a', shade: '#9a3412', handle: '#451a03' };
+  }
+  if (id.includes('imperial')) {
+    return { main: '#e2e8f0', hi: '#fef9c3', shade: '#94a3b8', handle: '#7f1d1d' };
+  }
+  if (id.includes('void')) {
+    return { main: '#312e81', hi: '#a5b4fc', shade: '#0f172a', handle: '#1e1b4b' };
+  }
+  if (id.includes('forbidden')) {
+    return { main: '#991b1b', hi: '#fda4af', shade: '#450a0a', handle: '#292524' };
+  }
+  if (id.includes('arcane')) {
+    return { main: '#a855f7', hi: '#f5d0fe', shade: '#581c87', handle: '#5c3a21' };
+  }
+  if (id.includes('soul_kris')) {
+    return { main: '#99f6e4', hi: '#ffffff', shade: '#0f766e', handle: '#5c3d1e' };
+  }
+  if (id.includes('tiger_fang')) {
+    return { main: '#fed7aa', hi: '#ffffff', shade: '#c2410c', handle: '#6b4423' };
+  }
   if (id.includes('mythic') || id.includes('dew')) {
     return { main: '#8de4f7', hi: '#e8fdff', shade: '#3ea4c7', handle: '#6f4e99' };
   }
@@ -4858,6 +4934,147 @@ function getToolMetalColors(itemId: ItemId | null | undefined, kind: string): { 
     return { main: '#f2c14e', hi: '#fff3a8', shade: '#ad7a1f', handle: '#6e4526' };
   }
   return { main: '#b2c7d4', hi: '#eef7fc', shade: '#738c9c', handle: '#845735' };
+}
+
+type WeaponSilhouette = 'standard' | 'dagger' | 'greatsword' | 'kris' | 'spear' | 'staff' | 'crystal';
+
+interface WeaponVisualSpec {
+  silhouette: WeaponSilhouette;
+  guard: string;
+  guardHi: string;
+  tip: string;
+  arcHex: string;
+  len: number;
+  width: number;
+}
+
+function getWeaponVisualSpec(itemId: ItemId | null | undefined): WeaponVisualSpec {
+  switch (itemId) {
+    case 'wooden_sword':
+      return { silhouette: 'standard', guard: '#8c5d32', guardHi: '#c48f5a', tip: '#e6be82', arcHex: '#d6c3a5', len: 14, width: 4 };
+    case 'stone_sword':
+      return { silhouette: 'standard', guard: '#52525b', guardHi: '#a1a1aa', tip: '#e4e4e7', arcHex: '#cbd5e1', len: 15, width: 5 };
+    case 'iron_sword':
+      return { silhouette: 'standard', guard: '#b45309', guardHi: '#facc15', tip: '#f8fafc', arcHex: '#dbeafe', len: 17, width: 4 };
+    case 'shadow_dagger':
+      return { silhouette: 'dagger', guard: '#4c1d95', guardHi: '#c084fc', tip: '#f3e8ff', arcHex: '#a855f7', len: 10, width: 3 };
+    case 'crystal_blade':
+      return { silhouette: 'crystal', guard: '#0e7490', guardHi: '#67e8f9', tip: '#ecfeff', arcHex: '#22d3ee', len: 18, width: 4 };
+    case 'mythic_dew_blade':
+      return { silhouette: 'crystal', guard: '#6d28d9', guardHi: '#e9d5ff', tip: '#ffffff', arcHex: '#7dd3fc', len: 19, width: 4 };
+    case 'imperial_greatsword':
+      return { silhouette: 'greatsword', guard: '#ca8a04', guardHi: '#fef08a', tip: '#ffffff', arcHex: '#fde047', len: 22, width: 6 };
+    case 'dragon_blade':
+      return { silhouette: 'greatsword', guard: '#7f1d1d', guardHi: '#fbbf24', tip: '#fef08a', arcHex: '#fb923c', len: 21, width: 6 };
+    case 'forbidden_blade':
+      return { silhouette: 'greatsword', guard: '#450a0a', guardHi: '#f87171', tip: '#ffe4e6', arcHex: '#ef4444', len: 20, width: 5 };
+    case 'void_edge':
+      return { silhouette: 'crystal', guard: '#1e1b4b', guardHi: '#818cf8', tip: '#e0e7ff', arcHex: '#6366f1', len: 19, width: 4 };
+    case 'banaspati_blade':
+      return { silhouette: 'kris', guard: '#9a3412', guardHi: '#fde047', tip: '#fffbeb', arcHex: '#f97316', len: 19, width: 4 };
+    case 'soul_kris':
+      return { silhouette: 'kris', guard: '#115e59', guardHi: '#5eead4', tip: '#f0fdfa', arcHex: '#2dd4bf', len: 17, width: 4 };
+    case 'tiger_fang_spear':
+      return { silhouette: 'spear', guard: '#9a3412', guardHi: '#fdba74', tip: '#ffffff', arcHex: '#fed7aa', len: 24, width: 3 };
+    case 'arcane_staff':
+      return { silhouette: 'staff', guard: '#7e22ce', guardHi: '#e879f9', tip: '#fae8ff', arcHex: '#c084fc', len: 21, width: 3 };
+    default:
+      return { silhouette: 'standard', guard: '#d4a63a', guardHi: '#fff7c2', tip: '#ffffff', arcHex: '#93c5fd', len: 16, width: 4 };
+  }
+}
+
+function drawEquippedMeleeWeapon(
+  ctx: CanvasRenderingContext2D,
+  itemId: ItemId | null | undefined,
+  OL: string,
+  compact: boolean
+): void {
+  const metal = getToolMetalColors(itemId, 'sword');
+  const spec = getWeaponVisualSpec(itemId);
+  const scaleLen = compact ? 0.72 : 1;
+  const bladeLen = Math.max(7, Math.round(spec.len * scaleLen));
+  const bw = compact ? Math.max(2, spec.width - 1) : spec.width;
+
+  if (spec.silhouette === 'spear') {
+    const shaft = compact ? 13 : 17;
+    px(ctx, -2, -1, shaft, 3, OL);
+    px(ctx, -1, 0, shaft - 2, 1, metal.handle);
+    px(ctx, shaft - 3, -2, 2, 5, OL);
+    px(ctx, shaft - 2, -1, 1, 3, spec.guardHi);
+    px(ctx, shaft - 1, -2, 7, 5, OL);
+    px(ctx, shaft, -1, 5, 3, metal.main);
+    px(ctx, shaft + 1, -1, 4, 1, metal.hi);
+    px(ctx, shaft + 4, -1, 2, 2, spec.tip);
+    return;
+  }
+
+  if (spec.silhouette === 'staff') {
+    const shaft = compact ? 13 : 16;
+    px(ctx, -2, -1, shaft, 3, OL);
+    px(ctx, -1, 0, shaft - 2, 1, metal.handle);
+    px(ctx, shaft - 2, -4, 7, 8, OL);
+    px(ctx, shaft - 1, -3, 5, 6, spec.guard);
+    px(ctx, shaft, -2, 3, 4, metal.main);
+    px(ctx, shaft + 1, -1, 2, 2, spec.tip);
+    return;
+  }
+
+  // Handle + pommel
+  px(ctx, -2, -2, 6, 4, OL);
+  px(ctx, -1, -1, 2, 2, spec.guardHi);
+  px(ctx, 1, -1, 3, 2, metal.handle);
+  // Crossguard
+  const gh = spec.silhouette === 'greatsword' ? (compact ? 8 : 11) : spec.silhouette === 'dagger' ? 5 : (compact ? 6 : 8);
+  const gy = -Math.floor(gh / 2);
+  px(ctx, 4, gy - 1, 3, gh + 2, OL);
+  px(ctx, 5, gy, 1, gh, spec.guard);
+  px(ctx, 5, -1, 1, 2, spec.guardHi);
+
+  const bx = 7;
+  if (spec.silhouette === 'kris') {
+    // Classic wavy kris / flame blade
+    const segs = compact ? 4 : 5;
+    const segW = Math.max(2, Math.floor(bladeLen / segs));
+    for (let i = 0; i < segs; i++) {
+      const wave = i % 2 === 0 ? -1 : 1;
+      px(ctx, bx + i * segW, wave - 2, segW + 1, 4, OL);
+      px(ctx, bx + i * segW, wave - 1, segW, 2, i === segs - 1 ? spec.tip : metal.main);
+      px(ctx, bx + i * segW, wave - 1, Math.max(1, segW - 1), 1, metal.hi);
+    }
+    return;
+  }
+
+  if (spec.silhouette === 'crystal') {
+    const by = -Math.floor(bw / 2);
+    px(ctx, bx, by - 1, bladeLen, bw + 2, OL);
+    px(ctx, bx, by, bladeLen - 1, bw, metal.main);
+    px(ctx, bx, by, bladeLen - 2, 1, metal.hi);
+    px(ctx, bx + bladeLen - 1, by, 3, bw, OL);
+    px(ctx, bx + bladeLen - 1, by + 1, 2, Math.max(1, bw - 2), spec.tip);
+    px(ctx, bx + Math.floor(bladeLen * 0.45), by + 1, 2, 1, '#ffffff');
+    return;
+  }
+
+  if (spec.silhouette === 'dagger') {
+    px(ctx, bx, -2, bladeLen, 4, OL);
+    px(ctx, bx, -1, bladeLen - 1, 2, metal.main);
+    px(ctx, bx, -1, bladeLen - 2, 1, metal.hi);
+    px(ctx, bx + bladeLen - 1, -1, 2, 2, spec.tip);
+    return;
+  }
+
+  // Standard or Greatsword
+  const by = -Math.floor(bw / 2);
+  px(ctx, bx, by - 1, bladeLen, bw + 2, OL);
+  px(ctx, bx, by, bladeLen - 1, bw, metal.main);
+  px(ctx, bx, by, bladeLen - 2, Math.max(1, Math.floor(bw / 2)), metal.hi);
+  px(ctx, bx + 1, by + bw - 1, Math.max(2, bladeLen - 3), 1, metal.shade);
+  if (spec.silhouette === 'greatsword') {
+    // Center fuller & glowing edge accent
+    px(ctx, bx + 2, 0, Math.max(4, bladeLen - 6), 1, spec.guardHi);
+  }
+  px(ctx, bx + bladeLen - 2, -2, 4, 4, OL);
+  px(ctx, bx + bladeLen - 2, -1, 3, 2, spec.tip);
 }
 
 function drawOffhandLightProp(
@@ -5480,6 +5697,7 @@ export function drawPlayerSprite(
         angle = 1.55 - p * 0.55; // follow-through settle
       }
       const arcs = getCachedSlashArcs();
+      const wSpec = getWeaponVisualSpec(heldToolItem);
       if (t < 0.22) {
         ctx.save();
         ctx.translate(isSide || isDiag ? -4 : -3, -24 + yOff);
@@ -5498,6 +5716,13 @@ export function drawPlayerSprite(
         } else {
           ctx.drawImage(arcImg, -8, -22);
         }
+        // Subtle weapon-matched energy crescent glint
+        ctx.strokeStyle = wSpec.arcHex;
+        ctx.globalAlpha = t < 0.54 ? 0.58 : 0.30;
+        ctx.lineWidth = wSpec.silhouette === 'greatsword' ? 4 : 2.5;
+        ctx.beginPath();
+        ctx.arc(8, 0, wSpec.silhouette === 'dagger' ? 14 : wSpec.silhouette === 'greatsword' ? 23 : 19, -0.95, 0.95);
+        ctx.stroke();
         ctx.restore();
       }
       ctx.save();
@@ -5505,18 +5730,7 @@ export function drawPlayerSprite(
       const pivotY = -16 + yOff;
       ctx.translate(pivotX, pivotY);
       ctx.rotate(angle);
-      px(ctx, -2, -2, 7, 4, OL);
-      px(ctx, -1, -1, 2, 2, '#f2cc66');
-      px(ctx, 1, -1, 4, 2, metal.handle);
-      px(ctx, 5, -5, 3, 10, OL);
-      px(ctx, 6, -4, 1, 8, '#f2cc66');
-      px(ctx, 6, -1, 1, 2, '#fff7c2');
-      px(ctx, 8, -3, 17, 6, OL);
-      px(ctx, 8, -2, 16, 4, metal.main);
-      px(ctx, 8, -2, 15, 2, metal.hi);
-      px(ctx, 9, 0, 12, 1, metal.shade);
-      px(ctx, 22, -2, 4, 4, OL);
-      px(ctx, 22, -1, 3, 2, '#ffffff');
+      drawEquippedMeleeWeapon(ctx, heldToolItem, OL, false);
       ctx.restore();
     } else if (swingKind === 'bow') {
       const drawBack = t < 0.38 ? Math.round((t / 0.38) * 3) : 0;
@@ -5633,12 +5847,7 @@ export function drawPlayerSprite(
       const sway = moving ? sinStride * 0.16 : 0;
       if (kind === 'sword') {
         ctx.rotate(-0.55 + sway);
-        px(ctx, -1, -1, 5, 3, OL);
-        px(ctx, 0, 0, 3, 1, metal.handle);
-        px(ctx, 3, -3, 2, 7, '#f2cc66');
-        px(ctx, 5, -2, 12, 4, OL);
-        px(ctx, 5, -1, 11, 2, metal.main);
-        px(ctx, 6, -1, 9, 1, metal.hi);
+        drawEquippedMeleeWeapon(ctx, heldToolItem, OL, true);
       } else if (kind === 'axe') {
         ctx.rotate(-0.75 + sway);
         px(ctx, -1, -1, 12, 3, OL);

@@ -163,3 +163,59 @@
   background: rgba(74, 49, 31, 0.35);
   border-radius: 4px;
 }
+
+/* Cinematic prologue Ken Burns camera movements (compositor-only: transform & opacity) */
+@keyframes kbPushRight {
+  0% { transform: scale(1.03) translate3d(-1.5%, 0.6%, 0); }
+  100% { transform: scale(1.16) translate3d(2.6%, -1.4%, 0); }
+}
+
+@keyframes kbPanRight {
+  0% { transform: scale(1.12) translate3d(-3.2%, 0.8%, 0); }
+  100% { transform: scale(1.08) translate3d(3.2%, -0.8%, 0); }
+}
+
+@keyframes kbZoomCenter {
+  0% { transform: scale(1.02) translate3d(0, 0.6%, 0); }
+  100% { transform: scale(1.15) translate3d(0, -1.2%, 0); }
+}
+
+@keyframes kbPullBack {
+  0% { transform: scale(1.17) translate3d(0, -1.6%, 0); }
+  100% { transform: scale(1.03) translate3d(0, 0.4%, 0); }
+}
+
+@keyframes kbRiseUp {
+  0% { transform: scale(1.12) translate3d(0, 2.8%, 0); }
+  100% { transform: scale(1.04) translate3d(0, -1.8%, 0); }
+}
+
+@keyframes cinemaSubtitleIn {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes cinemaFlashIn {
+  0% { opacity: 0.72; }
+  100% { opacity: 0; }
+}
+
+.kb-push_right { animation: kbPushRight 10s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+.kb-pan_right { animation: kbPanRight 9.5s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+.kb-zoom_center { animation: kbZoomCenter 9.8s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+.kb-pull_back { animation: kbPullBack 10s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+.kb-rise_up { animation: kbRiseUp 10s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+.cinema-subtitle-in { animation: cinemaSubtitleIn 650ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.cinema-flash-in { animation: cinemaFlashIn 850ms ease-out forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-push_right,
+  .kb-pan_right,
+  .kb-zoom_center,
+  .kb-pull_back,
+  .kb-rise_up,
+  .cinema-subtitle-in,
+  .cinema-flash-in {
+    animation: none !important;
+  }
+}

@@ -35,6 +35,7 @@ import {
   xpForLevel,
 } from '../game/constants';
 import { getDynamicPrice } from '../game/village';
+import { getUnifiedItemPriceQuote } from '../game/economyBridge';
 import {
   KINGDOM_STAGE_ORDER,
   KINGDOM_STAGE_REQUIREMENTS,
@@ -65,7 +66,7 @@ interface GameMenuModalProps {
   hud: HudSnapshot;
   engine: ElariaEngine | null;
   onClose: () => void;
-  onOpenStorySlides?: (kind: 'prologue' | 'ending') => void;
+  onOpenStorySlides?: (kind: 'ending') => void;
   onOpenChapter?: (chapter: StoryChapter) => void;
 }
 
@@ -82,7 +83,6 @@ const EQUIP_LABELS: { key: keyof EquipmentState; label: string }[] = [
   { key: 'armor', label: 'Zirah' },
   { key: 'axe', label: 'Kapak' },
   { key: 'pickaxe', label: 'Beliung' },
-  { key: 'hoe', label: 'Cangkul' },
   { key: 'watering_can', label: 'Penyiram' },
   { key: 'fishing_rod', label: 'Pancingan' },
 ];
@@ -119,6 +119,7 @@ export function GameMenuModal({
   onOpenChapter,
 }: GameMenuModalProps) {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [confirmTrashIdx, setConfirmTrashIdx] = useState<number | null>(null);
   const [movingIdx, setMovingIdx] = useState<number | null>(null);
   const [catFilter, setCatFilter] = useState<'all' | ItemCategory>('all');
   const [craftCat, setCraftCat] = useState<'All' | CraftRecipe['category']>('All');
@@ -453,12 +454,46 @@ export function GameMenuModal({
                           if (selectedIdx === null) return;
                           engine?.dropSlot(selectedIdx);
                           setSelectedIdx(null);
+                          setConfirmTrashIdx(null);
                         }}
                         className="flex items-center gap-1 rounded border border-[#963029]/40 bg-[#fae1de] px-2.5 py-1.5 text-xs font-semibold text-[#8a2620] hover:bg-[#f5cac5]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Drop
                       </button>
+                      {confirmTrashIdx === selectedIdx ? (
+                        <div className="flex items-center gap-1 rounded border border-[#7f1d1d]/50 bg-[#fee2e2] px-1.5 py-1">
+                          <span className="text-[10px] font-bold text-[#7f1d1d]">Buang permanen?</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (selectedIdx === null) return;
+                              engine?.trashSlot(selectedIdx);
+                              setSelectedIdx(null);
+                              setConfirmTrashIdx(null);
+                            }}
+                            className="rounded bg-[#991b1b] px-2 py-0.5 text-[10px] font-bold text-white"
+                          >
+                            Ya
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmTrashIdx(null)}
+                            className="rounded border border-[#7f1d1d]/30 bg-white px-2 py-0.5 text-[10px] font-bold text-[#7f1d1d]"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmTrashIdx(selectedIdx)}
+                          className="flex items-center gap-1 rounded border border-[#7f1d1d]/50 bg-[#7f1d1d] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#991b1b]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Trash
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -819,15 +854,6 @@ export function GameMenuModal({
                       </div>
                     </div>
                     <div className="flex gap-1.5">
-                      {onOpenStorySlides && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenStorySlides('prologue')}
-                          className="wood-button rounded-md px-2.5 py-1 text-[10px] font-bold whitespace-nowrap"
-                        >
-                          Baca Prolog
-                        </button>
-                      )}
                       {onOpenStorySlides &&
                         (hud.quests.q_boss?.progress ?? 0) >=
                           (QUESTS.find((q) => q.id === 'q_boss')?.targetCount ?? 1) && (
@@ -1366,10 +1392,19 @@ export function GameMenuModal({
                   {hud.activeVillager
                     ? hud.activeVillager.shopStock.map((entry) => {
                         const def = ITEMS[entry.item];
-                        const { price, trend } = getDynamicPrice(entry, {
+                        const { price: localPrice } = getDynamicPrice(entry, {
                           level: hud.villageSummary.level,
                           reputation: hud.villageSummary.reputation,
+                          localEconomy: hud.villageSummary.localEconomy,
                         } as never);
+                        const unified = getUnifiedItemPriceQuote(entry.item, {
+                          empire: hud.ecosystem?.empire,
+                          village: hud.villageSummary,
+                          civilization: hud.civilization,
+                          season: hud.season,
+                        });
+                        const price = Math.max(2, Math.round(localPrice * 0.6 + unified.buyPrice * 0.4));
+                        const trend = unified.trend;
                         const afford = !hud.villageSummary.tradeBanned && hud.coins >= price && entry.count > 0;
                         return (
                           <button
@@ -1405,7 +1440,13 @@ export function GameMenuModal({
                       })
                     : NPC_SHOP_ITEMS.map((itemId) => {
                         const def = ITEMS[itemId];
-                        const price = def.buyPrice ?? def.sellPrice * 2;
+                        const unified = getUnifiedItemPriceQuote(itemId, {
+                          empire: hud.ecosystem?.empire,
+                          village: hud.villageSummary,
+                          civilization: hud.civilization,
+                          season: hud.season,
+                        });
+                        const price = unified.buyPrice;
                         const afford = hud.coins >= price;
                         return (
                           <button
@@ -1423,10 +1464,17 @@ export function GameMenuModal({
                               <ItemIcon atlas={atlas} item={itemId} size={24} />
                               <div className="min-w-0">
                                 <div className="truncate text-xs font-bold text-[#342115]">{def.name}</div>
-                                <div className="truncate text-[10px] text-[#6e4c30]">{def.usage}</div>
+                                <div className="truncate text-[10px] text-[#6e4c30]">
+                                  {def.usage}
+                                  {unified.trend === 'high' ? ' · ↑ Pasar' : unified.trend === 'low' ? ' · ↓ Murah' : ''}
+                                </div>
                               </div>
                             </div>
-                            <span className="shrink-0 font-pixel text-[11px] text-[#8a5d10] tabular-nums">
+                            <span
+                              className={`shrink-0 font-pixel text-[11px] tabular-nums ${
+                                unified.trend === 'high' ? 'text-[#a33329]' : unified.trend === 'low' ? 'text-[#2c6628]' : 'text-[#8a5d10]'
+                              }`}
+                            >
                               {price}g
                             </span>
                           </button>
@@ -1484,7 +1532,12 @@ export function GameMenuModal({
                         <>
                           <ItemIcon atlas={atlas} item={slot.item} size={24} />
                           <span className="font-pixel absolute right-0.5 bottom-0 text-[9px] text-[#6e4614] tabular-nums">
-                            {ITEMS[slot.item].sellPrice * slot.count}g
+                            {getUnifiedItemPriceQuote(slot.item, {
+                              empire: hud.ecosystem?.empire,
+                              village: hud.villageSummary,
+                              civilization: hud.civilization,
+                              season: hud.season,
+                            }).sellPrice * slot.count}g
                           </span>
                         </>
                       )}
@@ -2080,43 +2133,55 @@ export function GameMenuModal({
                   },
                 ];
 
+                const playerRank = hud.ecosystem?.empire?.politics?.playerRank ?? 'Rakyat Biasa';
+                const canLeadVillage = playerRank !== 'Rakyat Biasa';
+                const econMult = Math.max(0.75, 1 + ((k?.economy ?? 40) - 40) / 80);
+                const estMin = Math.round(Math.max(1, k?.population ?? 0) * 2 * econMult);
+                const estMax = Math.round(Math.max(1, k?.population ?? 0) * 10 * econMult);
+
                 return (
                   <div className="rounded-lg border border-[#3b6f9c]/35 bg-[#f2f7fc] p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#1e3d59]">
                       <span className="flex items-center gap-1.5">
                         <Shield className="h-3.5 w-3.5 text-[#3b6f9c]" />
-                        {k?.founded ? `${k.name} · ${KINGDOM_STAGE_REQUIREMENTS[k.stage].label}` : 'Your Own Settlement'}
+                        {k?.founded ? `${k.name} · ${KINGDOM_STAGE_REQUIREMENTS[k.stage].label}` : 'Desa Milikmu (Kepala Desa)'}
                       </span>
                       {k?.founded && (
                         <span className="text-[10px] font-semibold text-[#3b6f9c] tabular-nums">
-                          Pop {k.population} · Bld {k.buildingsCount} · Treasury {k.treasury}g
+                          Pop {k.population} · Bld {k.buildingsCount} · Kas Desa {Math.round(k.treasury)}g (~+{estMin}–{estMax}g/hari)
                         </span>
                       )}
                     </div>
 
                     {!k?.founded ? (
-                      <div className="mt-2 flex flex-col gap-2">
-                        <p className="text-[11px] text-[#35526b]">
-                          Found your own settlement at your current position (cost: 80g &amp; 10 Wood). Appoint 7 officials, set laws, and ascend to a Kingdom.
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          <input
-                            type="text"
-                            maxLength={18}
-                            value={kingdomNameDraft}
-                            onChange={(e) => setKingdomNameDraft(e.target.value)}
-                            placeholder="Settlement name..."
-                            className="flex-1 rounded border border-[#3b6f9c]/35 bg-white px-2 py-1 text-xs font-semibold text-[#1e3d59] outline-none focus:border-[#3b6f9c]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => engine?.foundPlayerKingdom(kingdomNameDraft)}
-                            className="rounded bg-[#3b6f9c] px-3 py-1 text-xs font-bold text-white hover:bg-[#315d82]"
-                          >
-                            Found Settlement
-                          </button>
+                      canLeadVillage ? (
+                        <div className="mt-2 flex flex-col gap-2">
+                          <p className="text-[11px] text-[#35526b]">
+                            Selamat, pangkatmu <b>{playerRank}</b>! Dirikan desamu (biaya: 80g &amp; 10 Kayu) untuk membuka <b>Kas Desa</b> (+2–10g/warga/hari, naik sesuai ekonomi) dan <b>Karavan Perdagangan Antar Desa/Suku</b> di Papan Informasi.
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <input
+                              type="text"
+                              maxLength={18}
+                              value={kingdomNameDraft}
+                              onChange={(e) => setKingdomNameDraft(e.target.value)}
+                              placeholder="Nama desa..."
+                              className="flex-1 rounded border border-[#3b6f9c]/35 bg-white px-2 py-1 text-xs font-semibold text-[#1e3d59] outline-none focus:border-[#3b6f9c]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => engine?.foundPlayerKingdom(kingdomNameDraft)}
+                              className="rounded bg-[#3b6f9c] px-3 py-1 text-xs font-bold text-white hover:bg-[#315d82]"
+                            >
+                              Dirikan Desa
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="mt-2 rounded border border-[#3b6f9c]/25 bg-white/75 p-2 text-[11px] text-[#35526b]">
+                          Terkunci — saat ini pangkatmu <b>{playerRank}</b>. Naikkan jabatan menjadi <b>Kepala Desa</b> di tab <b>Kekaisaran → Politik</b> untuk mendirikan desa sendiri, mengelola <b>Kas Desa</b>, dan membuka perdagangan karavan antar desa/suku.
+                        </div>
+                      )
                     ) : (
                       <div className="mt-2 flex flex-col gap-2.5 text-[11px]">
                         {/* Stats */}
@@ -2352,7 +2417,17 @@ export function GameMenuModal({
                         <button type="button" onClick={() => engine?.runDiplomacyAction(s.id, 'trade')} className="rounded bg-[#e3f2fd] px-1.5 py-0.5 text-[9px] font-bold text-[#1565c0]">Trade (20g)</button>
                         <button type="button" onClick={() => engine?.runDiplomacyAction(s.id, 'aid')} className="rounded bg-[#e8f5de] px-1.5 py-0.5 text-[9px] font-bold text-[#2c6628]">Aid (35g)</button>
                         {s.diplomacy !== 'allied' && (
-                          <button type="button" onClick={() => engine?.runDiplomacyAction(s.id, 'alliance')} className="rounded bg-[#fff3cf] px-1.5 py-0.5 text-[9px] font-bold text-[#8a5d10]">Ally (50g)</button>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                              s.relationScore > 50
+                                ? 'bg-[#ccfbf1] text-[#115e59]'
+                                : 'bg-[#efe3c8] text-[#6b4e32]'
+                            }`}
+                          >
+                            {s.relationScore > 50
+                              ? 'Siap Koalisi · Temui Pemimpin'
+                              : 'Koalisi: Diplo > 50 & temui'}
+                          </span>
                         )}
                         {s.diplomacy === 'at_war' || s.diplomacy === 'hostile' ? (
                           <button type="button" onClick={() => engine?.runDiplomacyAction(s.id, 'peace')} className="rounded bg-[#e6f7f5] px-1.5 py-0.5 text-[9px] font-bold text-[#1c5450]">Peace (40g)</button>

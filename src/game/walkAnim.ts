@@ -63,19 +63,35 @@ export interface WalkPose {
 const MAX_WALK_PHASE = Math.PI * 200;
 
 /** Single source-of-truth NPC/pedagang walk-cycle constants (shared by Guard, Hero, Bandit, Anak Bandit). */
-export const NPC_WALK_PHASE_SPEED = 9.0;
+export const NPC_WALK_PHASE_SPEED = 8.6;
 export const NPC_WALK_MOVE_THRESHOLD = 0.12;
-export const NPC_WALK_BOB_AMP = -1.4;
-export const NPC_WALK_STEP_AMP = 1.8;
+export const NPC_WALK_BOB_AMP = -1.55;
+export const NPC_WALK_STEP_AMP = 2.05;
 
-/** Exact NPC/pedagang vertical bob curve (integer pixel, strictly 0 when idle). */
+/** Smooth natural vertical double-bounce hip bob (0 when idle, natural arc when moving). */
 export function sampleNpcWalkBob(phase: number, moving: boolean): number {
-  return moving ? Math.floor(Math.abs(Math.sin(phase)) * NPC_WALK_BOB_AMP) : 0;
+  if (!moving) return 0;
+  const s = Math.sin(phase);
+  // s*s eases cleanly at foot plant and peaks softly mid-stride without robotic popping
+  return Math.round(s * s * NPC_WALK_BOB_AMP * 2) / 2;
 }
 
-/** Exact NPC/pedagang stride oscillation curve (integer pixel, strictly 0 when idle). */
+/** Smooth continuous stride oscillation curve (0 when idle). */
 export function sampleNpcWalkStep(phase: number, moving: boolean): number {
-  return moving ? Math.floor(Math.sin(phase) * NPC_WALK_STEP_AMP) : 0;
+  if (!moving) return 0;
+  return Math.round(Math.sin(phase) * NPC_WALK_STEP_AMP * 2) / 2;
+}
+
+/** Subtle organic breathing offset for idle living entities (zero allocations). */
+export function sampleBreath(time: number, amp = 0.45): number {
+  return Math.sin(time * 2.1) * amp;
+}
+
+/** Dynamic contact shadow scale (shrinks naturally as an entity jumps, floats, or flies higher). */
+export function sampleDynamicShadowScale(heightOffset: number, falloff = 0.045, minScale = 0.58): number {
+  const h = heightOffset > 0 ? heightOffset : 0;
+  const sc = 1 - h * falloff;
+  return sc < minScale ? minScale : sc > 1.08 ? 1.08 : sc;
 }
 
 /**
@@ -203,25 +219,32 @@ export function computeWalkPose(
   const capeAmp = opts?.capeAmp ?? 1;
 
   const s = Math.sin(walkAnimTime);
+  const c = Math.cos(walkAnimTime);
   const absS = s < 0 ? -s : s;
-  // Crisp discrete phase steps (-1, 0, +1) prevent sub-pixel shimmer on low-end screens
-  const stepSign = s > 0.25 ? 1 : s < -0.25 ? -1 : 0;
+  // Natural eased gait cycle: smooth half-pixel steps eliminate rigid snapping while staying crisp
+  const easedStep = s * (0.85 + 0.15 * absS);
+  const leftLiftWave = s > 0 ? s : 0;
+  const rightLiftWave = s < 0 ? -s : 0;
+  const roundHalf = (v: number) => Math.round(v * 2) / 2;
 
-  out.stride = stepSign * strideAmp;
-  out.bob = absS > 0.45 ? -bobAmp : 0;
-  out.armSwing = stepSign * armAmp;
-  out.capeSway = absS > 0.5 ? capeAmp : 0;
+  out.stride = roundHalf(easedStep * strideAmp);
+  // Subtle double-bounce hip bob peaking mid-stride and easing gently at foot contact
+  out.bob = roundHalf(-(s * s) * bobAmp);
+  // Arms counter-swing slightly lagged behind leg phase for organic momentum
+  out.armSwing = roundHalf(Math.sin(walkAnimTime - 0.18) * armAmp);
+  // Trailing cloth/cape lags further behind body bounce
+  out.capeSway = roundHalf((0.55 + 0.45 * Math.abs(c)) * capeAmp);
 
   if (out.facingSide) {
-    out.leftLegX = stepSign * strideAmp;
-    out.rightLegX = -stepSign * strideAmp;
-    out.leftLegY = stepSign > 0 ? -legLift : 0;
-    out.rightLegY = stepSign < 0 ? -legLift : 0;
+    out.leftLegX = roundHalf(easedStep * strideAmp);
+    out.rightLegX = roundHalf(-easedStep * strideAmp);
+    out.leftLegY = roundHalf(-leftLiftWave * legLift);
+    out.rightLegY = roundHalf(-rightLiftWave * legLift);
   } else {
     out.leftLegX = 0;
     out.rightLegX = 0;
-    out.leftLegY = stepSign > 0 ? -legLift : 0;
-    out.rightLegY = stepSign < 0 ? -legLift : 0;
+    out.leftLegY = roundHalf(-leftLiftWave * legLift);
+    out.rightLegY = roundHalf(-rightLiftWave * legLift);
   }
 
   return out;

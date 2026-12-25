@@ -223,12 +223,31 @@ export function drawImperialGroundDetails(
     px(ctx, cx - 512, cy - 16, 1024, 2, '#b8a98e');
     px(ctx, cx - 512, cy + 48, 1024, 2, '#b8a98e');
 
-    // Grand Market District warm flagstone apron (5 player shops + 6 active rival stalls!)
-    px(ctx, cx - 472, cy - 224, 384, 430, 'rgba(209, 184, 134, 0.24)');
-    px(ctx, cx - 472, cy - 224, 384, 2, '#9c8b70');
-    px(ctx, cx - 472, cy + 206, 384, 2, '#9c8b70');
-    px(ctx, cx - 472, cy - 224, 2, 430, '#9c8b70');
-    px(ctx, cx - 88, cy - 224, 2, 430, '#9c8b70');
+    // Cozy cobblestone walkways connecting shops, rival stalls, and the Central Plaza (no giant orange overlay!)
+    px(ctx, cx - 448, cy - 42, 344, 18, '#c2b49a');
+    px(ctx, cx - 448, cy - 42, 344, 2, '#9e9078');
+    px(ctx, cx - 448, cy - 24, 344, 2, '#9e9078');
+    px(ctx, cx - 448, cy + 104, 344, 18, '#c2b49a');
+    px(ctx, cx - 448, cy + 104, 344, 2, '#9e9078');
+    px(ctx, cx - 448, cy + 122, 344, 2, '#9e9078');
+    // Subtle decorative stone step pads in front of main market lanes
+    for (let sx = cx - 424; sx <= cx - 128; sx += 34) {
+      px(ctx, sx, cy - 38, 14, 10, '#d6cab2');
+      px(ctx, sx + 8, cy + 108, 14, 10, '#d6cab2');
+    }
+
+    // Lush corner flower planters framing the central Imperial Square
+    for (const [fx, fy, colA, colB] of [
+      [cx - 86, cy - 14, '#f26a7e', '#ffd659'],
+      [cx + 68, cy - 14, '#8ecae6', '#ffd659'],
+      [cx - 86, cy + 72, '#ffd659', '#f26a7e'],
+      [cx + 68, cy + 72, '#f26a7e', '#b5e48c'],
+    ] as [number, number, string, string][]) {
+      px(ctx, fx, fy, 18, 12, '#6b533b');
+      px(ctx, fx + 2, fy + 2, 14, 8, '#3f7d3a');
+      px(ctx, fx + 4, fy + 3, 3, 3, colA);
+      px(ctx, fx + 11, fy + 5, 3, 3, colB);
+    }
 
     // Residential District walkway trim (south-west houses)
     px(ctx, cx - 462, cy + 274, 272, 2, '#9c8b70');

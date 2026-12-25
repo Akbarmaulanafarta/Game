@@ -771,10 +771,10 @@ export function adjustElfDiplomacy(
     };
   }
   if (action === 'alliance') {
-    if (s.relationScore < (isDark ? 20 : 35)) {
+    if (s.relationScore <= 50) {
       return {
         ok: false,
-        message: `${s.name} butuh kepercayaan lebih tinggi sebelum bersekutu.`,
+        message: `${s.name} butuh diplomasi di atas 50 untuk berkoalisi (saat ini ${s.relationScore}).`,
         goldCost: 0,
         highElfRep: 0,
         darkElfRep: 0,
@@ -900,7 +900,12 @@ export function advanceElfCivilizationDay(
     day - elfCiv.lastRaidDay >= 2
   ) {
     const hostileDark = elfCiv.settlements.find(
-      (s) => s.faction === 'dark_elf' && s.diplomacy !== 'allied' && s.diplomacy !== 'friendly' && s.raidCooldownDays <= 0
+      (s) =>
+        s.faction === 'dark_elf' &&
+        s.diplomacy !== 'allied' &&
+        s.diplomacy !== 'friendly' &&
+        s.relationScore < 50 &&
+        s.raidCooldownDays <= 0
     );
     if (hostileDark && Math.random() < (nextDarkGoblin === 'allied' ? 0.55 : 0.4)) {
       raidSettlementId = hostileDark.id;

@@ -377,7 +377,7 @@ export const DIVINE_STAGE1_THRESHOLD = 45;
 export const DIVINE_STAGE2_THRESHOLD = 100;
 export const DIVINE_WRATH_THRESHOLD = DIVINE_STAGE2_THRESHOLD;
 export const DIVINE_REBIRTH_COOLDOWN_DAYS = 6;
-export const DIVINE_BOSS_MAX_HP = 780;
+export const DIVINE_BOSS_MAX_HP = 8500;
 
 export interface ImperialCareerTierDef {
   rank: ImperialCareerRank;
@@ -594,7 +594,7 @@ export function manifestDivineBoss(
   de.wrathStage = 2;
   de.bossX = targetX;
   de.bossY = targetY;
-  de.bossMaxHp = DIVINE_BOSS_MAX_HP + Math.max(0, de.generation - 1) * 180;
+  de.bossMaxHp = DIVINE_BOSS_MAX_HP + Math.max(0, de.generation - 1) * 1200;
   de.bossHp = de.bossMaxHp;
   de.bossAttackCooldown = 2.6;
   de.bossPatternTimer = 1.6;

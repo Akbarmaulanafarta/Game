@@ -1,7 +1,7 @@
 import { TILE_SIZE } from './constants';
 import { getCachedElfLayout, type ElfStructure } from './elfCivilization';
 import type { Direction, ElfFaction, ElfRole, ElfSettlement } from './types';
-import { computeWalkPose, createWalkPose } from './walkAnim';
+import { computeWalkPose, createWalkPose, sampleDynamicShadowScale } from './walkAnim';
 
 const _elfPose = createWalkPose();
 
@@ -57,7 +57,15 @@ export function drawElfSprite(
   if (pose.facingLeft) ctx.scale(-1, 1);
 
   const stealthCrouch = isRaider && !carrying ? 2 : 0;
-  const bob = pose.bob + stealthCrouch;
+  const idleBreath = pose.moving ? 0 : Math.sin(phase * 0.55) * 0.4;
+  const bob = pose.bob + stealthCrouch + idleBreath;
+  const bodyLean = lungePhase > 0
+    ? lungePhase * 0.14
+    : hurt
+      ? -0.09
+      : pose.moving
+        ? (pose.facingSide ? (isRaider ? 0.085 : 0.045) : 0) + Math.sin(phase) * 0.022
+        : 0;
   const isDark = faction === 'dark_elf';
 
   const skin = hurt ? '#ffffff' : isDark ? '#706385' : '#f2d9c2';
@@ -80,17 +88,19 @@ export function drawElfSprite(
   const trim = isDark ? '#c75eff' : '#f0c85c';
   const eyeCol = isDark ? (role === 'assassin' || role === 'slaver' || isRaider ? '#ff3358' : '#d28aff') : '#52d6b6';
   const bootCol = isDark ? '#1a1224' : '#59422f';
-  const sashFlutter = pose.moving ? (pose.capeSway > 0 ? 3 : 1) : 0;
+  const sashFlutter = pose.moving ? 1 + Math.max(0, Math.sin(phase * 1.6)) * 2.2 : 0;
   const accentCol = isDark ? 'rgba(199, 94, 255, 0.78)' : 'rgba(148, 240, 178, 0.78)';
+  const shScale = sampleDynamicShadowScale(-pose.bob, 0.08, 0.8);
 
-  // Ground shadow
-  px(ctx, -7, -3, carrying ? 18 : 14, 5, 'rgba(10, 8, 18, 0.38)');
+  // Ground shadow scaled smoothly with gait lift
+  px(ctx, -7 * shScale, -3, (carrying ? 18 : 14) * shScale, 5 * shScale, 'rgba(10, 8, 18, 0.38)');
   // Stealth shadow veil trailing behind raiding dark elves
   if (isRaider && pose.moving) {
     ctx.fillStyle = 'rgba(26, 12, 38, 0.36)';
     ctx.fillRect(-14 - sashFlutter, -18 + bob, 8, 14);
   }
-  // Legs / boots with 4-way walk stride / strictly still idle
+  if (bodyLean !== 0) ctx.rotate(bodyLean);
+  // Legs / boots with smooth 4-way walk stride / planted idle
   px(ctx, -4 + pose.leftLegX, -8 + pose.leftLegY, 3, 7, bootCol);
   px(ctx, 1 + pose.rightLegX, -8 + pose.rightLegY, 3, 7, bootCol);
 

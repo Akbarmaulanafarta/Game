@@ -391,41 +391,41 @@ function populateImperialLocations(pop: WorldPopulationState, empire: EmpireStat
 
     if (loc.kind === 'capital') {
       const capRoster: { role: WorldNpcRole; name: string; hdx: number; hdy: number; wdx: number; wdy: number; fam: string }[] = [
-        // Government & Royalty
-        { role: 'emperor', name: empire.politics.monarchName || 'Kaisar Alderic III', hdx: 0, hdy: -4, wdx: 0, wdy: -3, fam: `${fb}_royal` },
-        { role: 'royal', name: empire.politics.heirName || 'Pangeran Julian', hdx: 1, hdy: -4, wdx: 1, wdy: -2, fam: `${fb}_royal` },
-        { role: 'noble', name: 'Duke Malcor', hdx: 5, hdy: -4, wdx: 4, wdy: -3, fam: `${fb}_noble1` },
-        { role: 'noble', name: 'Lady Helena', hdx: 7, hdy: -4, wdx: 5, wdy: -1, fam: `${fb}_noble2` },
-        { role: 'minister', name: 'Gubernur Darius', hdx: -5, hdy: -4, wdx: -3, wdy: -3, fam: `${fb}_gov` },
-        { role: 'minister', name: 'Hakim Aurelius', hdx: 5, hdy: -1, wdx: 3, wdy: 0, fam: `${fb}_gov` },
-        { role: 'minister', name: 'Kolektor Midas', hdx: -5, hdy: -4, wdx: -1, wdy: 1, fam: `${fb}_gov` },
-        // Military & Guards
-        { role: 'soldier', name: 'Komandan Valeria', hdx: 5, hdy: 4, wdx: 3, wdy: 3, fam: `${fb}_mil` },
-        { role: 'soldier', name: 'Prajurit Damar', hdx: 5, hdy: 4, wdx: 2, wdy: 4, fam: `${fb}_mil` },
-        { role: 'soldier', name: 'Prajurit Arga', hdx: 6, hdy: 4, wdx: 0, wdy: 8, fam: `${fb}_mil` },
-        { role: 'guard', name: 'Penjaga Gerbang Riko', hdx: 5, hdy: 5, wdx: -1, wdy: 9, fam: `${fb}_mil` },
-        { role: 'guard', name: 'Penjaga Penjara Garen', hdx: 5, hdy: 8, wdx: 4, wdy: 7, fam: `${fb}_mil` },
-        // Market & Crafts
-        { role: 'merchant', name: 'Hendrik Koinmas', hdx: -4, hdy: -1, wdx: -5, wdy: 0, fam: `${fb}_merc1` },
-        { role: 'wandering_trader', name: 'Zain Karavan', hdx: -6, hdy: -1, wdx: -4, wdy: 1, fam: `${fb}_merc2` },
-        { role: 'weaponsmith', name: 'Rendra Senjata', hdx: -5, hdy: 2, wdx: -3, wdy: 0, fam: `${fb}_craft` },
-        { role: 'food_seller', name: 'Bibi Sari', hdx: -3, hdy: 2, wdx: -4, wdy: 1, fam: `${fb}_merc1` },
-        { role: 'alchemist', name: 'Tabib Elena', hdx: 2, hdy: 2, wdx: 2, wdy: 1, fam: `${fb}_shrine` },
-        { role: 'blacksmith', name: 'Bram Besitua', hdx: -5, hdy: 3, wdx: -3, wdy: 1, fam: `${fb}_craft` },
-        { role: 'artisan', name: 'Talia Perisai', hdx: -4, hdy: 3, wdx: -2, wdy: 0, fam: `${fb}_craft` },
-        { role: 'cook', name: 'Koki Mirna', hdx: -3, hdy: 3, wdx: -4, wdy: 2, fam: `${fb}_merc1` },
-        { role: 'farmer', name: 'Petani Darma', hdx: -7, hdy: 3, wdx: -5, wdy: 5, fam: `${fb}_civ1` },
-        { role: 'hunter', name: 'Pemburu Tara', hdx: -6, hdy: 5, wdx: -4, wdy: 6, fam: `${fb}_adv` },
-        { role: 'fisherman', name: 'Nelayan Oren', hdx: -6, hdy: 7, wdx: -5, wdy: 7, fam: `${fb}_civ2` },
-        // Sanctuary (fictional worship) & Adventurers
-        { role: 'priest', name: 'Pendeta Caelum', hdx: 2, hdy: 7, wdx: 2, wdy: 6, fam: `${fb}_shrine` },
-        { role: 'adventurer', name: 'Kael Penjelajah', hdx: -2, hdy: 4, wdx: 0, wdy: 3, fam: `${fb}_adv` },
-        { role: 'adventurer', name: 'Lyra Petualang', hdx: -2, hdy: 4, wdx: -1, wdy: 4, fam: `${fb}_adv` },
-        // Citizens & Children
-        { role: 'citizen', name: 'Warga Lestari', hdx: -7, hdy: 3, wdx: -1, wdy: 2, fam: `${fb}_civ1` },
-        { role: 'citizen', name: 'Warga Raka', hdx: -4, hdy: 3, wdx: 1, wdy: 2, fam: `${fb}_civ2` },
-        { role: 'child', name: 'Alya', hdx: -7, hdy: 3, wdx: 0, wdy: 2, fam: `${fb}_civ1` },
-        { role: 'child', name: 'Dito', hdx: -4, hdy: 3, wdx: -2, wdy: 2, fam: `${fb}_civ2` },
+        // Government & Royalty (spread cleanly across Palace, Mansion, Gov Hall & Courthouse)
+        { role: 'emperor', name: empire.politics.monarchName || 'Kaisar Alderic III', hdx: 0, hdy: -8, wdx: 0, wdy: -5, fam: `${fb}_royal` },
+        { role: 'royal', name: empire.politics.heirName || 'Pangeran Julian', hdx: 2, hdy: -8, wdx: 2, wdy: -5, fam: `${fb}_royal` },
+        { role: 'noble', name: 'Duke Malcor', hdx: 10, hdy: -8, wdx: 7, wdy: -6, fam: `${fb}_noble1` },
+        { role: 'noble', name: 'Lady Helena', hdx: 13, hdy: -8, wdx: 11, wdy: -6, fam: `${fb}_noble2` },
+        { role: 'minister', name: 'Gubernur Darius', hdx: -6, hdy: -7, wdx: -4, wdy: -6, fam: `${fb}_gov` },
+        { role: 'minister', name: 'Hakim Aurelius', hdx: 7, hdy: -1, wdx: 6, wdy: 0, fam: `${fb}_gov` },
+        { role: 'minister', name: 'Kolektor Midas', hdx: -8, hdy: -5, wdx: -5, wdy: -4, fam: `${fb}_gov` },
+        // Military & Guards (Barracks, South Gate, West Market Gate, Prison)
+        { role: 'soldier', name: 'Komandan Valeria', hdx: 8, hdy: 5, wdx: 6, wdy: 5, fam: `${fb}_mil` },
+        { role: 'soldier', name: 'Prajurit Damar', hdx: 9, hdy: 5, wdx: 4, wdy: 3, fam: `${fb}_mil` },
+        { role: 'soldier', name: 'Prajurit Arga', hdx: 10, hdy: 5, wdx: 2, wdy: 10, fam: `${fb}_mil` },
+        { role: 'guard', name: 'Penjaga Gerbang Riko', hdx: 7, hdy: 6, wdx: -2, wdy: 10, fam: `${fb}_mil` },
+        { role: 'guard', name: 'Penjaga Penjara Garen', hdx: 11, hdy: 11, wdx: 10, wdy: 9, fam: `${fb}_mil` },
+        // Market & Crafts (each stationed RIGHT IN FRONT of their own shop/stall!)
+        { role: 'merchant', name: 'Hendrik Koinmas', hdx: -13, hdy: 4, wdx: -13, wdy: 4, fam: `${fb}_merc1` },
+        { role: 'wandering_trader', name: 'Zain Karavan', hdx: -11, hdy: 4, wdx: -11, wdy: 4, fam: `${fb}_merc2` },
+        { role: 'weaponsmith', name: 'Rendra Senjata', hdx: -8, hdy: 4, wdx: -8, wdy: 4, fam: `${fb}_craft` },
+        { role: 'food_seller', name: 'Bibi Sari', hdx: -5, hdy: 4, wdx: -5, wdy: 4, fam: `${fb}_merc1` },
+        { role: 'alchemist', name: 'Tabib Elena', hdx: 4, hdy: 10, wdx: 4, wdy: 7, fam: `${fb}_shrine` },
+        { role: 'blacksmith', name: 'Bram Besitua', hdx: -13, hdy: -1, wdx: -13, wdy: -1, fam: `${fb}_craft` },
+        { role: 'artisan', name: 'Talia Perisai', hdx: -10, hdy: -1, wdx: -10, wdy: -1, fam: `${fb}_craft` },
+        { role: 'cook', name: 'Koki Mirna', hdx: -7, hdy: -1, wdx: -7, wdy: -1, fam: `${fb}_merc1` },
+        { role: 'farmer', name: 'Petani Darma', hdx: -13, hdy: 7, wdx: -12, wdy: 7, fam: `${fb}_civ1` },
+        { role: 'hunter', name: 'Pemburu Tara', hdx: -13, hdy: 11, wdx: -10, wdy: 11, fam: `${fb}_adv` },
+        { role: 'fisherman', name: 'Nelayan Oren', hdx: -8, hdy: 12, wdx: -8, wdy: 12, fam: `${fb}_civ2` },
+        // Sanctuary & Adventurers
+        { role: 'priest', name: 'Pendeta Caelum', hdx: 4, hdy: 10, wdx: 2, wdy: 9, fam: `${fb}_shrine` },
+        { role: 'adventurer', name: 'Kael Penjelajah', hdx: -4, hdy: -1, wdx: -4, wdy: 0, fam: `${fb}_adv` },
+        { role: 'adventurer', name: 'Lyra Petualang', hdx: 8, hdy: 9, wdx: 7, wdy: 9, fam: `${fb}_adv` },
+        // Citizens & Children (spread across Residential District & Plaza)
+        { role: 'citizen', name: 'Warga Lestari', hdx: -13, hdy: 9, wdx: -3, wdy: 2, fam: `${fb}_civ1` },
+        { role: 'citizen', name: 'Warga Raka', hdx: -7, hdy: 9, wdx: 3, wdy: 2, fam: `${fb}_civ2` },
+        { role: 'child', name: 'Alya', hdx: -10, hdy: 9, wdx: -1, wdy: 3, fam: `${fb}_civ1` },
+        { role: 'child', name: 'Dito', hdx: -7, hdy: 11, wdx: 2, wdy: 3, fam: `${fb}_civ2` },
       ];
       for (const r of capRoster) {
         pop.npcs.push(
@@ -678,6 +678,56 @@ export function ensureWorldPopulation(
     }
   }
   pop.nextNpcSeq = maxSeq;
+
+  // Spread out legacy clustered Imperial Capital NPCs to their own real stalls/buildings
+  const capLoc = empire?.locations.find((l) => l.kind === 'capital');
+  if (capLoc) {
+    const capStations: Record<string, [number, number, number, number]> = {
+      'Hendrik Koinmas': [-13, 4, -13, 4],
+      'Zain Karavan': [-11, 4, -11, 4],
+      'Rendra Senjata': [-8, 4, -8, 4],
+      'Bibi Sari': [-5, 4, -5, 4],
+      'Bram Besitua': [-13, -1, -13, -1],
+      'Talia Perisai': [-10, -1, -10, -1],
+      'Koki Mirna': [-7, -1, -7, -1],
+      'Tabib Elena': [4, 10, 4, 7],
+      'Petani Darma': [-13, 7, -12, 7],
+      'Pemburu Tara': [-13, 11, -10, 11],
+      'Nelayan Oren': [-8, 12, -8, 12],
+      'Pendeta Caelum': [4, 10, 2, 9],
+      'Warga Lestari': [-13, 9, -3, 2],
+      'Warga Raka': [-7, 9, 3, 2],
+      'Alya': [-10, 9, -1, 3],
+      'Dito': [-7, 11, 2, 3],
+      'Hakim Aurelius': [7, -1, 6, 0],
+      'Komandan Valeria': [8, 5, 6, 5],
+      'Prajurit Damar': [9, 5, 4, 3],
+      'Prajurit Arga': [10, 5, 2, 10],
+      'Penjaga Gerbang Riko': [7, 6, -2, 10],
+      'Penjaga Penjara Garen': [11, 11, 10, 9],
+    };
+    for (let i = 0; i < pop.npcs.length; i++) {
+      const npc = pop.npcs[i];
+      if (!npc || npc.settlementId !== capLoc.id) continue;
+      const st = capStations[npc.name];
+      if (!st) continue;
+      const wantHomeTx = capLoc.mapTx + st[0];
+      const wantHomeTy = capLoc.mapTy + st[1];
+      const wantWorkTx = capLoc.mapTx + st[2];
+      const wantWorkTy = capLoc.mapTy + st[3];
+      // Migrate NPCs previously bunched tightly around the central square
+      if (Math.hypot(npc.workTx - capLoc.mapTx, npc.workTy - capLoc.mapTy) <= 5.6 && Math.hypot(npc.workTx - wantWorkTx, npc.workTy - wantWorkTy) >= 2.5) {
+        npc.homeTx = wantHomeTx;
+        npc.homeTy = wantHomeTy;
+        npc.workTx = wantWorkTx;
+        npc.workTy = wantWorkTy;
+        npc.x = (wantWorkTx + 0.5) * TILE_SIZE;
+        npc.y = (wantWorkTy + 0.5) * TILE_SIZE;
+        npc.targetX = npc.x;
+        npc.targetY = npc.y;
+      }
+    }
+  }
   return pop;
 }
 
@@ -1192,12 +1242,20 @@ export function stepWorldPopulation(
       }
     }
 
-    // Throttled threat detection (runs every 0.2s instead of every frame!)
+    // Throttled threat detection (runs every 0.25s instead of every frame!)
     if (doThreatScan) {
+      const homePx = (npc.homeTx + 0.5) * TILE_SIZE;
+      const homePy = (npc.homeTy + 0.5) * TILE_SIZE;
+      const GUARD_LEASH_SQ = 230 * 230;
       let nearestThreat: { x: number; y: number } | null = null;
       let bestDSq = DANGER_SQ;
       for (let ti = 0; ti < threatLen; ti++) {
         const th = threats[ti];
+        if (isFighter) {
+          const hx = th.x - homePx;
+          const hy = th.y - homePy;
+          if (hx * hx + hy * hy > GUARD_LEASH_SQ) continue;
+        }
         const tx = th.x - npc.x;
         const ty = th.y - npc.y;
         const dsq = tx * tx + ty * ty;
@@ -2516,6 +2574,7 @@ export function drawUnifiedVillagerSprite(
   const step = sampleNpcWalkStep(phase, p.moving);
   // Subtle nimble step bounce for Anak Bandit without drifting foot shadow
   const childBounce = overlay === 'bandit_child' && p.moving && step !== 0 ? -1 : 0;
+  const idleBreath = !p.moving && distLod === 0 ? Math.round(Math.sin(animTime * 2.0 + p.phaseOffset) * 0.48 * 2) / 2 : 0;
   const bob = sampleNpcWalkBob(phase, p.moving) + childBounce;
   const outline = '#3b281d';
 
@@ -2530,15 +2589,16 @@ export function drawUnifiedVillagerSprite(
   const isSitting = Boolean(p.sitting);
   const sitLift = isSitting ? 1 : 0;
   const legTop = y - 5 + (isSitting ? 0 : bob) + sitLift;
-  const bodyTop = legTop - bodyH + 1;
+  const bodyTop = legTop - bodyH + 1 + (isSitting ? 0 : idleBreath);
   const headTopPx = bodyTop - headH + 1;
 
-  // 1. Grounded chamfered contact shadow (stays planted at footY or tight on seat when sitting!)
+  // 1. Grounded chamfered contact shadow (scales subtly with stride bounce)
   ctx.fillStyle = 'rgba(24, 30, 26, 0.30)';
   if (isSitting) {
     ctx.fillRect(x - 5, y - 4, 10, 3);
   } else {
-    const shW = isChild ? 11 : 13;
+    const shScale = p.moving ? Math.max(0.84, 1 + bob * 0.08) : 1;
+    const shW = Math.round((isChild ? 11 : 13) * shScale);
     const shX = x - (shW >> 1);
     ctx.fillRect(shX + 1, y - 2, shW - 2, 4);
     ctx.fillRect(shX, y - 1, shW, 2);
@@ -2563,18 +2623,20 @@ export function drawUnifiedVillagerSprite(
     ctx.fillStyle = '#472d1a';
     ctx.fillRect(x + 1 + kneeShift, legTop + 2, 3, 2);
   } else {
+    // Smooth alternate leg stride & knee lift when walking
+    const sideSwing = facingSide ? Math.round(step * 1.1) : 0;
     ctx.fillStyle = outline;
-    ctx.fillRect(x - 4, legTop + lOff, 4, 5);
-    ctx.fillRect(x + 0, legTop + rOff, 4, 5);
+    ctx.fillRect(x - 4 + sideSwing, legTop + lOff, 4, 5);
+    ctx.fillRect(x + 0 - sideSwing, legTop + rOff, 4, 5);
     ctx.fillStyle = pantsCol;
-    ctx.fillRect(x - 3, legTop + lOff, 2, 3);
+    ctx.fillRect(x - 3 + sideSwing, legTop + lOff, 2, 3);
     ctx.fillStyle = pantsDk;
-    ctx.fillRect(x + 1, legTop + rOff, 2, 3);
+    ctx.fillRect(x + 1 - sideSwing, legTop + rOff, 2, 3);
     // Boots
     ctx.fillStyle = '#5e3d24';
-    ctx.fillRect(x - 3, legTop + 3 + lOff, 3, 2);
+    ctx.fillRect(x - 3 + sideSwing, legTop + 3 + lOff, 3, 2);
     ctx.fillStyle = '#472d1a';
-    ctx.fillRect(x + 1, legTop + 3 + rOff, 3, 2);
+    ctx.fillRect(x + 1 - sideSwing, legTop + 3 + rOff, 3, 2);
   }
 
   // 2b. Role back-layer props (cape / trailing scarf / weapon behind torso when facing up)
